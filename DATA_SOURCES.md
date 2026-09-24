@@ -1,22 +1,22 @@
 # LeaseOS External Data Source Registry
 
-**Verification completed 2026-09-09; Canadian 511 tranche checked 2026-09-24.**
-Every field below was checked against the publisher and is now seeded into
-`externalDataSources` by `seedExternalDataSources()`. This document describes
-what the runtime enforces; it is not the enforcement itself.
+**Verification completed 2026-09-09.** Every field below was checked against the
+publisher and is now seeded into `externalDataSources` by
+`seedExternalDataSources()`. This document describes what the runtime enforces;
+it is not the enforcement itself.
 
-## Ten verified, twenty not
+## Eight verified, twenty-one not
 
 | | Count |
 |---|---|
-| Verified — usable per their licence | **10** |
-| Unverified — inspection only | **20** |
-| Total | **30** |
+| Verified — usable per their licence | **8** |
+| Unverified — inspection only | **21** |
+| Total | **29** |
 
 > **Correction.** The research summary stated "nine of eleven are clean" while
 > separately flagging three as unresolved. Eleven minus three is eight. Seeding
 > nine would have marked a blocked source usable. `externalSourceSeeds.test.ts`
-> holds the counts — now 10 / 18 / 28 after the 511 tranche below.
+> now holds the counts at 8 / 3 / 11.
 
 ## Verified sources
 
@@ -30,8 +30,6 @@ what the runtime enforces; it is not the enforcement itself.
 | `drivebc_open511` | BC MoTI | OGL – BC | yes | yes | no |
 | `msc_geomet` | ECCC | ECCC End-use Licence | yes | yes | no |
 | `cwfis` | NRCan CFS | OGL – Canada | yes | yes | no |
-| `on511` | Ontario MTO | OGL – Ontario | yes | yes | no |
-| `qc_mtmd_roadworks` | Québec MTMD | CC BY 4.0 | yes | yes | no |
 
 ## Unverified — blocked for everything but inspection
 
@@ -40,11 +38,6 @@ what the runtime enforces; it is not the enforcement itself.
 | `aer_st37` | AER Terms of Use, not an open licence. Commercial use and redistribution **unknown**. |
 | `aer_st102` | Same. |
 | `ab511` | Developer terms via account registration. No open licence stated. Commercial use and redistribution **unknown**. |
-| `mb511` | Manitoba 511. Same platform as Alberta: key and throttle documented, no licence on the Developer Resources page. **Unknown**. |
-| `nb511` | New Brunswick 511. Same. **Unknown**. |
-| `yt511` | 511 Yukon. Same. Publishes weight and bridge restrictions, so its answer matters most. **Unknown**. |
-| `nl511` | 511 Newfoundland and Labrador. Same. **Unknown**. |
-| `sk_highway_hotline` | Saskatchewan Highway Hotline. No developer API published; the website is not scraped. Access request drafted in `docs/P6_DATA_PERMISSION_REQUESTS.md` §4. |
 | `aer_st107` | Well and facility licence status. AER Terms of Use, not an open licence. The directory stores the WM approval number and links out; mirroring is **unknown** pending the written answer requested in `docs/P6_DATA_PERMISSION_REQUESTS.md` §2. |
 | `sk_iris` | Believed to be published under a standard unrestricted use licence, and believed is not recorded. Confirmation requested (§3); **unknown** until it arrives. |
 | `mb_petroleum` | Same question, second province (§3). **Unknown**. |
@@ -55,17 +48,48 @@ what the runtime enforces; it is not the enforcement itself.
 | `bc_resource_road_maps` | The province states these are planning tools and that the posted road sign takes precedence. |
 | `statcan_boundaries` | The provincial/territorial boundary file. Licence not reviewed here, so nothing imports from it — which is exactly why a coordinate still cannot establish a province. |
 | `crtc_coverage` | Modelled coverage layers published for regulatory purposes, not a guarantee of service at a position. |
-| `sk_petroleum_gis` | The facility directory's Saskatchewan Petroleum facilities layer (0143), registered in 0233 so the approved-source registry governs its importer. The licence is named (Standard Unrestricted Use Data Licence v2.0); commercial use, redistribution and attribution are recorded here only when a person clears it. The importer's own licence gate reads the facility licence register, where 0143 recorded the grant. |
-| `bcer_gis` | The BC Energy Regulator's facility-point and sump layers (0143). Same treatment: licence named (BCER Open Data Licence), not cleared here. |
+| `on511` | Ontario 511 developer API. **Requires a developer key; ten calls per sixty seconds** (both verbatim on the developer page). The page states no licence. The same feeds on data.ontario.ca are OGL – Ontario, which is a lead for the reviewer, not a clearance. |
+| `tc_vehicle_recalls` | Transport Canada Vehicle Recalls Database, last 60 days, daily. Catalogue states OGL – Canada; not yet reviewed. A match is information for a person, never a safe/unsafe determination. |
+| `hc_recalls_safety_alerts` | Government of Canada Recalls and Safety Alerts feed. Catalogue states OGL – Canada; not yet reviewed. |
+| `goc_open_data_api` | The federal CKAN catalogue. Catalogue states OGL – Canada for itself; each dataset it lists is its own source with its own licence. |
+| `statcan_wds` | Statistics Canada Web Data Service. Statistics Canada Open Licence named; not yet reviewed. |
+| `statcan_rdaas` | Statistics Canada Reference Data as a Service. Same licence named; not yet reviewed. |
+| `bc_data_catalogue` | BC's CKAN catalogue. Licensing is per dataset and not uniformly OGL – BC, so the row names no licence. |
+| `qc_reseau_camionnage` | Québec heavy-truck network. Données Québec lists CC BY 4.0; the attribution wording is recorded on review. |
 
-Every unverified source carries `attributionText: null` deliberately, as a second barrier: a
+Every one carries `attributionText: null` deliberately, as a second barrier: a
 source cannot reach operational use by editing `status` and the permission flags
 alone — somebody has to have actually recorded what the publisher requires shown.
 Test-pinned.
 
 **Required to unblock:** written confirmation from AER (Terms of Use) and from
 Alberta 511 (developer terms) covering (a) commercial fleet use and (b) offline
-redistribution to field tablets.
+redistribution to field tablets. Ontario 511 needs the same two answers for
+its developer API. For the other seven 2026-09-24 candidates a reviewer reads
+the named licence and records its attribution. None needs a written request
+unless that reading leaves commercial fleet use unclear.
+
+## Integration states
+
+`integrationState()` gives each source one of four states for integration
+planning. It adds no second rule: it labels what `evaluateSourceUsage` already
+decides for `operational_decision`, and a test checks that the two agree for
+every seeded source.
+
+| State | Meaning | Today |
+|---|---|---|
+| `APPROVED_FREE_COMMERCIAL` | Cleared for commercial use, no attribution owed | none |
+| `APPROVED_WITH_ATTRIBUTION` | Cleared for commercial use; show the attribution text | the 8 verified |
+| `PERMISSION_REQUIRED` | Unreviewed, commercial terms unknown, or attribution unrecorded | the 21 unverified |
+| `DO_NOT_USE` | Withdrawn, superseded, or commercial use recorded as not permitted | none |
+
+"Approved" answers commercial use only. Offline bundling and redistribution
+are still decided per intent by the gate, and an advisory-only source
+(`cwfis`) stays advisory.
+
+**Clearing a 2026-09-24 candidate** is `geo.sourceReview` with the licence
+the reviewer read, the attribution text it requires, and what it permits. The
+research that named each licence is not a review.
 
 ## Caveats the code carries
 
@@ -95,27 +119,10 @@ Rendered wherever the data appears:
 - Contains information licensed under the Open Government Licence – Canada
 - Contains information licensed under the Open Government Licence – Alberta
 - Contains information licensed under the Open Government Licence – British Columbia
-- Contains information licensed under the Open Government Licence – Ontario
-- Source : ministère des Transports et de la Mobilité durable du Québec, via Données Québec, sous licence CC BY 4.0 — données normalisées par LeaseOS
 - Contains data provided by Environment and Climate Change Canada
 
 `collectAttributions()` deduplicates these and **names any source missing
 required attribution** rather than skipping it.
-
-## Canadian road-information providers
-
-The per-province matrix is in
-[`docs/transport/CANADIAN_PROVIDER_MATRIX.md`](docs/transport/CANADIAN_PROVIDER_MATRIX.md): what
-each publisher offers, whether it needs a key, its licence, and LeaseOS's status. It covers every
-province and territory, including Nova Scotia, PEI, the Northwest Territories and Nunavut, which
-are surveyed there and not registered here. How a collected event reaches an approved route is in
-[`docs/transport/CANADIAN_PROVIDER_RUNTIME.md`](docs/transport/CANADIAN_PROVIDER_RUNTIME.md).
-
-This file stays the licence record per source key, and the tables above are the authority for each
-key's licence and verification. In short: `drivebc_open511`, `qc_mtmd_roadworks` and `on511` are
-cleared. Ontario still needs a developer key on the server. The other five 511s are blocked for
-rights, and Saskatchewan publishes no feed. Clearing a source is not the same as collecting from it:
-no feed is enabled in production.
 
 ## Software components — a separate registry
 
@@ -143,7 +150,3 @@ All eight are usable in a closed-source commercial product.
 No dataset has been imported. No PostGIS, Valhalla, Martin or MapLibre component
 has been deployed. This tranche made the verification machine-enforced; the
 import itself is P5 and remains gated on the reserved Spatial branch.
-
-No provincial road feed is collected in production either. The collection runtime is built and
-tested against a real database (`server/transportFeedRuntime.ts`), and nothing schedules it. Where
-the recurring tick runs is an owner decision, set out in `docs/transport/CANADIAN_PROVIDER_RUNTIME.md`.
