@@ -407,6 +407,8 @@ d("end to end: under an unrelated backlog", () => {
     });
     await conn.commit();
     conn.release();
+    // Rows behind the event, which the batch that reaches it will also claim.
+    const trailing = await emitUnrelated(5);
 
     const real = createWorkerPorts(pool);
     const t0 = performance.now();
@@ -429,6 +431,13 @@ d("end to end: under an unrelated backlog", () => {
     // And the outcome is the full one, not a partial one.
     expect(events.map(e => e.processedAt !== null)).toEqual([true]);
     expect(await openTasks("unit", unit)).toHaveLength(2);
+    // Stopped at a claim boundary: nothing it claimed is left leased for the suites after this one.
+    const [stranded] = await pool.execute<mysql.RowDataPacket[]>(
+      `SELECT COUNT(*) AS n FROM domainEventOutbox
+       WHERE claimedBy = 'backlog-worker' AND processedAt IS NULL AND deadLetteredAt IS NULL`
+    );
+    expect(Number(stranded[0].n)).toBe(0);
+    expect(trailing.length).toBe(5);
   });
 
   it("waits for the events an event caused, not only the event itself", async () => {

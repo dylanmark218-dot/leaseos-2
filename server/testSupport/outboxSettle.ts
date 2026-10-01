@@ -30,6 +30,11 @@ import { CLAIM_LEASE_SECONDS, createWorkerPorts, type PoolLike } from "../_core/
  * reaching it throws with the state of every unsettled event; it never falls through to the
  * assertions as though the drain had finished.
  *
+ * STOPPED AT A CLAIM BOUNDARY. `stop()` lets the event in hand finish and abandons the rest of the
+ * batch, which keeps its claim for CLAIM_LEASE_SECONDS with an attempt spent. Once settled, this
+ * hands the worker an empty claim instead, so it finishes the batch it holds before it is stopped,
+ * and no other suite's row is left leased behind it.
+ *
  * This changes nothing in production: it composes `startDrainWorker` and `createWorkerPorts` as
  * they are, and observes the ports rather than replacing them. It is a harness for tests, not an
  * engine, which is why it lives outside `_core`: the engine census (engineReachability.test.ts)
@@ -118,9 +123,15 @@ export async function drainUntilSettled(
   const nextReport = (seen: number) =>
     progress !== seen ? Promise.resolve() : new Promise<void>(resolve => { wake = resolve; });
 
+  // Set once settled: the next claim takes nothing, which is how the worker reaches a batch boundary.
+  let closing = false;
+  let atBoundary!: () => void;
+  const boundary = new Promise<void>(resolve => { atBoundary = resolve; });
+
   const observed: WorkerPorts = {
     ...base,
     claimBatch: async (workerId, limit) => {
+      if (closing) { atBoundary(); return []; }
       const batch = await base.claimBatch(workerId, limit);
       if (batch.length === 0) report();
       return batch;
@@ -158,6 +169,8 @@ export async function drainUntilSettled(
         throw new Error(`drainUntilSettled: ${missing.join(", ")} not in the outbox — the emit did not commit, or the id is wrong.`);
       }
       if (receipts.every(isSettled)) {
+        closing = true;
+        await boundary;
         return {
           stats: await stop(),
           events: receipts.map(r => ({
