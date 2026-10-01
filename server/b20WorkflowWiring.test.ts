@@ -3,7 +3,6 @@ import mysql from "mysql2/promise";
 import {
   applyEventConsequences,
   bootstrapRuleSeeds,
-  createWorkerPorts,
   loadRules,
   type PoolLike,
 } from "./_core/workflowRuntime";
@@ -16,7 +15,8 @@ import {
   emitNearMissEscalated,
   type EmitContext,
 } from "./_core/domainEmitters";
-import { startDrainWorker } from "./_core/drainWorker";
+import { type OutboxRow } from "./_core/eventEmitter";
+import { drainUntilSettled } from "./testSupport/outboxSettle";
 import { planEscalation, evaluateNearMiss } from "./_core/incidentReport";
 import { evaluateMechanicRelease } from "./_core/mechanicRelease";
 import { verifyReceivedSeal, sealEvidence, sha256 } from "./_core/evidenceSeal";
@@ -66,37 +66,31 @@ const tasksFor = async (subjectType: string, subjectId: string) => {
 };
 
 /**
- * Drain until every event that existed when the drain started has been processed (or dead-lettered,
- * or deferred to a later retry), not for a fixed 300 ms. The worker claims the whole outbox in id
- * order, and other suites running at the same time enqueue their own events ahead of this one — so
- * under CI load a fixed window sometimes ended before this test's event was reached. A ceiling keeps
- * a genuinely stuck worker from hanging the suite; the assertions after it still decide the test.
+ * Drain until THIS test's events carry a terminal receipt (processed or dead-lettered).
+ *
+ * The version this replaces ran the worker for a fixed 300 ms and then polled "every event up to the
+ * max id has been processed" for at most 15 s — and on reaching that ceiling it fell through to the
+ * assertions as though the drain had finished. Events another drain had left under a claim lease
+ * counted as pending, so it could sit out the whole 15 s and then report the wrong thing. It now
+ * waits on the receipts of the events the test emitted; see server/testSupport/outboxSettle.ts.
  */
-async function drainAll(workerId = "b20-worker") {
-  const [maxRows] = await pool.execute<mysql.RowDataPacket[]>("SELECT COALESCE(MAX(id), 0) AS maxId FROM domainEventOutbox");
-  const maxId = Number(maxRows[0].maxId);
-  const ports = createWorkerPorts(pool);
-  const w = startDrainWorker(ports, {
-    workerId,
-    pollIntervalMs: 5,
-    idleIntervalMs: 5,
-    batchSize: 10,
+async function settle(rows: Array<OutboxRow | null>, workerId = "b20-worker") {
+  const ids = rows.map(r => {
+    expect(r, "the emitter returned no event to wait for").not.toBeNull();
+    return r!.eventId;
   });
-  await new Promise(r => setTimeout(r, 300));
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    const [pending] = await pool.execute<mysql.RowDataPacket[]>(
-      `SELECT COUNT(*) AS n FROM domainEventOutbox
-       WHERE id <= ? AND processedAt IS NULL AND deadLetteredAt IS NULL
-         AND (retryAvailableAt IS NULL OR retryAvailableAt <= NOW())`,
-      [maxId]
-    );
-    if (Number(pending[0].n) === 0 || Date.now() > deadline) break;
-    await new Promise(r => setTimeout(r, 50));
-  }
-  w.stop();
-  return w.done;
+  const result = await drainUntilSettled(pool, ids, { workerId });
+  expect(result.events.filter(e => e.deadLetteredAt !== null)).toEqual([]);
+  return result;
 }
+
+const outboxCount = async (aggregateId: string) => {
+  const [rows] = await pool.execute<mysql.RowDataPacket[]>(
+    "SELECT COUNT(*) AS n FROM domainEventOutbox WHERE aggregateId = ?",
+    [aggregateId]
+  );
+  return Number(rows[0].n);
+};
 
 d("B20 rule seeds are published", () => {
   it("adds the records and safety rules without disturbing released ones", async () => {
@@ -154,7 +148,7 @@ d("end to end: sealed incident", () => {
         1,
       ]
     );
-    await emitIncidentSealed(conn as never, ctx(), {
+    const row = await emitIncidentSealed(conn as never, ctx(), {
       incidentNumber: incident,
       incidentType: "collision",
       severity: plan.severity,
@@ -169,7 +163,7 @@ d("end to end: sealed incident", () => {
     await conn.commit();
     conn.release();
 
-    const stats = await drainAll();
+    const { stats } = await settle([row]);
     expect(stats.processed).toBeGreaterThan(0);
 
     const tasks = await tasksFor("incident", incident);
@@ -200,7 +194,7 @@ d("end to end: sealed incident", () => {
 
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitIncidentSealed(conn as never, ctx(), {
+    const row = await emitIncidentSealed(conn as never, ctx(), {
       incidentNumber: incident,
       incidentType: "hazard_observation",
       severity: plan.severity,
@@ -214,7 +208,7 @@ d("end to end: sealed incident", () => {
     await conn.commit();
     conn.release();
 
-    await drainAll();
+    await settle([row]);
     // A hazard observation is worth recording and not worth waking anyone for.
     expect(await tasksFor("incident", incident)).toEqual([]);
   });
@@ -223,7 +217,7 @@ d("end to end: sealed incident", () => {
     const incident = uid("INC");
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitIncidentSealed(conn as never, ctx(), {
+    const row = await emitIncidentSealed(conn as never, ctx(), {
       incidentNumber: incident,
       incidentType: "environmental_release",
       severity: "serious",
@@ -236,7 +230,7 @@ d("end to end: sealed incident", () => {
     });
     await conn.commit();
     conn.release();
-    await drainAll();
+    await settle([row]);
 
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
       "SELECT recipientRole FROM workflowNotifications WHERE title LIKE ? ORDER BY id DESC LIMIT 5",
@@ -267,7 +261,7 @@ d("end to end: near miss escalation", () => {
        VALUES (?,NOW(),NOW(),?,?,?)`,
       [nearMiss, statement, 1, "escalated"]
     );
-    await emitNearMissEscalated(conn as never, ctx(), {
+    const row = await emitNearMissEscalated(conn as never, ctx(), {
       nearMissNumber: nearMiss,
       incidentNumber: incident,
       reportedStatement: statement,
@@ -275,7 +269,7 @@ d("end to end: near miss escalation", () => {
     await conn.commit();
     conn.release();
 
-    await drainAll();
+    await settle([row]);
     const tasks = await tasksFor("nearMiss", nearMiss);
     expect(tasks.map(t => t.taskType)).toContain("review_escalated_near_miss");
     expect(tasks.map(t => t.assignedRole)).toContain("safety");
@@ -308,7 +302,7 @@ d("end to end: evidence integrity", () => {
 
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitEvidenceIntegrityFailed(conn as never, ctx(), {
+    const row = await emitEvidenceIntegrityFailed(conn as never, ctx(), {
       trackingNumber: tracking,
       packageRef: uid("PKG"),
       deviceId: "TAB-VAC27",
@@ -318,7 +312,7 @@ d("end to end: evidence integrity", () => {
     await conn.commit();
     conn.release();
 
-    await drainAll();
+    await settle([row]);
     const tasks = await tasksFor("evidenceRecord", tracking);
     expect(tasks.map(t => t.taskType)).toContain(
       "resolve_evidence_integrity_failure"
@@ -348,8 +342,9 @@ d("end to end: evidence integrity", () => {
     expect(outcome.accepted).toBe(true);
 
     // A clean receipt is the common case and must be silent. An exception
-    // centre that fills with successes is one nobody reads.
-    await drainAll();
+    // centre that fills with successes is one nobody reads. Nothing was emitted, so there is
+    // nothing to drain: the outbox itself is the evidence.
+    expect(await outboxCount(tracking)).toBe(0);
     expect(await tasksFor("evidenceRecord", tracking)).toEqual([]);
   });
 });
@@ -364,7 +359,7 @@ d("end to end: legal hold", () => {
        VALUES (?,?,?,?,NOW())`,
       [hold, "Injury incident under investigation", 5, "management"]
     );
-    await emitLegalHoldPlaced(conn as never, ctx(), {
+    const row = await emitLegalHoldPlaced(conn as never, ctx(), {
       holdNumber: hold,
       reason: "Injury incident under investigation",
       recordCount: 18,
@@ -372,7 +367,7 @@ d("end to end: legal hold", () => {
     await conn.commit();
     conn.release();
 
-    await drainAll();
+    await settle([row]);
     const tasks = await tasksFor("legalHold", hold);
     expect(tasks.map(t => t.taskType)).toContain("confirm_legal_hold_scope");
   });
@@ -387,7 +382,7 @@ d("end to end: the maintenance chain", () => {
     // Management reviewed the driver's report and sent it to the shop.
     let conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitDefectSentToShop(conn as never, ctx(), {
+    const sentToShop = await emitDefectSentToShop(conn as never, ctx(), {
       unitId: unit,
       defectId: uid("MD"),
       workOrderRef: wo,
@@ -397,7 +392,7 @@ d("end to end: the maintenance chain", () => {
     });
     await conn.commit();
     conn.release();
-    await drainAll();
+    await settle([sentToShop]);
 
     const shopTasks = await tasksFor("unit", unit);
     expect(shopTasks.map(t => t.taskType)).toContain("perform_work_order");
@@ -426,7 +421,7 @@ d("end to end: the maintenance chain", () => {
       [1, 1, "full", "Worn pump coupling replaced", "20 minute PTO operational test",
        "pass", 1, 113, "TECH-113"]
     );
-    await emitMechanicReleased(conn as never, ctx(), {
+    const released = await emitMechanicReleased(conn as never, ctx(), {
       unitId: unit,
       workOrderRef: wo,
       releasedBy: "TECH-113",
@@ -437,7 +432,7 @@ d("end to end: the maintenance chain", () => {
     await conn.commit();
     conn.release();
 
-    const stats = await drainAll();
+    const { stats } = await settle([released]);
     expect(stats.processed).toBeGreaterThan(0);
   });
 
@@ -459,7 +454,7 @@ d("end to end: the maintenance chain", () => {
 
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitMechanicReleased(conn as never, ctx(), {
+    const row = await emitMechanicReleased(conn as never, ctx(), {
       unitId: unit,
       workOrderRef: uid("WO"),
       releasedBy: "TECH-113",
@@ -470,7 +465,7 @@ d("end to end: the maintenance chain", () => {
     });
     await conn.commit();
     conn.release();
-    await drainAll();
+    await settle([row]);
 
     const tasks = await tasksFor("unit", unit);
     expect(tasks.map(t => t.taskType)).toContain("apply_release_restriction");
@@ -481,7 +476,7 @@ d("end to end: the maintenance chain", () => {
     const unit = uid("VAC");
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitMechanicReleased(conn as never, ctx(), {
+    const row = await emitMechanicReleased(conn as never, ctx(), {
       unitId: unit,
       workOrderRef: uid("WO"),
       releasedBy: "TECH-113",
@@ -491,7 +486,7 @@ d("end to end: the maintenance chain", () => {
     });
     await conn.commit();
     conn.release();
-    await drainAll();
+    await settle([row]);
 
     const tasks = await tasksFor("unit", unit);
     expect(tasks.map(t => t.taskType)).toContain("resolve_revoked_release");
@@ -502,7 +497,7 @@ d("end to end: the maintenance chain", () => {
     const unit = uid("VAC");
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitMechanicReleased(conn as never, ctx(), {
+    const row = await emitMechanicReleased(conn as never, ctx(), {
       unitId: unit,
       workOrderRef: uid("WO"),
       releasedBy: "TECH-113",
@@ -512,7 +507,7 @@ d("end to end: the maintenance chain", () => {
     });
     await conn.commit();
     conn.release();
-    await drainAll();
+    await settle([row]);
 
     const types = (await tasksFor("unit", unit)).map(t => t.taskType);
     expect(types).not.toContain("apply_release_restriction");
@@ -539,8 +534,8 @@ d("transactional integrity", () => {
     await conn.rollback();
     conn.release();
 
-    await drainAll();
     // No event, therefore no task. The event and the write share a fate.
+    expect(await outboxCount(incident)).toBe(0);
     expect(await tasksFor("incident", incident)).toEqual([]);
   });
 });
@@ -560,7 +555,7 @@ d("regression: notify actions are actually delivered", () => {
     const incident = uid("INC");
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitIncidentSealed(conn as never, ctx(), {
+    const row = await emitIncidentSealed(conn as never, ctx(), {
       incidentNumber: incident,
       incidentType: "incident",
       severity: "serious",
@@ -573,7 +568,7 @@ d("regression: notify actions are actually delivered", () => {
     });
     await conn.commit();
     conn.release();
-    await drainAll();
+    await settle([row]);
 
     // The rule assigns the task to safety and notifies management.
     const tasks = await tasksFor("incident", incident);
@@ -593,7 +588,7 @@ d("regression: notify actions are actually delivered", () => {
     const incident = uid("INC");
     const conn = await pool.getConnection();
     await conn.beginTransaction();
-    await emitIncidentSealed(conn as never, ctx(), {
+    const row = await emitIncidentSealed(conn as never, ctx(), {
       incidentNumber: incident,
       incidentType: "incident",
       severity: "serious",
@@ -607,8 +602,8 @@ d("regression: notify actions are actually delivered", () => {
     await conn.commit();
     conn.release();
 
-    await drainAll("b20-worker-a");
-    await drainAll("b20-worker-b");
+    await settle([row], "b20-worker-a");
+    await settle([row], "b20-worker-b");
 
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
       `SELECT COUNT(*) AS n FROM workflowNotifications
