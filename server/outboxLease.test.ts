@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { CLAIM_LEASE_SECONDS, createWorkerPorts } from "./_core/workflowRuntime";
+import { claimThrough, openClaimWindow } from "./testSupport/outboxSettle";
 
 
 const URL = process.env.DATABASE_URL;
@@ -29,10 +30,9 @@ async function anEvent(over: Record<string, string | null> = {}) {
   }
   return { id, eventId };
 }
-const claimable = async (id: number, workerId: string) => {
-  const got = await createWorkerPorts(pool as never).claimBatch(workerId, 50);
-  return got.some((e: { id: number }) => e.id === id);
-};
+/** Through the real claim SQL, reaching this row however much other suites left ahead of it. */
+const claimable = async (id: number, workerId: string) =>
+  (await claimThrough(pool as never, createWorkerPorts(pool as never), workerId, id)) !== null;
 
 d("a crashed worker eventually loses its event", () => {
   it("does not offer an event whose claim is still fresh", async () => {
@@ -54,6 +54,32 @@ d("a crashed worker eventually loses its event", () => {
     await pool.execute(
       "UPDATE domainEventOutbox SET processedAt = NOW(), claimedAt = DATE_SUB(NOW(), INTERVAL 3600 SECOND) WHERE id = ?", [id]);
     expect(await claimable(id, "worker-b")).toBe(false);
+  });
+});
+
+d("other suites' rows ahead of this one", () => {
+  // The probe used to claim the 50 oldest claimable rows and look for its own. With more than 50
+  // older claimable rows in the shared database the answer was "not claimable" whatever the truth
+  // — 200 unrelated rows made the crash-recovery case above fail — and every probe left the rows
+  // it passed over leased, with an attempt spent, for suites that run after this one.
+  it("still reaches its own row behind more than a batch of them, and leaves theirs exactly as they were", async () => {
+    const others: number[] = [];
+    for (let i = 0; i < 60; i++) others.push((await anEvent()).id);
+    const { id } = await anEvent();
+    await pool.execute(
+      "UPDATE domainEventOutbox SET claimedAt = DATE_SUB(NOW(), INTERVAL ? SECOND), claimedBy = 'worker-dead' WHERE id = ?",
+      [CLAIM_LEASE_SECONDS + 30, id]);
+    try {
+      expect(await claimable(id, "worker-window")).toBe(true);
+      const [after] = await pool.execute<mysql.RowDataPacket[]>(
+        `SELECT COUNT(*) AS touched FROM domainEventOutbox
+         WHERE id IN (${others.map(() => "?").join(",")}) AND (claimedAt IS NOT NULL OR claimedBy IS NOT NULL OR attemptCount <> 0)`,
+        others);
+      expect(Number(after[0].touched)).toBe(0);
+    } finally {
+      // Leave no backlog behind for the suites that run after this one.
+      await pool.execute(`UPDATE domainEventOutbox SET processedAt = NOW() WHERE id IN (${[...others, id].map(() => "?").join(",")})`, [...others, id]);
+    }
   });
 });
 
@@ -111,10 +137,12 @@ d("a dead letter says it is one", () => {
 d("two workers do not both get the same event", () => {
   it("hands a claimable event to exactly one of two concurrent claimers", async () => {
     const { id } = await anEvent();
+    const window = await openClaimWindow(pool as never, id);
     const [a, b] = await Promise.all([
-      createWorkerPorts(pool as never).claimBatch("worker-a", 50),
-      createWorkerPorts(pool as never).claimBatch("worker-b", 50),
+      createWorkerPorts(pool as never).claimBatch("worker-a", window.limit),
+      createWorkerPorts(pool as never).claimBatch("worker-b", window.limit),
     ]);
+    await window.restoreBystanders([...a, ...b]);
     const holders = [a, b].filter(batch => batch.some((e: { id: number }) => e.id === id)).length;
     expect(holders).toBe(1);
   });

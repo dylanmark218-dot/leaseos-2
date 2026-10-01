@@ -270,16 +270,21 @@ d("SEC-004: only the worker that claims an attempt sends it", () => {
     const x = await subscriptionAndEvent();
     let release!: () => void;
     const held = new Promise<void>(r => { release = r; });
+    // The slow worker is known to hold the claim once its POST has begun — awaited, not guessed. A
+    // fixed 100 ms used to stand here; on a loaded machine "fast" could claim first, block on `held`
+    // itself and hang the test until its timeout.
+    let posting!: () => void;
+    const slowIsPosting = new Promise<void>(r => { posting = r; });
     let calls = 0;
     setWebhookPoster(async (_url, body) => {
       if (JSON.parse(body).eventId !== x.eventId) return { status: 200 };
       calls++;
-      if (calls === 1) { await held; return { status: 503 }; }
+      if (calls === 1) { posting(); await held; return { status: 503 }; }
       return { status: 200 };
     });
     // Slow worker claims at LEASE_T0 and hangs in the POST.
     const slow = dispatchWebhooks({ eventIds: [x.eventId], now: T0, leaseNow: LEASE_T0, workerId: "slow" });
-    await new Promise(r => setTimeout(r, 100));
+    await slowIsPosting;
     // After expiry a second worker reclaims the same attempt and delivers it.
     const fast = await dispatchWebhooks({ eventIds: [x.eventId], now: T0, leaseNow: after(LEASE_T0, WEBHOOK_CLAIM_LEASE_MS + 1), workerId: "fast" });
     expect(fast.results.map(r => r.status)).toEqual(["delivered"]);
