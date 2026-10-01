@@ -16,7 +16,7 @@ import {
   type EmitContext,
 } from "./_core/domainEmitters";
 import { type OutboxRow } from "./_core/eventEmitter";
-import { drainUntilSettled } from "./testSupport/outboxSettle";
+import { drainBacklog, drainUntilSettled } from "./testSupport/outboxSettle";
 import { planEscalation, evaluateNearMiss } from "./_core/incidentReport";
 import { evaluateMechanicRelease } from "./_core/mechanicRelease";
 import { verifyReceivedSeal, sealEvidence, sha256 } from "./_core/evidenceSeal";
@@ -52,7 +52,10 @@ beforeAll(async () => {
   if (!URL) return;
   pool = mysql.createPool({ uri: URL, connectionLimit: 8 }) as never;
   await bootstrapRuleSeeds(pool);
-});
+  // What earlier suites left queued is drained here, under this hook's own bound, so no case below
+  // absorbs it inside its own timeout. See drainBacklog.
+  await drainBacklog(pool);
+}, 120_000);
 
 const tasksFor = async (subjectType: string, subjectId: string) => {
   const [rows] = await pool.execute<mysql.RowDataPacket[]>(

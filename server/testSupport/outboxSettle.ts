@@ -246,3 +246,26 @@ export async function claimThrough(pool: PoolLike, ports: WorkerPorts, workerId:
   await window.restoreBystanders(batch);
   return batch.find(event => event.id === id) ?? null;
 }
+
+/**
+ * Settle everything that is claimable right now — what earlier suites left in the shared outbox.
+ *
+ * The worker takes the outbox in id order, so the first test to settle its own event would
+ * otherwise absorb the whole inherited backlog inside its own test timeout: with 3000 unrelated
+ * rows queued, the first two cases of the end-to-end suite timed out at 5 s under either drain.
+ * Called from beforeAll with its own bound, it moves that cost out of the cases, whose time then
+ * depends only on their own events. Rows leased to another worker or waiting out a retry are not
+ * claimable and are left alone: they do not stand in front of anything. Their outcomes are not this
+ * suite's business, so dead letters among them are not an error here.
+ */
+export async function drainBacklog(pool: PoolLike, options: DrainUntilSettledOptions = {}) {
+  const [rows] = await pool.execute<Array<{ eventId: string }>>(
+    `SELECT eventId FROM domainEventOutbox
+     WHERE processedAt IS NULL AND deadLetteredAt IS NULL
+       AND (retryAvailableAt IS NULL OR retryAvailableAt <= NOW())
+       AND (claimedAt IS NULL OR claimedAt < DATE_SUB(NOW(), INTERVAL ${CLAIM_LEASE_SECONDS} SECOND))`
+  );
+  if (rows.length === 0) return { drained: 0 };
+  await drainUntilSettled(pool, rows.map(r => r.eventId), { workerId: "backlog-drain", ...options });
+  return { drained: rows.length };
+}

@@ -16,7 +16,7 @@ import {
 } from "./_core/domainEmitters";
 import { type WorkerPorts } from "./_core/drainWorker";
 import { emitDomainEvent, type OutboxRow } from "./_core/eventEmitter";
-import { drainUntilSettled } from "./testSupport/outboxSettle";
+import { drainBacklog, drainUntilSettled } from "./testSupport/outboxSettle";
 
 // A unit id no test creates. These rows only need a unitId to satisfy the column;
 // the literal 1 used here before collided with whichever suite happened to create
@@ -50,7 +50,10 @@ beforeAll(async () => {
   if (!URL) return;
   pool = mysql.createPool({ uri: URL, connectionLimit: 8 }) as never;
   await bootstrapRuleSeeds(pool);
-});
+  // What earlier suites left queued is drained here, under this hook's own bound, so no case below
+  // absorbs it inside its own timeout. See drainBacklog.
+  await drainBacklog(pool);
+}, 120_000);
 
 const openTasks = async (subjectType: string, subjectId: string) => {
   const [rows] = await pool.execute<mysql.RowDataPacket[]>(
