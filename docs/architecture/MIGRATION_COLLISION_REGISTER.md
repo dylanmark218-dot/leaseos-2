@@ -419,6 +419,11 @@ every slot in use, so it moved to `0228`. The migration creates only new tables 
   `main` has since taken `0189` (rule ledger), `0191` (encrypted secrets) and `0192` (provider credentials). As the
   later, unmerged claimant the branch moved all four, unchanged, to `0233`–`0236`, the first numbers free on `main`
   and every remote ref (the Integration Hub holds `0229`–`0232`). Next free after it: `0237`.
+* **2026-10-03 (Integration Hub renumber, PR #116)**: `0220`–`0223` → `0229`–`0232`, contents unchanged.
+  Scan of `main` (`48a64e1`) and every remote ref: `main` holds `0221`/`0222` (defect lifecycle) and
+  `0226`/`0227` (payroll P1/P2); `claude/eld-compliance-intelligence-ramlrd` holds `0220` and `0224`; an
+  offline-capture branch holds `0224`/`0225`; a payroll branch holds `0228`. As the later, unmerged claimant
+  the Hub moved to the first four numbers free everywhere. Next free after it: `0233`.
 
 ## State at the Driver Portfolio security hardening (2026-10-03, `main` = `60de8c2`)
 
