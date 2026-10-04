@@ -96,7 +96,11 @@ describe("the real tree", () => {
     expect(files).not.toContain("0233_safety_program_event_chain_unique.sql");
     expect(files).not.toContain("0236_safety_program_event_chain_unique.sql");
     expect(files).not.toContain("0237_safety_program_event_chain_unique.sql");
-    expect(headSlot(files)).toBe("0241");
+    // Sign & Attest SA3 sits above it: 0242–0243 (fleet-equipment-portfolio) and 0244 (document-control-g-disposal)
+    // were held by open branches at the 2026-10-04 scan, so the layouts table took 0245 and its trigger-only guard 0246.
+    expect(files).toContain("0245_sign_attest_layouts.sql");
+    expect(files).toContain("0246_sign_attest_layout_guards.sql");
+    expect(headSlot(files)).toBe("0246");
   });
 
   it("keeps the reserved slots empty", () => {

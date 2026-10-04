@@ -472,3 +472,16 @@ so slots below it that are still empty stay usable for the branches that hold th
 **Next free number for new work: `0244`** (re-check with the scan before committing).
 
 * **2026-10-03 (PR #140 merged)**: `0241` merged to `main` as `5283a8e`; next free `0244`.
+
+## State at the Sign & Attest SA3 build (2026-10-04, branch `claude/leaseos-sign-attest-design-5993ar`, `main` = `d41407f` merged in)
+
+Scan of every remote branch for `drizzle/024x`–`025x`: `claude/fleet-equipment-portfolio-design-3d13d5` holds `0242`–`0243`,
+`claude/document-control-g-disposal` holds **`0244`** (the "next free `0244`" above is taken), nothing holds a higher slot.
+Re-scanned at commit time against `main` = `251f7586` (main's head is still `0241`) and every remote ref, files and
+register text alike: nothing claims `0245`–`0249`.
+
+* **Claimed by SA3:** `0245_sign_attest_layouts.sql` (`attestFieldLayouts`) and `0246_sign_attest_layout_guards.sql` (trigger-only:
+  released layouts immutable and never deleted; `attestArtifacts` never rewritten or deleted, a filing pointer added once).
+* `server/migrationSlots.test.ts` pins the head at `0246` with the reason.
+
+**Next free number after this: `0247`** (re-check with the scan before committing).

@@ -237,3 +237,106 @@ offline path does); a stroke document keeps per-point time offsets (the SA1 form
 uses only pressure; the native shell is still not exercised (memory adapters, as for the rest of the
 field runtime). Deferred, per the SA2 ruling: the field-placement editor and staff review (assigned to
 SA3 by its ruling), offline decline (unassigned), templates and PDF (SA3), saved marks (SA4).
+
+---
+
+## Checkpoint SA3 — a document prepared with positioned fields, signed, and finalized into a deterministic signed PDF (0245–0246)
+
+**Built on** the SA2-frozen branch (`8f5f91d`, `main` `d41407f` merged in). Owner ruling:
+`docs/sign-attest/SA3_OWNER_RULING.md`. Migration slots re-scanned at commit time against `main`
+`251f7586` and every remote ref (`0242`–`0244` are other branches'; nothing claims `0245`+).
+
+**Authority reconciled.** The plan's SA3 (templates, layouts, PDF) and the design's §3.8, §5 and D-02,
+against what `main` actually has:
+
+| Requirement | Existing design says | Repo currently has | SA3 action |
+|---|---|---|---|
+| Templates | Layout keyed by DC `documentTemplateRevisions.revisionRef`, held as a string "so the checkpoint compiles before DC merges" | No template revision table on `main` (DC A–C only: definitions, register, numbering) | Layout on the string `templateRevisionRef`, no foreign key, no substitute table |
+| Field placement / editor | Plan put the editor in SA2; SA2's ruling deferred it unassigned | Fields placed only by API (SA1) | `attestFieldLayouts` + `FieldPlacementEditor.tsx`; `attest.open` with `layoutRef` copies a released layout |
+| PDF | Extend the hand renderer (D-02); JPEG pages by `/DCTDecode`; vector marks; renderer stamped; deterministic | `ticketPdf.ts` (field ticket's own output), `attestStrokes.toPdfPathOps` (SA2) | New `attestPdf.ts` in the same dependency-free style; `ticketPdf.ts` untouched |
+| Overlay onto imported PDFs | `pdf-lib` later, with DC2 | No PDF parser | Refused by design: a PDF or PNG subject gets the certificate only, which says so |
+| Artifact storage | `finalized_pdf` artifact; register row through `commercialDocumentDeliveries` | `attestArtifacts` (SA1) with `storageKey`, `rendererKey/Version`, `registerDocumentId`, `evidenceRecordId`; `storagePut/Read` | PDF stored content-addressed; artifact row written in the finalization transaction; register row and vault filing deferred (no DC definition, no server-side vault path for generated files) |
+| Staff review | Plan put it in SA2 | `attest.view`, `attest.verify` (SA1) | `AttestRevisionReview.tsx`: read-only; verify, finalize a completed revision, export with `attest.export` |
+| Offline decline | Unassigned by SA2's ruling | Online decline only | Unchanged; still unassigned |
+| Signing requests | `attest.signing_requested` → notification/task | Event emitted per signer since SA1; the workflow engine assigns tasks to roles only | Consumer deferred: needs a person-targeted task in the workflow domain |
+| Rendering | Deterministic, renderer stamped | SA2's one stroke renderer | Marks drawn with `toPdfPathOps`; no dates or IDs except the finalization's own time and chain head, which are stored on the artifact |
+| Scanner | Scan → sealed evidence → signing revision on its hash | Mobile scanner (#78) produces sealed evidence records | The signed scan's stored bytes must hash to `revisionHash` before a page is drawn; a page named by page geometry must hash to its seal |
+| Billing | Sign & Attest owns the evidence; invoicing reads `attestProofFor` | `attestProofFor` (SA1) prefers a `finalized_pdf` artifact | No billing code; the proof now names the signed PDF's ref and hash |
+
+Contradictions called out: the plan names `018x` for the migration and places the editor and the
+review screen in SA2, both overtaken (slots `0245`–`0246`; the screens moved here by the ruling). The
+plan says "extend `ticketPdf.ts`"; changing the field ticket's renderer would change that document's
+bytes, so the approach is followed in a new module instead.
+
+**What it adds.** `attestFieldLayouts` (`0245`): a versioned set of fields for one template revision,
+`draft` → `released` → `retired`; one draft at a time; release fixes the fields and their hash
+(`sha256` of the canonical field list); a new version supersedes the last for new documents only.
+`0246` (trigger-only): a released layout's fields, hash, version and template never change and it is
+never deleted (only a retirement may be recorded once); an artifact's content, hash, storage key and
+renderer are never rewritten, the row is never deleted, and a filing pointer (`evidenceRecordId`,
+`registerDocumentId`) may go from NULL to a value once. `attest.open` with `layoutRef` (exclusive with
+`fields`) copies a released layout's fields into the new revision, each field naming its layout, and
+the `fields_placed` event records the layout's ref, version and fields hash. `attest.finalize` now
+renders the signed PDF from the rows and the sealed bytes, stores it, writes the `finalized_pdf`
+artifact and an `artifact_generated` event, all inside the finalization transaction: a PDF that cannot
+be produced or stored leaves the revision `completed` with no artifact and no finalization event.
+`attest.verify` re-renders from the same rows with the time and chain head stored on the artifact and
+compares the declared, re-rendered and stored hashes; tampering is reported, never repaired.
+`attest.exportArtifact` writes the `artifact_exported` event first, then returns a short-lived signed
+read. A second finalization returns the existing artifacts.
+
+**The PDF.** Byte determinism is a contract and is tested: the same rows produce the same bytes. Pages
+are the sealed JPEG scan embedded unchanged (`/DCTDecode`, its own dimensions; the stored bytes appear
+verbatim in the PDF). Each completed field draws its mark in its box: strokes as vector paths, typed
+names and comments as text that shrinks to fit before it would truncate, acknowledgements in words, a
+blank optional field as "not signed (optional)", and "witnessed" on every witnessed or paper-scan mark
+(D-05). A certificate page follows with the revision fingerprint, the finalization time, the chain
+head, the signers and each mark's payload hash. Every drawn byte is checked first: a scan that no
+longer hashes to the signed fingerprint, a page whose bytes do not match its seal, strokes that do not
+hash to the mark's `strokeHash` or do not parse, or a rotated page each refuse finalization with a
+named reason (`PRECONDITION_FAILED`).
+
+**Authorization.** One new SENSITIVE permission, `attest.layout.manage` (office, management, safety),
+for `layoutCreate`, `layoutUpdate`, `layoutRelease`, `layoutRetire`; `layoutList` and `layoutGet` under
+`attest.read`; `exportArtifact` under `attest.export`. Seven `roleProcedure`s; no portal procedure.
+Pins: 912 operational procedures, 990 cross-layer paths; the inventory's attest row regenerated.
+
+**Offline.** Unchanged. A revision opened from a layout is an ordinary revision to the device; SA2's
+envelope, nonce and authority rules apply as frozen. Offline sessions on a revision later finalized
+render like any other marks.
+
+**What it tested.** `server/attestSA3.db.test.ts` (3), through the router: layout versions, the one-draft
+rule, canonical field order and hash, cross-organization refusal (get, list, release), release fixed in
+the service and by the database (fields, status, delete), the same layout opening two independent
+documents, signing one leaving the other pending, a second version that supersedes the first for new
+documents while documents issued from the first keep every field, a retired layout refused; the
+scanner path: a sealed JPEG, a released layout, seven witnessed initials, a witnessed drawn consultant
+signature and a driver's own drawn signature; a storage failure rolling the finalization back; the
+PDF containing the scan's bytes, the vector marks, the witnessed label, the fingerprint and the signers;
+exactly-once finalization; the proof naming the PDF; verify by re-rendering; export refused to a driver
+and to another organization, allowed to the office with one export event; placement and void refused
+after finalization; the database refusing a rewritten hash, a moved storage key and a deletion, and
+allowing one filing pointer; tampered stored bytes reported; a swapped scan and garbled strokes
+refusing finalization; a PDF subject receiving the certificate alone and verifying.
+`server/_core/attest/attestPdf.test.ts` (10): determinism and sensitivity to every signed input,
+well-formedness (header, cross-reference offsets, catalog, page tree), the JPEG embedded unchanged,
+marks in their fields, certificate-only output, pagination, text fitting, mark descriptions, JPEG
+parsing and refusals, layout canonicalisation and validation.
+`client/src/attest/AttestPrepareReview.dom.test.tsx` (8): drag and typed placement into fractions, a
+stray tap refused, required toggling and removal, problems listed before saving, a released layout
+read-only, finalize offered only on a completed revision, refusals shown with codes, a finalized
+revision offering no edit, export only with permission, a failed verification offering no repair.
+Five accessibility surfaces added. `server/attest.db.test.ts`: concurrent finalization yields one
+receipt and one PDF; a superseded revision's PDF still verifies against its stored bytes.
+`server/attestOffline.db.test.ts`: the offline suite's sealed fixtures now store their bytes, so its
+finalizations render real PDFs. Covered by SA1/SA2 and unchanged: stale offline revision refusal
+(`DOCUMENT_SUPERSEDED`), signer impersonation, void and supersede rules.
+
+**Deliberately not in SA3.** See `SA3_OWNER_RULING.md`: Document Control template revisions and
+rendering from them, overlay onto imported PDFs, the register row, filing into the evidence vault, the
+`signing_requested` consumer, portal UI parity, offline decline, saved marks (SA4), billing
+interpretation. Known limitations: a rotated scan page is refused rather than rotated; only baseline and
+progressive greyscale or RGB JPEGs are embedded (CMYK and other frame types refuse with a rescan
+instruction); text uses the standard Helvetica font, and any character outside printable ASCII is drawn
+as "?" (the stored mark keeps the exact text, and the certificate's payload hash binds it); layouts are not yet bound to a real template table, so two
+spellings of one template ref are two templates.

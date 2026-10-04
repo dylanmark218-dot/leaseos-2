@@ -31,6 +31,23 @@ import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/Board
 import { presentOpenWork } from "../portal/boardModel";
 import { SignaturePad } from "../attest/SignaturePad";
 import { AttestSigningScreen } from "../attest/AttestSigningScreen";
+import { FieldPlacementEditor } from "../attest/FieldPlacementEditor";
+import { AttestRevisionReview, type AttestReviewData } from "../attest/AttestRevisionReview";
+
+/** SA3 — a layout being placed on a scanned disposal ticket, and the review of a finalized revision. */
+const a11yPlaced = [
+  { fieldKey: "line_1", fieldType: "initials" as const, page: 1, xFrac: 0.82, yFrac: 0.26, widthFrac: 0.1, heightFrac: 0.04, signerRole: "consultant", required: true },
+  { fieldKey: "consultant_sig", fieldType: "signature" as const, page: 1, xFrac: 0.08, yFrac: 0.82, widthFrac: 0.35, heightFrac: 0.07, signerRole: "consultant", required: true },
+  { fieldKey: "note", fieldType: "comment" as const, page: 1, xFrac: 0.08, yFrac: 0.92, widthFrac: 0.84, heightFrac: 0.04, signerRole: "consultant", required: false },
+];
+const a11yReview = (state: string): AttestReviewData => ({
+  revision: { revisionRef: "ATR-9", instanceRef: "EV-773621", revision: 1, subjectType: "evidence_record", subjectRef: "evidence:41:v1", revisionHash: "ab".repeat(32), state, finalizedAt: state === "finalized" ? "2026-10-04T15:30:00Z" : null, receiptHash: state === "finalized" ? "ef".repeat(32) : null, eventChainHead: state === "finalized" ? "cd".repeat(32) : null, voidReason: state === "voided" ? "Raised against the wrong well" : null, supersedesRevisionId: null, supersededByRevisionId: null },
+  fields: [{ fieldRef: "ATF-1", fieldKey: "consultant_sig", fieldType: "signature", page: 1, signerRef: "ATS-2", required: true, state: "completed", mark: { markKind: "drawn", inputKind: "pen", payloadHash: "11".repeat(32), completedAt: "2026-10-04T15:00:00Z" } }],
+  signers: [{ signerRef: "ATS-2", partyKind: "named_witnessed", displayName: "M. Johnson", company: "ABC Energy", signerRole: "consultant", requiredAuth: "witnessed", state: "completed" }],
+  sessions: [{ sessionRef: "ATS-S1", signerRef: "ATS-2", authMethod: "witnessed", state: "completed", rejectionCode: null, capturedOffline: false, completedAt: "2026-10-04T15:00:00Z" }],
+  events: [{ sequence: 1, eventType: "document_scanned", eventHash: "cd".repeat(32), occurredAt: "2026-10-04T14:00:00Z" }],
+  artifacts: state === "finalized" ? [{ artifactRef: "ATA-2", kind: "finalized_pdf", contentHash: "12".repeat(32), rendererKey: "attest-signed-pdf", rendererVersion: "1" }] : [],
+});
 import type { LocalSignableField } from "../runtime/contracts";
 
 /** SA2 — a field ticket on a tablet at the lease: a drawn signature, a printed name, an optional comment, the server's date, and another signer's field that must not show. */
@@ -335,6 +352,14 @@ const surfaces = [
   { name: "signing screen — a driver's fields with the consent sentence", render: () => render(<AttestSigningScreen revision={a11yRevision} signerRef="ATS-1" onSubmit={() => {}} onDecline={() => {}} />) },
   { name: "signing screen — a refused submission", render: () => render(<AttestSigningScreen revision={a11yRevision} signerRef="ATS-1" onSubmit={() => {}} onDecline={() => {}} error="REVISION_MISMATCH: the document changed after this copy was opened." busy={false} />) },
   { name: "signing screen — not a signer", render: () => render(<AttestSigningScreen revision={a11yRevision} signerRef="ATS-9" onSubmit={() => {}} onDecline={() => {}} />) },
+
+  // SA3 — preparing a document (the placement editor, editable and released) and reviewing one (completed,
+  // finalized with a failed verification, voided): the states an office person meets.
+  { name: "field placement — a draft layout on a scanned page", render: () => render(<FieldPlacementEditor title="Disposal ticket — signatures" pages={[{ page: 1, imageUrl: null, widthPt: 595, heightPt: 842 }]} fields={a11yPlaced} signerRoles={["consultant", "driver"]} onChange={() => {}} />) },
+  { name: "field placement — a released layout, read-only", render: () => render(<FieldPlacementEditor title="Disposal ticket — signatures" pages={[{ page: 1, imageUrl: null, widthPt: 595, heightPt: 842 }, { page: 2, imageUrl: null, widthPt: 595, heightPt: 842 }]} fields={a11yPlaced} signerRoles={["consultant"]} readOnly readOnlyReason="This layout is released; publish a new version to change it." onChange={() => {}} />) },
+  { name: "staff review — completed, ready to finalize", render: () => render(<AttestRevisionReview data={a11yReview("completed")} canFinalize onFinalize={() => {}} onVerify={() => {}} />) },
+  { name: "staff review — finalized, verification failed", render: () => render(<AttestRevisionReview data={a11yReview("finalized")} canExport onExportPdf={() => {}} onVerify={() => {}} verification={{ verified: false, chain: { ok: true, length: 14 }, receipt: { matches: true }, pdf: { matches: false, reason: "the stored bytes do not hash to the signed PDF's recorded hash" } }} />) },
+  { name: "staff review — voided", render: () => render(<AttestRevisionReview data={a11yReview("voided")} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {

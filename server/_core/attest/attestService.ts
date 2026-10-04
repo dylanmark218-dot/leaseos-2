@@ -32,6 +32,10 @@ import {
   authMethodSatisfies, bindingVerdict, completionVerdict, earlierOrderPending, fieldVerdict, markShapeVerdict, revisionTransition, type FieldForVerdict,
 } from "./attestState";
 import { consentTextHash, eventHash, markPayloadHash, receiptManifest, RECEIPT_RENDERER, sessionPayloadBytes, sha256Hex, signerIdentityOf, verifyChain } from "./attestPayload";
+import { releasedLayoutForOpen } from "./attestLayouts";
+import { loadSignedPdfInput, renderFinalizedPdf, SignedPdfUnavailable, signedPdfStorageKey } from "./attestArtifact";
+import { SIGNED_PDF_MIME } from "./attestPdf";
+import { storageGetSignedUrl, storagePut, storageRead } from "../../storage";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type DbOrTx = Db | Tx;
@@ -75,6 +79,8 @@ export type Caller = { userId: number | null; orgRef: string | null; deviceRef?:
 export type FieldInput = {
   fieldKey: string; fieldType: AttestFieldType; page: number; xFrac: number; yFrac: number; widthFrac: number; heightFrac: number;
   signerRole: string; required?: boolean; signingOrder?: number | null; subjectLineRef?: string | null; groupKey?: string | null;
+  /** SA3 — the released layout the field was copied from. Set by the service when opening from a layout; never taken from a client. */
+  layoutRef?: string | null;
 };
 export type SignerInput =
   | { partyKind: "internal_user"; userId: number; displayName: string; company?: string | null; signerRole: string; requiredAuth?: AttestAuthMethod; signingOrder?: number | null; fieldKeys: string[] }
@@ -88,6 +94,8 @@ export type OpenInput = {
   /** When an open revision already exists for this exact subject and hash, return it instead of refusing. */
   reuseOpen?: boolean;
   deviceRef?: string | null;
+  /** SA3 — open from a RELEASED layout: its fields are copied into this revision (with `layoutRef`). Exclusive with `fields`. */
+  layoutRef?: string | null;
 };
 
 export type SubmitActor =
@@ -265,6 +273,9 @@ export async function openRevision(db: Db, caller: Caller, input: OpenInput): Pr
 }
 
 export async function openRevisionInTx(tx: Tx, caller: Caller, input: OpenInput, now: Date = secs(new Date()), supersedes: { revisionId: number; revisionRef: string } | null = null): Promise<OpenResult> {
+  if (input.layoutRef && input.fields?.length) refuse("bad_request", "A document opened from a layout takes the layout's fields; place further fields after it is open");
+  // SA3 — read under a row lock, so the layout cannot be retired halfway through an open.
+  const layout = input.layoutRef ? await releasedLayoutForOpen(tx, caller.orgRef, input.layoutRef) : null;
   const facts = await loadSubjectInScope(tx, caller.orgRef, input.subjectType, input.subjectRef);
   const binding = resolveBinding(facts);
   if (!binding.ok) return refuse("precondition", `Cannot open ${input.subjectType} ${input.subjectRef} for signing: ${binding.reason}`);
@@ -296,7 +307,7 @@ export async function openRevisionInTx(tx: Tx, caller: Caller, input: OpenInput,
   const ins = await tx.insert(attestDocumentRevisions).values({
     revisionRef, orgRef: caller.orgRef, orgScopeKey: scopeKey, instanceRef: binding.instanceRef, revision,
     subjectType: input.subjectType, subjectRef: binding.subjectRef, subjectId: binding.subjectId, revisionHash: binding.revisionHash,
-    pageCount: input.pageCount ?? 1, pageGeometryJson: input.pageGeometry != null ? JSON.stringify(input.pageGeometry) : null,
+    pageCount: input.pageCount ?? layout?.pageCount ?? 1, pageGeometryJson: input.pageGeometry != null ? JSON.stringify(input.pageGeometry) : null,
     state: "open", completionRule: input.completionRule ?? "all_required_fields",
     supersedesRevisionId: supersedes?.revisionId ?? null, openedByUserId: caller.userId, openedByExternalIdentityId: caller.userId == null ? (caller.externalIdentityId ?? null) : null, openedAt: now,
   });
@@ -304,7 +315,15 @@ export async function openRevisionInTx(tx: Tx, caller: Caller, input: OpenInput,
   const chain: Chain = { revision: rev, sequence: 0, head: null };
   await appendEvent(tx, chain, { eventType: input.subjectType === "evidence_record" ? "document_scanned" : "document_created", actor, newState: "open", occurredAt: now, detail: { revisionHash: binding.revisionHash, revision, supersedes: supersedes?.revisionRef ?? null } });
 
-  const fields = input.fields?.length ? await placeFieldsInTx(tx, chain, caller, actor, input.fields, now) : [];
+  // SA3 — from a released layout, the layout's fields are copied in, each naming the layout. A later
+  // version of the layout changes nothing here, because these rows are copies.
+  let fields: { fieldKey: string; fieldRef: string }[] = [];
+  if (layout) {
+    if (layout.pageCount > rev.pageCount) refuse("bad_request", `Layout ${layout.layoutRef} covers ${layout.pageCount} page(s); the document is opened with ${rev.pageCount}`);
+    fields = await placeFieldsInTx(tx, chain, caller, actor, layout.fields, now, { layoutRef: layout.layoutRef, layoutVersion: layout.layoutVersion, fieldsHash: layout.fieldsHash });
+  } else if (input.fields?.length) {
+    fields = await placeFieldsInTx(tx, chain, caller, actor, input.fields, now);
+  }
   const signers: { signerRef: string; displayName: string }[] = [];
   for (const s of input.signers ?? []) signers.push(await assignSignerInTx(tx, chain, caller, actor, s, now));
   await emitOutbox(tx, rev, actor, "attest.document_opened", { revision, supersedes: supersedes?.revisionRef ?? null }, now);
@@ -322,7 +341,7 @@ async function requireOpenRevision(tx: Tx, caller: Caller, revisionRef: string):
   return chain;
 }
 
-async function placeFieldsInTx(tx: Tx, chain: Chain, caller: Caller, actor: ActorRow, inputs: FieldInput[], now: Date): Promise<{ fieldKey: string; fieldRef: string }[]> {
+async function placeFieldsInTx(tx: Tx, chain: Chain, caller: Caller, actor: ActorRow, inputs: FieldInput[], now: Date, fromLayout: { layoutRef: string; layoutVersion: number; fieldsHash: string } | null = null): Promise<{ fieldKey: string; fieldRef: string }[]> {
   const rev = chain.revision;
   if (rev.state !== "open") refuse("precondition", `Fields can be placed only while the revision is open; ${rev.revisionRef} is ${rev.state}`);
   const existing = await tx.select().from(attestFields).where(eq(attestFields.revisionId, rev.id));
@@ -332,7 +351,8 @@ async function placeFieldsInTx(tx: Tx, chain: Chain, caller: Caller, actor: Acto
     parseBox(f);
     if (f.page > rev.pageCount) refuse("bad_request", `Field ${f.fieldKey}: page ${f.page} is beyond the revision's ${rev.pageCount} page(s)`);
     const prior = existing.find(e => e.fieldKey === f.fieldKey);
-    const values = { fieldType: f.fieldType, page: f.page, xFrac: f.xFrac, yFrac: f.yFrac, widthFrac: f.widthFrac, heightFrac: f.heightFrac, signerRole: f.signerRole, required: f.required ?? true, signingOrder: f.signingOrder ?? null, subjectLineRef: f.subjectLineRef ?? null, groupKey: f.groupKey ?? null };
+    // An instance field placed by hand is not a layout's (and loses the pointer if a layout field is re-placed by hand).
+    const values = { fieldType: f.fieldType, page: f.page, xFrac: f.xFrac, yFrac: f.yFrac, widthFrac: f.widthFrac, heightFrac: f.heightFrac, signerRole: f.signerRole, required: f.required ?? true, signingOrder: f.signingOrder ?? null, subjectLineRef: f.subjectLineRef ?? null, groupKey: f.groupKey ?? null, layoutRef: fromLayout ? f.layoutRef ?? fromLayout.layoutRef : null };
     if (prior) {
       await tx.update(attestFields).set(values).where(eq(attestFields.id, prior.id));
       out.push({ fieldKey: f.fieldKey, fieldRef: prior.fieldRef });
@@ -342,7 +362,7 @@ async function placeFieldsInTx(tx: Tx, chain: Chain, caller: Caller, actor: Acto
       out.push({ fieldKey: f.fieldKey, fieldRef });
     }
   }
-  await appendEvent(tx, chain, { eventType: "fields_placed", actor, occurredAt: now, detail: { fields: out.map(o => o.fieldKey) } });
+  await appendEvent(tx, chain, { eventType: "fields_placed", actor, occurredAt: now, detail: fromLayout ? { fields: out.map(o => o.fieldKey), layoutRef: fromLayout.layoutRef, layoutVersion: fromLayout.layoutVersion, layoutFieldsHash: fromLayout.fieldsHash } : { fields: out.map(o => o.fieldKey) } });
   return out;
 }
 
@@ -669,7 +689,11 @@ export async function declineSession(db: Db, actor: SubmitActor, scope: SubmitSc
 /* Finalize, void, supersede                                            */
 /* ------------------------------------------------------------------ */
 
-export type FinalizeResult = { revisionRef: string; state: "finalized"; artifactRef: string; receiptHash: string; eventChainHead: string; alreadyFinalized: boolean };
+export type FinalizeResult = {
+  revisionRef: string; state: "finalized"; artifactRef: string; receiptHash: string; eventChainHead: string; alreadyFinalized: boolean;
+  /** SA3 — the signed PDF. Null only for a revision finalized before SA3, which has a receipt and no PDF. */
+  pdf: { artifactRef: string; contentHash: string; byteLength: number; rendererKey: string; rendererVersion: string } | null;
+};
 
 async function receiptFor(tx: Tx, rev: AttestDocumentRevisionRow, generatedAt: Date) {
   const [fields, signers, sessions, events] = await Promise.all([
@@ -693,6 +717,35 @@ async function receiptFor(tx: Tx, rev: AttestDocumentRevisionRow, generatedAt: D
   }) };
 }
 
+/**
+ * SA3 — render the finalized PDF from the revision's rows and sealed bytes, store it content-addressed,
+ * record it as a `finalized_pdf` artifact (never rewritten: 0246) and chain an `artifact_generated` event.
+ * The renderer is deterministic, so `verifyRevision` can re-render it and compare (design §8.4–8.5).
+ */
+async function finalizedPdfInTx(tx: Tx, chain: Chain, rev: AttestDocumentRevisionRow, actor: ActorRow, caller: Caller, chainHead: string, finalizedAt: Date): Promise<NonNullable<FinalizeResult["pdf"]>> {
+  let rendered: ReturnType<typeof renderFinalizedPdf>;
+  let sourcePages = 0;
+  try {
+    const input = await loadSignedPdfInput(tx, rev, { finalizedAt, chainHead });
+    sourcePages = input.pages.length;
+    rendered = renderFinalizedPdf(input);
+  } catch (e) {
+    if (e instanceof SignedPdfUnavailable) return refuse("precondition", `The signed PDF cannot be produced, so ${rev.revisionRef} is not finalized: ${e.message}`);
+    throw e;
+  }
+  const storageKey = signedPdfStorageKey(rev.orgScopeKey, rev.revisionRef, rendered.contentHash);
+  // A storage failure throws, and the finalization rolls back with it: no artifact row points at bytes that are not there.
+  await storagePut(storageKey, rendered.bytes, SIGNED_PDF_MIME);
+  const artifactRef = ref("ATA");
+  const ins = await tx.insert(attestArtifacts).values({
+    artifactRef, revisionId: rev.id, orgRef: rev.orgRef, kind: "finalized_pdf", storageKey, manifestJson: null, mimeType: SIGNED_PDF_MIME,
+    byteLength: rendered.bytes.length, contentHash: rendered.contentHash, sourceRevisionHash: rev.revisionHash, eventChainHead: chainHead,
+    rendererKey: rendered.renderer.rendererKey, rendererVersion: rendered.renderer.rendererVersion, generatedByUserId: caller.userId!, generatedAt: finalizedAt,
+  });
+  await appendEvent(tx, chain, { eventType: "artifact_generated", actor, artifactId: Number(ins[0].insertId), artifactRef, occurredAt: finalizedAt, detail: { kind: "finalized_pdf", contentHash: rendered.contentHash, byteLength: rendered.bytes.length, renderer: `${rendered.renderer.rendererKey}/${rendered.renderer.rendererVersion}`, sourcePages } });
+  return { artifactRef, contentHash: rendered.contentHash, byteLength: rendered.bytes.length, rendererKey: rendered.renderer.rendererKey, rendererVersion: rendered.renderer.rendererVersion };
+}
+
 export async function finalizeRevision(db: Db, caller: Caller, revisionRef: string): Promise<FinalizeResult> {
   const now = secs(new Date());
   try {
@@ -701,7 +754,8 @@ export async function finalizeRevision(db: Db, caller: Caller, revisionRef: stri
       const rev = chain.revision;
       if (rev.state === "finalized") {
         const art = (await tx.select().from(attestArtifacts).where(and(eq(attestArtifacts.revisionId, rev.id), eq(attestArtifacts.kind, "audit_receipt"))).limit(1))[0]!;
-        return { revisionRef, state: "finalized" as const, artifactRef: art.artifactRef, receiptHash: rev.receiptHash!, eventChainHead: rev.eventChainHead!, alreadyFinalized: true };
+        const pdfArt = (await tx.select().from(attestArtifacts).where(and(eq(attestArtifacts.revisionId, rev.id), eq(attestArtifacts.kind, "finalized_pdf"))).limit(1))[0] ?? null;
+        return { revisionRef, state: "finalized" as const, artifactRef: art.artifactRef, receiptHash: rev.receiptHash!, eventChainHead: rev.eventChainHead!, alreadyFinalized: true, pdf: pdfArt ? { artifactRef: pdfArt.artifactRef, contentHash: pdfArt.contentHash, byteLength: pdfArt.byteLength, rendererKey: pdfArt.rendererKey, rendererVersion: pdfArt.rendererVersion } : null };
       }
       const t = revisionTransition(rev.state, "finalize");
       if (!t.ok) refuse("precondition", `Cannot finalize ${revisionRef}: ${t.reason}`);
@@ -721,8 +775,11 @@ export async function finalizeRevision(db: Db, caller: Caller, revisionRef: stri
       const artifactId = Number(aIns[0].insertId);
       await tx.update(attestDocumentRevisions).set({ state: "finalized", finalizedAt: now, finalizedByUserId: caller.userId!, artifactId, receiptHash: r.manifest.receiptHash, eventChainHead: fin.eventHash }).where(eq(attestDocumentRevisions.id, rev.id));
       await appendEvent(tx, chain, { eventType: "artifact_generated", actor, artifactId, artifactRef, occurredAt: now, detail: { kind: "audit_receipt", contentHash: r.manifest.receiptHash } });
-      await emitOutbox(tx, rev, actor, "attest.document_finalized", { artifactRef, receiptHash: r.manifest.receiptHash, eventChainHead: fin.eventHash }, now);
-      return { revisionRef, state: "finalized" as const, artifactRef, receiptHash: r.manifest.receiptHash, eventChainHead: fin.eventHash, alreadyFinalized: false };
+      // SA3 — the signed PDF, in this transaction: if it cannot be rendered or stored, nothing above commits
+      // and the revision stays completed. Its inputs are the rows and sealed bytes, checked against their hashes.
+      const pdf = await finalizedPdfInTx(tx, chain, rev, actor, caller, fin.eventHash, now);
+      await emitOutbox(tx, rev, actor, "attest.document_finalized", { artifactRef, receiptHash: r.manifest.receiptHash, eventChainHead: fin.eventHash, pdfArtifactRef: pdf.artifactRef, pdfHash: pdf.contentHash }, now);
+      return { revisionRef, state: "finalized" as const, artifactRef, receiptHash: r.manifest.receiptHash, eventChainHead: fin.eventHash, alreadyFinalized: false, pdf };
     });
   } catch (e) {
     // Two finalized revisions of one instance: the generated finalizedKey's unique index refused the second (§6.5 race 4).
@@ -822,11 +879,16 @@ export async function viewRevision(db: Db, scope: ReadScope, revisionRef: string
     signers: signers.map(s => ({ signerRef: s.signerRef, partyKind: s.partyKind, displayName: s.displayName, company: s.company, signerRole: s.signerRole, requiredAuth: s.requiredAuth, signingOrder: s.signingOrder, state: s.state, userId: external ? null : s.userId, externalIdentityId: external ? null : s.externalIdentityId })),
     sessions: sessions.map(s => ({ sessionRef: s.sessionRef, signerRef: signers.find(x => x.id === s.signerId)?.signerRef ?? null, authMethod: s.authMethod, state: s.state, rejectionCode: s.rejectionCode, rejectionReason: s.rejectionReason, capturedOffline: s.capturedOffline, deviceRef: s.deviceRef, keyFingerprint: s.keyFingerprint, startedAt: s.startedAt, completedAt: s.completedAt })),
     events: events.map(e => ({ sequence: e.sequence, eventType: e.eventType, actorSource: e.actorSource, actorUserId: external ? null : e.actorUserId, previousState: e.previousState, newState: e.newState, detail: e.detailJson ? JSON.parse(e.detailJson) : null, prevEventHash: e.prevEventHash, eventHash: e.eventHash, occurredAt: e.occurredAt, recordedAt: e.recordedAt })),
-    artifacts: artifacts.map(a => ({ artifactRef: a.artifactRef, kind: a.kind, contentHash: a.contentHash, sourceRevisionHash: a.sourceRevisionHash, eventChainHead: a.eventChainHead, byteLength: a.byteLength, generatedAt: a.generatedAt })),
+    artifacts: artifacts.map(a => ({ artifactRef: a.artifactRef, kind: a.kind, contentHash: a.contentHash, sourceRevisionHash: a.sourceRevisionHash, eventChainHead: a.eventChainHead, byteLength: a.byteLength, generatedAt: a.generatedAt, rendererKey: a.rendererKey, rendererVersion: a.rendererVersion })),
   };
 }
 
-export type VerifyResult = { revisionRef: string; chain: ReturnType<typeof verifyChain>; receipt: { declared: string | null; recomputed: string | null; matches: boolean } | null; head: { declared: string | null; matches: boolean }; verified: boolean };
+export type VerifyResult = {
+  revisionRef: string; chain: ReturnType<typeof verifyChain>; receipt: { declared: string | null; recomputed: string | null; matches: boolean } | null; head: { declared: string | null; matches: boolean };
+  /** SA3 — null when the revision has no signed PDF (not finalized, or finalized before SA3). */
+  pdf: { artifactRef: string; declared: string; rerendered: string | null; stored: string | null; matches: boolean; reason: string | null } | null;
+  verified: boolean;
+};
 
 export async function verifyRevision(db: Db, caller: Caller, revisionRef: string): Promise<VerifyResult> {
   const now = secs(new Date());
@@ -850,10 +912,44 @@ export async function verifyRevision(db: Db, caller: Caller, revisionRef: string
     }
     // The head recorded at finalization must be one of the hashes in the chain (events appended after it are fine).
     const head = { declared: rev.eventChainHead, matches: rev.eventChainHead == null || events.some(e => e.eventHash === rev.eventChainHead) };
-    const verified = chainResult.ok && head.matches && (receipt == null || receipt.matches);
+    // SA3 — the signed PDF, three legs: its recorded hash, a re-render from the rows and sealed bytes (the
+    // renderer is deterministic), and the hash of the bytes actually stored. Reported, never repaired.
+    let pdf: VerifyResult["pdf"] = null;
+    if (rev.state === "finalized" || rev.state === "superseded") {
+      const art = (await tx.select().from(attestArtifacts).where(and(eq(attestArtifacts.revisionId, rev.id), eq(attestArtifacts.kind, "finalized_pdf"))).limit(1))[0];
+      if (art) {
+        let rerendered: string | null = null, stored: string | null = null, reason: string | null = null;
+        try { rerendered = renderFinalizedPdf(await loadSignedPdfInput(tx, rev, { finalizedAt: art.generatedAt, chainHead: art.eventChainHead })).contentHash; }
+        catch (e) { reason = e instanceof Error ? `re-render failed: ${e.message}` : "re-render failed"; }
+        try { stored = art.storageKey ? sha256Hex(await storageRead(art.storageKey)) : null; }
+        catch { reason = reason ?? "the stored PDF cannot be read"; }
+        const matches = rerendered === art.contentHash && stored === art.contentHash;
+        if (!matches && !reason) reason = rerendered !== art.contentHash ? "the record no longer re-renders to the signed PDF's recorded hash" : "the stored bytes do not hash to the signed PDF's recorded hash";
+        pdf = { artifactRef: art.artifactRef, declared: art.contentHash, rerendered, stored, matches, reason };
+      }
+    }
+    const verified = chainResult.ok && head.matches && (receipt == null || receipt.matches) && (pdf == null || pdf.matches);
     const actor: ActorRow = { source: "human", userId: caller.userId, externalIdentityId: null, deviceRef: caller.deviceRef ?? null };
-    await appendEvent(tx, chain, { eventType: "verification_run", actor, occurredAt: now, detail: { verified, chain: chainResult.ok ? "ok" : chainResult.reason, receipt: receipt?.matches ?? null } });
-    return { revisionRef, chain: chainResult, receipt, head, verified };
+    await appendEvent(tx, chain, { eventType: "verification_run", actor, occurredAt: now, detail: { verified, chain: chainResult.ok ? "ok" : chainResult.reason, receipt: receipt?.matches ?? null, pdf: pdf?.matches ?? null } });
+    return { revisionRef, chain: chainResult, receipt, head, pdf, verified };
+  });
+}
+
+/**
+ * SA3 — the signed PDF, as a short-lived read. The export event is written first and the read is minted
+ * inside the same transaction (the restricted-vault rule: no row, no export). The URL is a bearer
+ * capability with a short life; it is returned to the authorized caller and never stored.
+ */
+export async function exportArtifact(db: Db, caller: Caller, revisionRef: string): Promise<{ artifactRef: string; contentHash: string; byteLength: number; mimeType: string; renderer: string; url: string }> {
+  const now = secs(new Date());
+  return db.transaction(async tx => {
+    const chain = await requireOpenRevision(tx, caller, revisionRef);
+    const art = (await tx.select().from(attestArtifacts).where(and(eq(attestArtifacts.revisionId, chain.revision.id), eq(attestArtifacts.kind, "finalized_pdf"))).limit(1))[0];
+    if (!art?.storageKey) return refuse("precondition", `${revisionRef} has no signed PDF; it is produced when the revision is finalized`);
+    const actor: ActorRow = { source: "human", userId: caller.userId, externalIdentityId: null, deviceRef: caller.deviceRef ?? null };
+    await appendEvent(tx, chain, { eventType: "artifact_exported", actor, artifactId: art.id, artifactRef: art.artifactRef, occurredAt: now, detail: { kind: art.kind, contentHash: art.contentHash } });
+    const url = await storageGetSignedUrl(art.storageKey);
+    return { artifactRef: art.artifactRef, contentHash: art.contentHash, byteLength: art.byteLength, mimeType: art.mimeType, renderer: `${art.rendererKey}/${art.rendererVersion}`, url };
   });
 }
 

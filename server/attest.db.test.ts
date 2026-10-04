@@ -8,7 +8,17 @@
  * and three roles on one document; device attestation in both directions with a real P-256 key;
  * idempotent resubmission; concurrent finalization; export authorization; and the closeout producer.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// SA3 — finalizing renders the signed PDF from the sealed subject's bytes and stores it, so the object store
+// is an in-memory map that keeps exactly the bytes it was given (the fieldRuntime / attestOffline pattern).
+const objects = new Map<string, Buffer>();
+vi.mock("./storage", () => ({
+  storagePut: async (relKey: string, data: Buffer | Uint8Array | string) => { objects.set(relKey, Buffer.from(data as never)); return { key: relKey, url: `mem://${relKey}` }; },
+  storageGet: async (relKey: string) => ({ key: relKey, url: `mem://${relKey}` }),
+  storageGetSignedUrl: async (relKey: string) => `mem://${relKey}`,
+  storageRead: async (relKey: string) => { const b = objects.get(relKey); if (!b) throw new Error(`no object ${relKey}`); return b; },
+}));
 import mysql from "mysql2/promise";
 import { createHash, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { appRouter } from "./routers";
@@ -41,7 +51,10 @@ async function jobOwnedBy(orgRef: string | null) {
 async function sealedEvidence(orgRef: string | null, bytes = `scan-${rnd()}`) {
   const jobId = await jobOwnedBy(orgRef);
   const contentHash = sha(bytes);
-  const [e] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO evidenceRecords (jobId, title, category, mimeType, capturedAt, capturedBy, status, trackingNumber, recordType, sealState, currentVersion) VALUES (?,?,?,?,NOW(),1,'verified',?,'disposal_ticket','sealed',1)", [jobId, "Facility ticket 773621", "disposal", "image/jpeg", `EV-${rnd()}`]);
+  // The stored bytes hash to the seal: SA3's finalization reads them and refuses a subject that no longer matches its fingerprint.
+  const storageKey = `test/evidence/${rnd()}`;
+  objects.set(storageKey, Buffer.from(bytes));
+  const [e] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO evidenceRecords (jobId, title, category, mimeType, storageKey, capturedAt, capturedBy, status, trackingNumber, recordType, sealState, currentVersion) VALUES (?,?,?,?,?,NOW(),1,'verified',?,'disposal_ticket','sealed',1)", [jobId, "Facility ticket 773621", "disposal", "application/octet-stream", storageKey, `EV-${rnd()}`]);
   await pool.execute("INSERT INTO evidenceSeals (evidenceRecordId, version, canonicalManifest, contentHash, manifestHash, sealedAt, sealedByUserId, verificationResult) VALUES (?,1,'{}',?,?,NOW(),1,'verified')", [e.insertId, contentHash, sha(`manifest-${contentHash}`)]);
   return { evidenceId: e.insertId, contentHash, jobId, subjectRef: `evidence:${e.insertId}` };
 }
@@ -150,7 +163,9 @@ d("seven initials, three roles, one document — and what the database refuses a
     const [f1, f2] = await Promise.all([callerFor(office).attest.finalize({ revisionRef: opened.revisionRef }), callerFor(office2).attest.finalize({ revisionRef: opened.revisionRef })]);
     expect([f1.alreadyFinalized, f2.alreadyFinalized].sort()).toEqual([false, true]);
     expect(f1.artifactRef).toBe(f2.artifactRef);
-    expect(Number((await rows("SELECT COUNT(*) AS n FROM attestArtifacts a JOIN attestDocumentRevisions r ON r.id = a.revisionId WHERE r.revisionRef = ?", [opened.revisionRef]))[0]!.n)).toBe(1);
+    // SA3: a finalization produces one receipt and one signed PDF — and two concurrent finalizations still produce exactly that.
+    expect(f1.pdf?.artifactRef).toBe(f2.pdf?.artifactRef);
+    expect((await rows("SELECT a.kind FROM attestArtifacts a JOIN attestDocumentRevisions r ON r.id = a.revisionId WHERE r.revisionRef = ? ", [opened.revisionRef])).map(r => String(r.kind)).sort()).toEqual(["audit_receipt", "finalized_pdf"]);
     // The proof billing reads: seven lines acknowledged by the consultant on this hash, witnessed.
     const proof = await callerFor(office).attest.proof({ subjectType: "evidence_record", subjectRef: `evidence:${ev.evidenceId}:v1` });
     expect(proof).toMatchObject({ state: "finalized", revisionHash: ev.contentHash, receiptHash: f1.receiptHash });
@@ -192,6 +207,9 @@ d("seven initials, three roles, one document — and what the database refuses a
     expect(after.state).toBe("superseded");
     expect([after.revisionHash, after.receiptHash, after.eventChainHead, String(after.finalizedAt)]).toEqual([before.revisionHash, before.receiptHash, before.eventChainHead, String(before.finalizedAt)]);
     expect(after.supersededByRevisionId).not.toBeNull();
+    // SA3: the superseded revision's signed PDF is the same artifact, still re-rendering to the bytes it stored.
+    const pdfAfter = await callerFor(auditor).attest.verify({ revisionRef: opened.revisionRef });
+    expect(pdfAfter.pdf).toMatchObject({ declared: f1.pdf!.contentHash, rerendered: f1.pdf!.contentHash, stored: f1.pdf!.contentHash, matches: true });
     expect(Number((await rows("SELECT COUNT(*) AS n FROM attestMarks m JOIN attestSigningSessions s ON s.id = m.sessionId JOIN attestDocumentRevisions r ON r.id = s.revisionId WHERE r.revisionRef = ?", [next.revisionRef]))[0]!.n)).toBe(0);
     // Voiding an open revision; then nothing may be signed on it.
     const voided = await callerFor(other).attest.void({ revisionRef: next.revisionRef, reason: "rescanned a third time" });

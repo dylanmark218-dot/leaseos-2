@@ -73,8 +73,12 @@ async function member(orgRef: string, roles: string[]) {
 async function sealedEvidence(orgRef: string) {
   const [j] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO jobs (jobCode, type, customer, location, status, orgRef) VALUES (?,?,?,?,'dispatched',?)", [`JOB-${rnd()}`, "Hydrovac", "Fixture Energy", "10-22-045-06-W5", orgRef]);
   const jobId = j.insertId;
-  const contentHash = sha(`scan-${rnd()}`);
-  const [e] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO evidenceRecords (jobId, title, category, mimeType, capturedAt, capturedBy, status, trackingNumber, recordType, sealState, currentVersion) VALUES (?,?,?,?,NOW(),1,'verified',?,'disposal_ticket','sealed',1)", [jobId, "Facility ticket 773621", "disposal", "image/jpeg", `EV-${rnd()}`]);
+  // The stored bytes hash to the seal: SA3's finalization reads them and refuses a subject that no longer matches its fingerprint.
+  const scan = Buffer.from(`scan-${rnd()}`);
+  const contentHash = sha(scan);
+  const storageKey = `test/evidence/${rnd()}`;
+  objects.set(storageKey, scan);
+  const [e] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO evidenceRecords (jobId, title, category, mimeType, storageKey, capturedAt, capturedBy, status, trackingNumber, recordType, sealState, currentVersion) VALUES (?,?,?,?,?,NOW(),1,'verified',?,'disposal_ticket','sealed',1)", [jobId, "Facility ticket 773621", "disposal", "application/octet-stream", storageKey, `EV-${rnd()}`]);
   await pool.execute("INSERT INTO evidenceSeals (evidenceRecordId, version, canonicalManifest, contentHash, manifestHash, sealedAt, sealedByUserId, verificationResult) VALUES (?,1,'{}',?,?,NOW(),1,'verified')", [e.insertId, contentHash, sha(`manifest-${contentHash}`)]);
   return { evidenceId: e.insertId, contentHash, jobId, subjectRef: `evidence:${e.insertId}` };
 }

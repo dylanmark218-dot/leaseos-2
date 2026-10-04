@@ -102,6 +102,19 @@ the rest of the field runtime is proven today).
 
 ## Checkpoint SA3 — templates, layouts, PDF
 
+**Status: built 2026-10-04** on the branch after SA2's closure (`main` `d41407f` merged in) under the
+owner's SA3 ruling (`docs/sign-attest/SA3_OWNER_RULING.md`); migrations `0245`–`0246`; record in
+`docs/sign-attest/checkpoints/SA_IMPLEMENTATION_RECORD.md`. Built: layouts on a string
+`templateRevisionRef`, opening from a released layout, the finalized signed PDF (sealed JPEG pages
+embedded unchanged with vector marks, then a certificate; certificate only for other subjects) produced
+inside the finalization transaction, verified by re-rendering, exported under `attest.export`; the
+placement editor and the staff review screen (moved here from SA2 by the ruling). Not built, with the
+reasons in the ruling: Document Control template revisions and rendering from them, overlay onto
+imported PDFs, the register row, the `signing_requested` consumer (the workflow engine targets roles,
+not people), portal UI parity. The renderer is new (`attestPdf.ts`) rather than a change to
+`ticketPdf.ts`, whose output is the field ticket's own contract; it follows the same hand-written,
+dependency-free approach.
+
 **Depends on:** SA2; Document Control DC1/DC2 for template revisions; owner decision D-02.
 
 | Area | Work |

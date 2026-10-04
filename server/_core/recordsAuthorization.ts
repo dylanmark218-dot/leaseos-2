@@ -403,6 +403,7 @@ export type Permission =
   | "attest.read" | "attest.document.open" | "attest.field.place" | "attest.signer.assign"
   | "attest.sign_own" | "attest.decline_own" | "attest.witness"
   | "attest.finalize" | "attest.void" | "attest.supersede" | "attest.export"
+  | "attest.layout.manage"   // SA3 — draft, release and retire signable-field layouts
   // 0228 — Safety & Compliance Program Builder. read_own / acknowledge_own are universal and self-scoped
   // in the router (the caller's own policies, the caller's own signature); manage, approve and verify are
   // the acts that change what the company is taken to require, make a version binding, or close a loop.
@@ -847,6 +848,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.signer.assign",
     "attest.witness",
     "attest.finalize",
+    "attest.layout.manage",
     "board.publish",
     "board.moderate",
     "live_assist.review",
@@ -998,6 +1000,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.signer.assign",
     "attest.witness",
     "attest.finalize",
+    "attest.layout.manage",
     "attest.void",
     "attest.supersede",
     "attest.export",
@@ -1193,6 +1196,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.signer.assign",
     "attest.witness",
     "attest.finalize",
+    "attest.layout.manage",
     "attest.void",
     "attest.supersede",
     "attest.export",
@@ -2378,6 +2382,8 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "attest.void",
   "attest.supersede",
   "attest.export",
+  // SA3 — placing a layout fixes what every document opened from it will present for signing.
+  "attest.layout.manage",
 ] as const;
 
 export function isSensitivePermission(p: Permission): boolean {
@@ -3873,6 +3879,14 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "attest.verify": "attest.read",
   "attest.proof": "attest.read",
   "attest.exportReceipt": "attest.export",
+  // SA3 (docs/sign-attest/SA3_OWNER_RULING.md) — layouts on a template revision, and the signed PDF.
+  "attest.layoutCreate": "attest.layout.manage",
+  "attest.layoutUpdate": "attest.layout.manage",
+  "attest.layoutRelease": "attest.layout.manage",
+  "attest.layoutRetire": "attest.layout.manage",
+  "attest.layoutList": "attest.read",
+  "attest.layoutGet": "attest.read",
+  "attest.exportArtifact": "attest.export",
 } as const satisfies Record<string, Permission>;
 
 /**

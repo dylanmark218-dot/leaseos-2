@@ -10194,6 +10194,40 @@ export const attestEvents = mysqlTable("attestEvents", {
   type: index("attestEvents_type_idx").on(t.revisionId, t.eventType),
 }));
 export type AttestEventRow = typeof attestEvents.$inferSelect;
+
+/**
+ * 0245 — Sign & Attest SA3: signable-field layouts on a template revision (design §3.8). Copied into
+ * `attestFields` (with `layoutRef`) when a document is opened from a released layout; released layouts
+ * are immutable at the database (0246). `templateRevisionRef` is Document Control's reference held as a
+ * string with no foreign key — DC's template revisions are not on main, and the design keys it this way.
+ */
+export const attestFieldLayouts = mysqlTable("attestFieldLayouts", {
+  id: int("id").autoincrement().primaryKey(),
+  layoutRef: varchar("layoutRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  orgScopeKey: varchar("orgScopeKey", { length: 64 }).notNull(),
+  templateRevisionRef: varchar("templateRevisionRef", { length: 64 }).notNull(),
+  layoutVersion: int("layoutVersion").notNull(),
+  name: varchar("name", { length: 200 }).notNull(),
+  status: mysqlEnum("status", ["draft", "released", "retired"]).default("draft").notNull(),
+  pageCount: int("pageCount").notNull(),
+  /** The fields, canonical (sorted by fieldKey, defaults filled); `fieldsHash` is sha256 of their canonical payload. */
+  fieldsJson: text("fieldsJson").notNull(),
+  fieldsHash: varchar("fieldsHash", { length: 64 }).notNull(),
+  supersedesLayoutId: int("supersedesLayoutId"),
+  createdByUserId: int("createdByUserId").notNull(),
+  releasedByUserId: int("releasedByUserId"),
+  releasedAt: timestamp("releasedAt"),
+  retiredByUserId: int("retiredByUserId"),
+  retiredAt: timestamp("retiredAt"),
+  retireReason: varchar("retireReason", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().notNull(),
+}, (t) => ({
+  templateVersion: uniqueIndex("attestFieldLayouts_template_version_uq").on(t.orgScopeKey, t.templateRevisionRef, t.layoutVersion),
+  template: index("attestFieldLayouts_template_idx").on(t.orgScopeKey, t.templateRevisionRef, t.status),
+}));
+export type AttestFieldLayoutRow = typeof attestFieldLayouts.$inferSelect;
 /** 0217 — a person at the customer, keyed to the account; roles are rows (customerContactRoles). */
 export const customerContacts = mysqlTable("customerContacts", {
   id: int("id").autoincrement().primaryKey(),

@@ -18,11 +18,12 @@ import { getDb } from "./db";
 import { AmbiguousOrganization, resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { ATTEST_AUTH_METHODS, ATTEST_FIELD_TYPES, ATTEST_INPUT_KINDS, ATTEST_MARK_KINDS, ATTEST_REVISION_STATES, ATTEST_SUBJECT_TYPES, CONSENT_VERSION_V1 } from "../shared/attest";
 import {
-  AttestRefusal, assignSigner, declineSession, exportReceipt, finalizeRevision, listRevisions, openRevision, placeFields, submitSession, supersedeRevision, verifyRevision, viewRevision, voidRevision,
+  AttestRefusal, assignSigner, declineSession, exportArtifact, exportReceipt, finalizeRevision, listRevisions, openRevision, placeFields, submitSession, supersedeRevision, verifyRevision, viewRevision, voidRevision,
   type Caller, type RefusalCode,
 } from "./_core/attest/attestService";
 import { attestProofFor } from "./_core/attest/attestProof";
 import { submitDeviceEnvelope } from "./_core/attest/attestOffline";
+import { createLayout, getLayout, listLayouts, releaseLayout, retireLayout, updateLayout } from "./_core/attest/attestLayouts";
 import { permissionsFor } from "./_core/recordsAuthorization";
 import type { Db } from "./_core/dbTypes";
 
@@ -88,6 +89,8 @@ export const attestRouter = router({
       fields: z.array(fieldInput).max(200).optional(), signers: z.array(signerInput).max(50).optional(),
       pageCount: z.number().int().positive().max(500).optional(), pageGeometry: z.array(z.object({ widthPt: z.number().positive(), heightPt: z.number().positive(), rotation: z.number().int().optional(), sourceEvidenceRecordId: z.number().int().positive().nullable().optional() }).strict()).max(500).optional(),
       completionRule: z.enum(["all_required_fields", "all_required_fields_in_order"]).optional(), reuseOpen: z.boolean().optional(),
+      /** SA3 — open from a released layout: its fields are copied in. Exclusive with `fields`. */
+      layoutRef: z.string().min(3).max(64).optional(),
     }).strict())
     .mutation(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => openRevision(d, c, input)); }),
 
@@ -157,6 +160,41 @@ export const attestRouter = router({
   proof: roleProcedure("attest.proof")
     .input(z.object({ subjectType: z.enum(ATTEST_SUBJECT_TYPES), subjectRef: z.string().max(120).optional(), instanceRef: z.string().max(120).optional() }).strict())
     .query(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return attestProofFor(d, { orgRef: c.orgRef }, input); }),
+
+  /* ---- SA3: layouts on a template revision (docs/sign-attest/SA3_OWNER_RULING.md) ---- */
+
+  /** A new draft layout (version 1, or the next version after the latest). SENSITIVE: attest.layout.manage. */
+  layoutCreate: roleProcedure("attest.layoutCreate")
+    .input(z.object({ templateRevisionRef: z.string().min(1).max(64), name: z.string().min(1).max(200), pageCount: z.number().int().positive().max(500), fields: z.array(fieldInput).min(1).max(200) }).strict())
+    .mutation(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => createLayout(d, c, input)); }),
+
+  /** Replace a DRAFT layout's fields. A released layout refuses here and in the database (0246). */
+  layoutUpdate: roleProcedure("attest.layoutUpdate")
+    .input(z.object({ layoutRef: REF, name: z.string().min(1).max(200).optional(), pageCount: z.number().int().positive().max(500).optional(), fields: z.array(fieldInput).min(1).max(200) }).strict())
+    .mutation(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => updateLayout(d, c, input.layoutRef, input)); }),
+
+  /** Draft → released: the fields and their hash are fixed; documents may be opened from it. */
+  layoutRelease: roleProcedure("attest.layoutRelease")
+    .input(z.object({ layoutRef: REF }).strict())
+    .mutation(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => releaseLayout(d, c, input.layoutRef)); }),
+
+  /** Released → retired: nothing new opens from it; documents already opened keep their copies. */
+  layoutRetire: roleProcedure("attest.layoutRetire")
+    .input(z.object({ layoutRef: REF, reason: z.string().min(10).max(500) }).strict())
+    .mutation(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => retireLayout(d, c, input.layoutRef, input.reason)); }),
+
+  layoutList: roleProcedure("attest.layoutList")
+    .input(z.object({ templateRevisionRef: z.string().max(64).optional(), status: z.enum(["draft", "released", "retired"]).optional() }).strict().optional())
+    .query(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return listLayouts(d, c.orgRef, input ?? {}); }),
+
+  layoutGet: roleProcedure("attest.layoutGet")
+    .input(z.object({ layoutRef: REF }).strict())
+    .query(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => getLayout(d, c.orgRef, input.layoutRef)); }),
+
+  /** SA3 — the signed PDF as a short-lived read; the export event is written first. SENSITIVE: attest.export. */
+  exportArtifact: roleProcedure("attest.exportArtifact")
+    .input(z.object({ revisionRef: REF }).strict())
+    .mutation(async ({ ctx, input }) => { const d = await db(); const c = await callerFor(d, ctx.user.id); return refusing(() => exportArtifact(d, c, input.revisionRef)); }),
 
   /** The audit receipt's bytes. The export event is written before they are handed over. SENSITIVE. */
   exportReceipt: roleProcedure("attest.exportReceipt")
