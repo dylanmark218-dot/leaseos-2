@@ -33,6 +33,7 @@ function readRefreshCookie(req: { headers?: { cookie?: string } }): { familyRef:
   return { familyRef: value.slice(0, dot), verifier: value.slice(dot + 1) };
 }
 import { TRPCError } from "@trpc/server";
+import { requireCallerUnits, requireUnitInScope } from "./unitScope";
 import { z } from "zod";
 import { storageKeyInput } from "./_core/storageKey";
 /**
@@ -52,6 +53,9 @@ import {
   financeRouter,
   payrollRouter,
 } from "./payrollRouter";
+import { payrollCompensationRouter } from "./payrollCompensationRouter";   // payroll P1 (0226)
+import { payrollScheduleRouter } from "./payrollScheduleRouter";   // payroll P2 (0227)
+import { sourceRegistryRouter } from "./sourceRegistryRouter";   // approved external source registry (0233)
 import { fundingRouter, portalsRouter } from "./portalFundingRouter";
 import { purchasingRouter, recoveryRouter, roadsideRouter, vendorRouter } from "./purchasingRouter";
 import { deviceRouter, syncRouter } from "./deviceRouter";
@@ -69,6 +73,7 @@ async function scopeFor(userId: number) {
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
   return { tenantId: (await resolveActingScope(db, userId)).tenantId };
 }
+
 import { securityIncidentsRouter } from "./securityIncidentsRouter";
 import { sessionRouter } from "./sessionRouter";
 import { clearOrganizationSelectionCookie } from "./_core/organizationSelectionCookie";
@@ -80,6 +85,7 @@ import { drizzleWidgetLayoutStore } from "./widgetLayouts";
 import { widgetReaderFor } from "./widgetSources";
 import { automationPolicyRouter } from "./automationPolicyRouter";
 import { restrictedVaultRouter } from "./restrictedVaultRouter";
+import { safetyProgramRouter } from "./safetyProgramRouter";
 import { composeReadiness } from "./readinessComposer";
 import { branchRolesFor } from "./_core/widgetRoleKeys";
 import { isDomainRole, permissionsForDomainRole } from "./_core/recordsAuthorization";
@@ -95,6 +101,7 @@ import {
   unitInScope,
   workOrderInScope,
   proposalInScope,
+  assistantTargetsInScope,
   rateCardInScope,
   trackingSubjectInScope,
   transferTrackingNumber,
@@ -131,12 +138,19 @@ import { attestRouter } from "./attestRouter";
 import { hosRouter } from "./hosRouter";
 import { portalRouter } from "./portalRouter";
 import { shopRouter } from "./shopRouter";
+import { maintenanceRouter } from "./maintenanceRouter";
+import { fleetPortfolioRouter } from "./fleetPortfolioRouter";
 import { assetRouter } from "./assetRouter";
 import { projectRouter } from "./projectRouter";
 import { inboundRouter, integrationRouter } from "./integrationRouter";
+import { integrationHubRouter } from "./integrationHubRouter";
 import { telematicsRouter } from "./telematicsRouter";
 import { workforceRouter } from "./workforceRouter";
 import { trainingAcademyRouter } from "./trainingAcademyRouter";
+import { driverPortfolioRouter } from "./driverPortfolioRouter";
+import { decideComplianceCredential, recordCredentialEntry } from "./credentialVerificationService";
+import { dbOrThrow } from "./driverPortfolioService";
+import { isMedicalDocType } from "./_core/compliancePassport";
 import { contractorOperationsRouter } from "./contractorOperationsRouter";
 import { auditRouter } from "./auditRouter";
 import { spatialRouter } from "./spatialRouter";
@@ -174,7 +188,6 @@ import {
   listJobUnits,
   createInspection,
   listInspections,
-  reviewComplianceDocument,
   listLocationIdentities,
   createLocationIdentity,
   listManifests,
@@ -350,6 +363,7 @@ export const appRouter = router({
   widgets: widgetsRouter(widgetDeps),
   automationPolicy: automationPolicyRouter,
   restrictedVault: restrictedVaultRouter,
+  safetyProgram: safetyProgramRouter,
   manifestCustody: manifestCustodyRouter,
   securityIncidents: securityIncidentsRouter,
   commercialOffice: commercialOfficeRouter,
@@ -373,6 +387,9 @@ export const appRouter = router({
   people: peopleRouter,
   records: recordsRouter,
   payroll: payrollRouter,
+  payrollCompensation: payrollCompensationRouter,
+  payrollSchedule: payrollScheduleRouter,
+  sourceRegistry: sourceRegistryRouter,
   contractors: contractorRouter,
   contractorOperations: contractorOperationsRouter,
   finance: financeRouter,
@@ -407,12 +424,18 @@ export const appRouter = router({
   // v21.10 — external identities only; gated by externalProcedure, never by roles.
   portal: portalRouter,
   shop: shopRouter,
+  // 0199 — fleet maintenance, checkpoint 1: who owns a work order, and cancelling one.
+  maintenance: maintenanceRouter,
+  // 0200 — the Fleet & Equipment Portfolio: holds, the meter record, the unit's operational state.
+  fleet: fleetPortfolioRouter,
   asset: assetRouter,
   project: projectRouter,
   integration: integrationRouter,
+  integrationHub: integrationHubRouter,
   telematics: telematicsRouter,
   workforce: workforceRouter,
   academy: trainingAcademyRouter,
+  driverPortfolio: driverPortfolioRouter,
   audit: auditRouter,
   spatial: spatialRouter,
   // v21.18 — machines only; gated by integrationProcedure, never by roles.
@@ -535,7 +558,9 @@ export const appRouter = router({
             category: z.string().min(1).max(80),
             fileName: z.string().min(1).max(220),
             mimeType: z.string().min(1).max(120),
-            dataBase64: z.string().min(1),
+            // 15 MiB of bytes is exactly this many base64 characters. Refusing
+            // here stops an oversized upload before it is decoded into memory.
+            dataBase64: z.string().min(1).max(20_971_520),
             latitude: z.number().optional(),
             longitude: z.number().optional(),
             notes: z.string().optional(),
@@ -554,6 +579,9 @@ export const appRouter = router({
           }
           if (input.clientCaptureRef) {
             const existing = await findEvidenceByClientCaptureRef(input.clientCaptureRef);
+            // SEC-1: idempotent for the person who uploaded it. The reference is globally unique, so
+            // anyone else sending it is refused — never handed that record's id and storage key.
+            if (existing && existing.capturedBy !== ctx.user.id) throw new TRPCError({ code: "CONFLICT", message: "This capture reference is already in use" });
             if (existing) return { id: existing.id, key: existing.storageKey ?? "", alreadyUploaded: true as const };
           }
           const safeName = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "-");
@@ -649,8 +677,16 @@ export const appRouter = router({
             notes: z.string().optional(),
           })
         )
-        .mutation(async ({ ctx, input }) =>
-          createTrip({
+        .mutation(async ({ ctx, input }) => {
+          const scope = await scopeFor(ctx.user.id);
+          /*
+           * A trip may not name a unit the caller's organization cannot see. This wrote any unitId it
+           * was given, so one organization could put a trip — its distance, its odometer, its IFTA
+           * miles — on another organization's truck. Scoped as every unit-keyed write is, and out of
+           * scope is "not found", worded exactly as for a unit that does not exist.
+           */
+          if (input.unitId != null && !(await unitInScope(input.unitId, scope))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
+          return createTrip({
             ...input,
             distanceKm:
               input.distanceKm ??
@@ -658,8 +694,8 @@ export const appRouter = router({
               input.odometerEndKm !== undefined
                 ? Math.max(0, input.odometerEndKm - input.odometerStartKm)
                 : undefined),
-          }, await scopeFor(ctx.user.id))
-        ),
+          }, scope);
+        }),
       update: roleProcedure("trips.update")
         .input(
           z.object({
@@ -836,6 +872,13 @@ export const appRouter = router({
           })
         )
         .mutation(async ({ ctx, input }) => {
+          await requireCallerUnits(ctx.user.id, { unitId: input.unitId });   // CP1.5 — before the model is asked anything; the proposal would be visible to the unit's owner
+          // SEC-1: every id the draft will store is authority at commit, so each must be in the
+          // caller's organization — refused here, before the model is called, with the same
+          // not-found a missing record gets.
+          if (!(await assistantTargetsInScope(input, await scopeFor(ctx.user.id)))) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Record not found" });
+          }
           if (input.idempotencyKey) {
             const existing = await getAssistantProposal(input.idempotencyKey);
             if (existing) {
@@ -1170,8 +1213,10 @@ export const appRouter = router({
         .input(z.object({ unitId: z.number().int().optional() }).optional())
         .query(async ({ ctx, input }) => {
         // P4.1: scope guard
-        if (input?.unitId != null && !(await unitInScope(input.unitId, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
-        return listWorkOrders(input?.unitId);
+        const scope = await scopeFor(ctx.user.id);
+        if (input?.unitId != null && !(await unitInScope(input.unitId, scope))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
+        // 0199 — without a unit this listed every organization's work orders. It lists the caller's.
+        return listWorkOrders(input?.unitId, scope);
       }),
       create: roleProcedure("workOrders.create")
         .input(
@@ -1208,22 +1253,19 @@ export const appRouter = router({
         .mutation(async ({ ctx, input }) => {
         // P4.1: scope guard
         if (input?.unitId != null && !(await unitInScope(input.unitId, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
-        return createWorkOrder(input);
+        return createWorkOrder({ ...input, openedByUserId: ctx.user.id });
       }),
       update: roleProcedure("workOrders.update")
         .input(
           z.object({
             id: z.number().int().positive(),
-            status: z
-              .enum([
-                "draft",
-                "open",
-                "in_progress",
-                "waiting_parts",
-                "ready_for_service",
-                "closed",
-              ])
-              .optional(),
+            /*
+             * 0199 — status is not editable here. This took any status, including backwards, and so
+             * walked around `shop.workOrderAdvance`'s forward-only rule; a status sent now is refused
+             * at the schema, not dropped quietly. Moving a work order is `shop.workOrderAdvance`;
+             * cancelling one is `maintenance.workOrderCancel`.
+             */
+            status: REFUSED,
             priority: z.enum(["routine", "urgent", "critical"]).optional(),
             startedAt: z.coerce.date().optional(),
             completedAt: z.coerce.date().optional(),
@@ -1240,7 +1282,7 @@ export const appRouter = router({
         // P4.1: scope guard
         if (!(await workOrderInScope(input.id, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Work order ${input.id} not found` });
         
-          const { id, ...values } = input;
+          const { id, status: _refused, ...values } = input;
           return updateWorkOrder(id, values);
         }),
     }),
@@ -1661,6 +1703,9 @@ export const appRouter = router({
         // P4.1: scope guard
         const actingScope = await scopeFor(ctx.user.id);
         if (input?.jobId != null && !(await jobInScope(input.jobId, actingScope))) throw new TRPCError({ code: "NOT_FOUND", message: `Job ${input.jobId} not found` });
+        // CP1.5 (sweep #22) — the job was scoped, the unit only through a check in enforced mode. A job
+        // may not take another organization's truck, in any mode.
+        await requireUnitInScope(input.unitId, actingScope);
          // C1a — the check relied on must belong to the caller's organization too.
          const r = await createJobUnitGated({ ...input, actingScope }); return r.id; }),
       }),
@@ -1715,7 +1760,14 @@ export const appRouter = router({
               confidence: z.enum(["low", "medium", "high"]).default("medium"),
             })
           )
-          .mutation(async ({ ctx, input }) => createComplianceDocument({ ...input, verificationStatus: "needs_review" }, await scopeFor(ctx.user.id))),   // review is documents.review
+          .mutation(async ({ ctx, input }) => {
+            // A medical record is private whichever path files it (as compliance.credentialRecord does).
+            const privateDetail = isMedicalDocType(input.docType);
+            const id = await createComplianceDocument({ ...input, verificationStatus: "needs_review", recordedByUserId: ctx.user.id, privateDetail }, await scopeFor(ctx.user.id));
+            // The same entry row in the portfolio audit as a driver's own submission.
+            if (id) await recordCredentialEntry(await dbOrThrow(), { credentialId: Number(id), ownerType: input.ownerType, ownerId: input.ownerId, docType: input.docType, privateDetail, actorUserId: ctx.user.id, path: "documents.create", at: new Date() });
+            return id;
+          }),   // review is documents.review
         review: roleProcedure("documents.review")
           .input(
             z.object({
@@ -1723,7 +1775,12 @@ export const appRouter = router({
               status: z.enum(["verified", "rejected"]),
             })
           )
-          .mutation(async ({ ctx, input }) => { const ok = await reviewComplianceDocument(input.id, input.status, await scopeFor(ctx.user.id)); if (!ok) throw new TRPCError({ code: "NOT_FOUND", message: `Document ${input.id} not found` }); return ok; }),
+          // Through the one verification door (credentialVerificationService): subject scope, separation of
+          // duties, the needs_review state and the conditional update. Out of scope stays "Document N not found".
+          .mutation(async ({ ctx, input }) => {
+            await decideComplianceCredential({ credentialId: input.id, outcome: input.status, verifierUserId: ctx.user.id, path: "documents.review", notFoundMessage: `Document ${input.id} not found` });
+            return true;
+          }),
       }),
     }),
     compliance: router({

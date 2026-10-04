@@ -207,6 +207,8 @@ export const complianceDocuments = mysqlTable("complianceDocuments", {
   confidence: mysqlEnum("confidence", ["low", "medium", "high"])
     .default("medium")
     .notNull(),
+  /** 0236 — who entered the row. NULL = not known (historical rows are never back-filled). */
+  recordedByUserId: int("recordedByUserId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -299,7 +301,7 @@ export const facilities = mysqlTable("facilities", {
 export const inspections = mysqlTable("inspections", {
   id: int("id").autoincrement().primaryKey(),
   unitId: int("unitId").notNull(),
-  type: mysqlEnum("type", ["training", "pre_trip", "post_trip"]).notNull(),
+  type: mysqlEnum("type", ["training", "pre_trip", "post_trip", "return_to_service"]).notNull(),
   status: mysqlEnum("status", [
     "pass",
     "fail",
@@ -313,6 +315,12 @@ export const inspections = mysqlTable("inspections", {
   observedAt: timestamp("observedAt").notNull(),
   authenticatedOperatorId: int("authenticatedOperatorId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /* 0221 — a return-to-service inspection: the second person's verification of a released repair. */
+  inspectionRef: varchar("inspectionRef", { length: 64 }).unique(),
+  outcome: mysqlEnum("outcome", ["pass", "fail"]),
+  inspectorUserId: int("inspectorUserId"),
+  workOrderId: int("workOrderId"),
+  releaseId: int("releaseId"),
 });
 
 export const maintenanceDefects = mysqlTable("maintenanceDefects", {
@@ -347,6 +355,15 @@ export const maintenanceDefects = mysqlTable("maintenanceDefects", {
   resolvedByReleaseId: int("resolvedByReleaseId"),
   resolutionNote: varchar("resolutionNote", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /* 0221 — what the reporter said and proposed, kept apart from what was decided. `severity` above is the
+     decision readiness reads; `severityProposed` never is. NULL on rows from before 0221: not recorded. */
+  defectRef: varchar("defectRef", { length: 64 }).unique(),
+  source: mysqlEnum("source", ["driver_report", "mechanic_inspection", "roadside", "enforcement", "telematics", "office"]),
+  driverStatement: text("driverStatement"),
+  severityProposed: mysqlEnum("severityProposed", ["advisory", "inspection_required", "critical"]),
+  severityProposedByUserId: int("severityProposedByUserId"),
+  severityDecidedByUserId: int("severityDecidedByUserId"),
+  severityDecidedAt: timestamp("severityDecidedAt"),
 });
 
 export const deliveries = mysqlTable("deliveries", {
@@ -706,6 +723,8 @@ export const workOrders = mysqlTable("workOrders", {
     "waiting_parts",
     "ready_for_service",
     "closed",
+    // 0199 — cancelled is not closed: nothing was repaired, so it can never evidence a release.
+    "cancelled",
   ])
     .default("open")
     .notNull(),
@@ -722,6 +741,11 @@ export const workOrders = mysqlTable("workOrders", {
   parts: text("parts"),
   findings: text("findings"),
   correctiveAction: text("correctiveAction"),
+  /* 0199 — who opened it, and the cancellation act on the row it changes. NULL on older rows means not recorded. */
+  openedByUserId: int("openedByUserId"),
+  cancelledAt: timestamp("cancelledAt"),
+  cancelledByUserId: int("cancelledByUserId"),
+  cancelReason: varchar("cancelReason", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -3305,6 +3329,9 @@ export const payGroups = mysqlTable("payGroups", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** 0226 (D9) — `organizationWorkers.workerType`, the one classification vocabulary payroll snapshots. */
+export const WORKER_CLASSIFICATIONS = ["OWNER_DRIVER", "EMPLOYEE_DRIVER", "CO_DRIVER", "SWAMPER", "LABORER", "EQUIPMENT_OPERATOR", "HELPER", "SHOP_HAND", "MECHANIC", "MAINTENANCE_SUPERVISOR", "BOOKKEEPER", "DISPATCHER", "SAFETY_COMPLIANCE", "OFFICE_ADMIN"] as const;
+
 export const employeePayrollProfiles = mysqlTable("employeePayrollProfiles", {
   id: int("id").autoincrement().primaryKey(),
   operatorId: int("operatorId"),
@@ -3318,6 +3345,10 @@ export const employeePayrollProfiles = mysqlTable("employeePayrollProfiles", {
   effectiveFrom: timestamp("effectiveFrom").notNull(),
   terminatedAt: timestamp("terminatedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0226 (D9) — the normalized classification (organizationWorkers vocabulary), where it came from, and the worker row. */
+  workerClassification: mysqlEnum("workerClassification", WORKER_CLASSIFICATIONS),
+  classificationSource: mysqlEnum("classificationSource", ["organization_worker", "legacy_mapped"]),
+  organizationWorkerRef: varchar("organizationWorkerRef", { length: 64 }),
 });
 
 export const payRates = mysqlTable("payRates", {
@@ -3346,10 +3377,30 @@ export const payPeriods = mysqlTable("payPeriods", {
   financialEntityId: int("financialEntityId").notNull(),
   startsOn: timestamp("startsOn").notNull(),
   endsOn: timestamp("endsOn").notNull(),
-  state: mysqlEnum("state", ["draft", "collecting", "review", "approved", "processing", "paid", "closed", "amended"]).default("draft").notNull(),
+  /** 0227 adds `voided`. The P2 machine: collecting=OPEN, review=REVIEWING, approved=APPROVED (locked), processing, closed=FINALIZED, amended=CORRECTED, voided. `paid` reads as FINALIZED. */
+  state: mysqlEnum("state", ["draft", "collecting", "review", "approved", "processing", "paid", "closed", "amended", "voided"]).default("draft").notNull(),
   lockedAt: timestamp("lockedAt"),
   lockedByUserId: int("lockedByUserId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0227 (P2) — the schedule that generated the period; authoritative calendar dates [start, end); the machine's actors. */
+  payScheduleId: int("payScheduleId"),
+  periodStartDate: date("periodStartDate", { mode: "string" }),
+  periodEndDate: date("periodEndDate", { mode: "string" }),
+  paymentDate: date("paymentDate", { mode: "string" }),
+  cutoffDate: date("cutoffDate", { mode: "string" }),
+  createdByUserId: int("createdByUserId"),
+  submittedByUserId: int("submittedByUserId"),
+  submittedAt: timestamp("submittedAt"),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  finalizedByUserId: int("finalizedByUserId"),
+  finalizedAt: timestamp("finalizedAt"),
+  reopenedByUserId: int("reopenedByUserId"),
+  reopenedAt: timestamp("reopenedAt"),
+  reopenReason: varchar("reopenReason", { length: 400 }),
+  voidedByUserId: int("voidedByUserId"),
+  voidedAt: timestamp("voidedAt"),
+  voidReason: varchar("voidReason", { length: 400 }),
 });
 
 export const payrollTimeEntries = mysqlTable("payrollTimeEntries", {
@@ -3556,6 +3607,20 @@ export type InsertPersonalTaxDocuments = typeof personalTaxDocuments.$inferInser
  * B20.8 — External data source registry
  * ================================================================== */
 
+/* 0233 — the approved-source registry's vocabulary; the rules that use it are server/_core/sourceRegistry.ts. */
+export const SOURCE_LIFECYCLES = ["draft", "pending_approval", "approved", "suspended", "revoked", "retired"] as const;
+export const SOURCE_APPROVAL_STATES = ["proposed", "approved", "rejected", "superseded", "revoked"] as const;
+export const SOURCE_CLASSES = ["regulator", "government", "commercial", "community", "customer", "vendor"] as const;
+export const RISK_CLASSES = ["low", "moderate", "high"] as const;
+export const SENSITIVITY_CLASSES = ["public", "restricted", "confidential"] as const;
+export const ENDPOINT_SERVICE_TYPES = ["arcgis_feature_server", "arcgis_map_server", "rest_json", "geojson", "wfs", "json_feed", "xml", "csv", "webhook", "other"] as const;
+/** providerCredentials.authScheme, verbatim — an endpoint names a credential the way the credential store does. */
+export const ENDPOINT_AUTH_SCHEMES = ["NONE", "API_KEY", "STATIC_BEARER", "OAUTH2_CLIENT_CREDENTIALS", "OAUTH2_REFRESH", "SIGNED_REQUEST", "MUTUAL_TLS"] as const;
+export const ENDPOINT_METHODS = ["GET", "POST"] as const;
+export const ENDPOINT_PATH_MATCHES = ["exact", "prefix"] as const;
+export const ENDPOINT_OUTCOMES = ["ok", "http_error", "refused_registry", "refused_network", "timeout", "unexpected_response", "transport"] as const;
+export const SOURCE_EVENT_TYPES = ["seeded", "created", "updated", "endpoint_added", "endpoint_updated", "endpoint_disabled", "credential_bound", "review_requested", "rejected", "approved", "suspended", "resumed", "revoked", "retired"] as const;
+
 export const externalDataSources = mysqlTable("externalDataSources", {
   id: int("id").autoincrement().primaryKey(),
   sourceKey: varchar("sourceKey", { length: 120 }).notNull().unique(),
@@ -3585,6 +3650,19 @@ export const externalDataSources = mysqlTable("externalDataSources", {
   status: mysqlEnum("status", ["unverified", "verified", "superseded", "withdrawn"]).default("unverified").notNull(),
   notes: text("notes"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  // 0233 — the approval lifecycle (whether LeaseOS may contact the source), separate from `status`
+  // (whether its licence has been reviewed). See server/_core/sourceRegistry.ts.
+  lifecycle: mysqlEnum("lifecycle", SOURCE_LIFECYCLES).default("draft").notNull(),
+  revision: int("revision").default(1).notNull(),
+  rowVersion: int("rowVersion").default(1).notNull(),
+  revisionByUserId: int("revisionByUserId"),
+  lifecycleChangedAt: timestamp("lifecycleChangedAt"),
+  sourceClass: mysqlEnum("sourceClass", SOURCE_CLASSES),
+  riskClass: mysqlEnum("riskClass", RISK_CLASSES),
+  sensitivity: mysqlEnum("sensitivity", SENSITIVITY_CLASSES),
+  termsUrl: varchar("termsUrl", { length: 600 }),
+  createdByUserId: int("createdByUserId"),
+  updatedAt: timestamp("updatedAt"),
 });
 
 export const externalDatasetImports = mysqlTable("externalDatasetImports", {
@@ -3607,6 +3685,11 @@ export const externalDatasetImports = mysqlTable("externalDatasetImports", {
   failureReason: text("failureReason"),
   supersedesImportId: int("supersedesImportId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  // 0233 — the registry authority an import ran under.
+  endpointId: int("endpointId"),
+  sourceRevision: int("sourceRevision"),
+  approvalId: int("approvalId"),
+  purpose: varchar("purpose", { length: 80 }),
 });
 
 export const externalFeedFetches = mysqlTable("externalFeedFetches", {
@@ -3620,9 +3703,11 @@ export const externalFeedFetches = mysqlTable("externalFeedFetches", {
   recordCount: int("recordCount"),
   servedFromCache: boolean("servedFromCache").default(false).notNull(),
   staleSeconds: int("staleSeconds"),
-  outcome: mysqlEnum("outcome", ["ok", "rate_limited", "error", "stale_served", "unavailable"]).notNull(),
+  outcome: mysqlEnum("outcome", ["ok", "rate_limited", "error", "stale_served", "unavailable", "refused"]).notNull(),
   detail: varchar("detail", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  // 0233
+  endpointId: int("endpointId"),
 });
 
 export type InsertExternalDataSources = typeof externalDataSources.$inferInsert;
@@ -5612,6 +5697,8 @@ export const INBOUND_FEEDS = ["gps_position", "fuel_transaction", "eld_duty_stat
 export const integrationClients = mysqlTable("integrationClients", {
   id: int("id").autoincrement().primaryKey(),
   orgRef: varchar("orgRef", { length: 40 }),
+  /** 0229 — the Integration Hub connector this machine identity belongs to. NULL for a pre-Hub client. */
+  connectorId: int("connectorId"),
   clientRef: varchar("clientRef", { length: 64 }).notNull().unique(),
   name: varchar("name", { length: 160 }).notNull(),
   kind: mysqlEnum("kind", ["telematics", "eld", "fuel_card", "accounting", "customer_system", "facility_system", "other"]).notNull(),
@@ -5645,22 +5732,40 @@ export const inboundEvents = mysqlTable("inboundEvents", {
   id: int("id").autoincrement().primaryKey(),
   orgRef: varchar("orgRef", { length: 40 }),
   inboundRef: varchar("inboundRef", { length: 64 }).notNull().unique(),
-  clientId: int("clientId").notNull(),
+  /** 0229 — NULL for an event received through a Hub connector's signed edge rather than a machine key. */
+  clientId: int("clientId"),
+  /** 0229 — the Hub connector the event arrived through. The event's tenant + idempotency uniqueness boundary is (connectorId, idempotencyKey). */
+  connectorId: int("connectorId"),
   feed: mysqlEnum("feed", [...INBOUND_FEEDS]).notNull(),
   idempotencyKey: varchar("idempotencyKey", { length: 120 }).notNull(),
+  /** 0229 — the canonical envelope: a stable logical event id surviving retries, its type, schema version, source and occurrence. */
+  eventId: varchar("eventId", { length: 64 }),
+  eventType: varchar("eventType", { length: 80 }),
+  schemaVersion: varchar("schemaVersion", { length: 20 }),
+  sourceSystem: varchar("sourceSystem", { length: 80 }),
+  contentType: varchar("contentType", { length: 80 }),
+  correlationId: varchar("correlationId", { length: 64 }),
+  occurredAt: timestamp("occurredAt"),
+  contractId: int("contractId"),
+  /** The contract-mapped observation, when a contract accepted it. Never authoritative by itself. */
+  normalizedJson: text("normalizedJson"),
   payloadJson: text("payloadJson").notNull(),
   payloadHash: varchar("payloadHash", { length: 64 }).notNull(),
-  status: mysqlEnum("status", ["accepted", "rejected", "duplicate"]).notNull(),
+  status: mysqlEnum("status", ["accepted", "rejected", "duplicate", "quarantined", "processed"]).notNull(),
   resultKind: varchar("resultKind", { length: 40 }),
   resultRef: varchar("resultRef", { length: 80 }),
   rejectionReason: varchar("rejectionReason", { length: 400 }),
   receivedAt: timestamp("receivedAt").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({
+  connectorKey: uniqueIndex("inboundEvents_connector_key_unique").on(t.connectorId, t.idempotencyKey),
+}));
 
 export const webhookSubscriptions = mysqlTable("webhookSubscriptions", {
   id: int("id").autoincrement().primaryKey(),
   orgRef: varchar("orgRef", { length: 40 }),
+  /** 0229 — the Integration Hub connector this destination belongs to. NULL for a subscription created outside the Hub. */
+  connectorId: int("connectorId"),
   subscriptionRef: varchar("subscriptionRef", { length: 64 }).notNull().unique(),
   name: varchar("name", { length: 160 }).notNull(),
   url: varchar("url", { length: 500 }).notNull(),
@@ -8975,6 +9080,8 @@ export const facilityImportRuns = mysqlTable("facilityImportRuns", {
   startedByUserId: int("startedByUserId").notNull(),
   startedAt: timestamp("startedAt").defaultNow().notNull(),
   note: varchar("note", { length: 500 }),
+  // 0233 — the provenance record (externalDatasetImports) this run wrote.
+  externalDatasetImportId: int("externalDatasetImportId"),
 });
 
 // 0144 — P7.7 commercial document registry, over the records vault.
@@ -9251,6 +9358,28 @@ export const calibrationSweepFindings = mysqlTable("calibrationSweepFindings", {
   loadId: int("loadId"),
   wasLegalDetermination: boolean("wasLegalDetermination").notNull(),
   determinationBasis: varchar("determinationBasis", { length: 500 }),
+});
+
+/* ------------------------------------------------------------------ */
+/* 0199 — Fleet maintenance, checkpoint 1: who owns a work order        */
+/* ------------------------------------------------------------------ */
+
+/** Who owns a work order, as history. The current assignee is the newest row; nothing updates one. */
+export const workOrderAssignments = mysqlTable("workOrderAssignments", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  workOrderId: int("workOrderId").notNull(),
+  unitId: int("unitId").notNull(),
+  eventType: mysqlEnum("eventType", ["assigned", "reassigned", "unassigned"]).notNull(),
+  fromUserId: int("fromUserId"),
+  toUserId: int("toUserId"),
+  shopFacilityId: int("shopFacilityId"),
+  expectedCompletionAt: timestamp("expectedCompletionAt"),
+  reason: varchar("reason", { length: 400 }),
+  actorUserId: int("actorUserId").notNull(),
+  actorRole: varchar("actorRole", { length: 40 }).notNull(),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 /* ==================================================================
@@ -9577,6 +9706,80 @@ export const providerCredentials = mysqlTable("providerCredentials", {
   tenantIdx: index("providerCredentials_tenant_idx").on(t.orgRef, t.providerKey),
 }));
 
+/* ------------------------------------------------------------------ */
+/* 0200 — Fleet & Equipment Portfolio, foundation slice                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A manual or workflow-placed hold on a unit. Holds that are other records (a critical defect, a
+ * government order, an open roadside event, a critical fault) are read from their source and are not
+ * rows here. `out_of_service` exactly when `holdType` is `safety`. Placement is immutable and a hold is
+ * released once (0201 triggers). See docs/fleet/FLEET_PORTFOLIO_FOUNDATION_RECONCILIATION.md.
+ */
+export const unitHolds = mysqlTable("unitHolds", {
+  id: int("id").autoincrement().primaryKey(),
+  holdRef: varchar("holdRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  unitId: int("unitId").notNull(),
+  holdType: mysqlEnum("holdType", ["safety", "maintenance", "inspection", "compliance", "damage", "administrative"]).notNull(),
+  dispatchEffect: mysqlEnum("dispatchEffect", ["warn", "block", "out_of_service"]).notNull(),
+  reason: varchar("reason", { length: 600 }).notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["manual", "incident", "damage_report", "inspection", "document_expiry", "defect", "work_order", "enforcement"]).default("manual").notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  evidenceRecordId: int("evidenceRecordId"),
+  placedByUserId: int("placedByUserId").notNull(),
+  placedByRole: varchar("placedByRole", { length: 40 }).notNull(),
+  placedAt: timestamp("placedAt").notNull(),
+  status: mysqlEnum("status", ["active", "released"]).default("active").notNull(),
+  releasedAt: timestamp("releasedAt"),
+  releasedByUserId: int("releasedByUserId"),
+  releasedByRole: varchar("releasedByRole", { length: 40 }),
+  releaseReason: varchar("releaseReason", { length: 600 }),
+  releaseEvidenceRecordId: int("releaseEvidenceRecordId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/**
+ * Meter readings with no other home (mechanic, inspection, job closeout, import). Telemetry, work
+ * order, fuel, trip and tire figures stay in their own tables and are read beside these; nothing is
+ * copied here. What was observed is immutable (0201); verification is decided once, by a second person.
+ */
+export const unitMeterReadings = mysqlTable("unitMeterReadings", {
+  id: int("id").autoincrement().primaryKey(),
+  readingRef: varchar("readingRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  unitId: int("unitId").notNull(),
+  meterType: mysqlEnum("meterType", ["odometer_km", "engine_hours", "pto_hours", "pump_hours", "blower_hours", "compressor_hours", "generator_hours", "other"]).notNull(),
+  reading: double("reading").notNull(),
+  recordedAt: timestamp("recordedAt").notNull(),
+  source: mysqlEnum("source", ["driver_manual", "mechanic", "inspection", "job_closeout", "imported"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  enteredByUserId: int("enteredByUserId").notNull(),
+  confidence: mysqlEnum("confidence", ["low", "medium", "high"]).default("medium").notNull(),
+  verificationStatus: mysqlEnum("verificationStatus", ["unverified", "verified", "rejected"]).default("unverified").notNull(),
+  verifiedByUserId: int("verifiedByUserId"),
+  verifiedAt: timestamp("verifiedAt"),
+  note: varchar("note", { length: 400 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** The portfolio's append-only history (0201 refuses UPDATE and DELETE). */
+export const fleetPortfolioEvents = mysqlTable("fleetPortfolioEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  unitId: int("unitId").notNull(),
+  subjectType: varchar("subjectType", { length: 40 }).notNull(),
+  subjectRef: varchar("subjectRef", { length: 120 }).notNull(),
+  eventType: mysqlEnum("eventType", ["asset_created", "asset_edited", "lifecycle_changed", "hold_placed", "hold_released", "component_attached", "component_detached", "meter_recorded", "meter_verified", "meter_rejected", "document_recorded", "document_verified", "inspection_recorded", "defect_reported", "portfolio_viewed", "used_for_dispatch"]).notNull(),
+  previousState: varchar("previousState", { length: 80 }),
+  newState: varchar("newState", { length: 80 }),
+  detail: varchar("detail", { length: 600 }),
+  actorUserId: int("actorUserId"),
+  actorRole: varchar("actorRole", { length: 40 }),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
 /* ---- LA-1a (0202/0203): the Live Assist session spine ---- */
 
 /**
@@ -10241,3 +10444,948 @@ export const jobCommercialSnapshots = mysqlTable("jobCommercialSnapshots", {
   supersedesSnapshotId: int("supersedesSnapshotId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+/* ------------------------------------------------------------------ */
+/* 0221 — Fleet maintenance, checkpoint 2: defect to return to service */
+/* ------------------------------------------------------------------ */
+
+/** Every act on a defect, as history (0222: append-only). Written in the transaction of the act. */
+export const maintenanceDefectEvents = mysqlTable("maintenanceDefectEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  defectId: int("defectId").notNull(),
+  unitId: int("unitId").notNull(),
+  eventType: mysqlEnum("eventType", ["reported", "severity_decided", "sent_to_shop", "task_added", "task_status", "released", "returned_to_service", "return_to_service_failed", "resolved", "hold_placed", "hold_released", "roadside_closed"]).notNull(),
+  fromValue: varchar("fromValue", { length: 120 }),
+  toValue: varchar("toValue", { length: 120 }),
+  reason: varchar("reason", { length: 600 }),
+  actorUserId: int("actorUserId").notNull(),
+  actorRole: varchar("actorRole", { length: 40 }).notNull(),
+  workOrderId: int("workOrderId"),
+  releaseId: int("releaseId"),
+  taskId: int("taskId"),
+  inspectionId: int("inspectionId"),
+  holdRef: varchar("holdRef", { length: 96 }),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** The repair as tasks. Forward only; a finished task is history (0222); a release waits for every task. */
+export const workOrderTasks = mysqlTable("workOrderTasks", {
+  id: int("id").autoincrement().primaryKey(),
+  taskRef: varchar("taskRef", { length: 64 }).notNull().unique(),
+  workOrderId: int("workOrderId").notNull(),
+  unitId: int("unitId").notNull(),
+  seq: int("seq").notNull(),
+  kind: mysqlEnum("kind", ["inspect", "diagnose", "repair", "replace", "adjust", "road_test", "other"]).notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  instructions: text("instructions"),
+  defectId: int("defectId"),
+  status: mysqlEnum("status", ["open", "in_progress", "done", "not_required", "deferred"]).default("open").notNull(),
+  findings: text("findings"),
+  correctiveAction: text("correctiveAction"),
+  deferredReason: varchar("deferredReason", { length: 400 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  completedByUserId: int("completedByUserId"),
+  completedAt: timestamp("completedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+
+/* ---- 0226: Payroll P1 — earning-code catalogue, compensation agreements, versions, rules ---- */
+
+/**
+ * The earning-code catalogue. `financialEntityId` NULL = shared seed available to every book (the
+ * dispatchRoleTypes 0170 pattern: NULL means shared here, the opposite of owned rows); a book's own row
+ * with the same code is that book's override. `codeKey` is a PERSISTENT generated column
+ * (CONCAT(COALESCE(financialEntityId,'*'),':',code)), unique; never written by the application.
+ * Tax treatment is metadata only.
+ */
+export const earningCodes = mysqlTable("earningCodes", {
+  id: int("id").autoincrement().primaryKey(),
+  codeRef: varchar("codeRef", { length: 64 }).notNull().unique(),
+  financialEntityId: int("financialEntityId"),
+  code: varchar("code", { length: 40 }).notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  description: varchar("description", { length: 500 }),
+  calculationType: mysqlEnum("calculationType", ["hourly", "quantity_times_rate", "percentage", "flat", "per_period_salary", "formula"]).notNull(),
+  rateSource: mysqlEnum("rateSource", ["agreement", "pay_group", "manual", "none"]).default("agreement").notNull(),
+  kind: mysqlEnum("kind", ["earning", "reimbursement", "deduction", "employer_cost", "allowance"]).default("earning").notNull(),
+  taxTreatmentMetaJson: json("taxTreatmentMetaJson"),
+  requiresJob: boolean("requiresJob").default(false).notNull(),
+  requiresUnit: boolean("requiresUnit").default(false).notNull(),
+  requiresApproval: boolean("requiresApproval").default(true).notNull(),
+  countsTowardOvertime: boolean("countsTowardOvertime").default(false).notNull(),
+  activeFrom: date("activeFrom", { mode: "string" }).notNull(),
+  activeUntil: date("activeUntil", { mode: "string" }),
+  retiredByUserId: int("retiredByUserId"),
+  retiredAt: timestamp("retiredAt"),
+  createdByUserId: int("createdByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  codeKey: varchar("codeKey", { length: 80 }),
+});
+export type EarningCodeRow = typeof earningCodes.$inferSelect;
+
+/** One agreement binds one payroll profile to one book; the classification is snapshotted (D9). */
+export const compensationAgreements = mysqlTable("compensationAgreements", {
+  id: int("id").autoincrement().primaryKey(),
+  agreementRef: varchar("agreementRef", { length: 64 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  employeePayrollProfileId: int("employeePayrollProfileId").notNull(),
+  title: varchar("title", { length: 160 }).notNull(),
+  status: mysqlEnum("status", ["draft", "active", "ended"]).default("draft").notNull(),
+  startsOn: date("startsOn", { mode: "string" }).notNull(),
+  endsOn: date("endsOn", { mode: "string" }),
+  workerClassification: mysqlEnum("workerClassification", WORKER_CLASSIFICATIONS).notNull(),
+  classificationSource: mysqlEnum("classificationSource", ["organization_worker", "legacy_mapped"]).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  endedByUserId: int("endedByUserId"),
+  endedAt: timestamp("endedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CompensationAgreementRow = typeof compensationAgreements.$inferSelect;
+
+export const COMPENSATION_BASES = ["hourly", "salary", "day_rate", "shift_rate", "load_rate", "trip_rate", "mileage_rate", "percentage", "job_rate", "piece_rate", "mixed"] as const;
+
+/**
+ * The unit of approval and of history. Rules are frozen at proposal (`rulesJson`, `rulesHash`); approval never
+ * edits them. Window: [effectiveFrom, effectiveUntil) by calendar date, NULL end = open.
+ */
+export const compensationAgreementVersions = mysqlTable("compensationAgreementVersions", {
+  id: int("id").autoincrement().primaryKey(),
+  versionRef: varchar("versionRef", { length: 64 }).notNull().unique(),
+  agreementId: int("agreementId").notNull(),
+  financialEntityId: int("financialEntityId").notNull(),
+  version: int("version").notNull(),
+  effectiveFrom: date("effectiveFrom", { mode: "string" }).notNull(),
+  effectiveUntil: date("effectiveUntil", { mode: "string" }),
+  basis: mysqlEnum("basis", COMPENSATION_BASES).notNull(),
+  currency: varchar("currency", { length: 3 }).default("CAD").notNull(),
+  rulesHash: varchar("rulesHash", { length: 64 }).notNull(),
+  rulesJson: json("rulesJson").notNull(),
+  status: mysqlEnum("status", ["proposed", "approved", "rejected", "superseded"]).default("proposed").notNull(),
+  proposedByUserId: int("proposedByUserId").notNull(),
+  proposedAt: timestamp("proposedAt").notNull(),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  rejectedByUserId: int("rejectedByUserId"),
+  rejectedAt: timestamp("rejectedAt"),
+  rejectionReason: varchar("rejectionReason", { length: 400 }),
+  approvalRef: varchar("approvalRef", { length: 40 }),
+  supersedesVersionId: int("supersedesVersionId"),
+  supersededByVersionId: int("supersededByVersionId"),
+  notes: varchar("notes", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CompensationAgreementVersionRow = typeof compensationAgreementVersions.$inferSelect;
+
+export const RULE_CALCULATIONS = ["hourly", "quantity_times_rate", "percentage", "flat", "per_period_salary", "formula"] as const;
+export const RULE_UNITS = ["hour", "day", "shift", "km", "load", "trip", "tonne", "m3", "percent", "each", "period"] as const;
+
+/** One rule per earning code inside a version. Rates in thousandths; percentages in thousandths of a percent. */
+export const compensationEarningRules = mysqlTable("compensationEarningRules", {
+  id: int("id").autoincrement().primaryKey(),
+  ruleRef: varchar("ruleRef", { length: 64 }).notNull().unique(),
+  versionId: int("versionId").notNull(),
+  earningCodeId: int("earningCodeId").notNull(),
+  earningCode: varchar("earningCode", { length: 40 }).notNull(),
+  calculation: mysqlEnum("calculation", RULE_CALCULATIONS).notNull(),
+  unit: mysqlEnum("unit", RULE_UNITS).notNull(),
+  rateMillis: int("rateMillis"),
+  percentMillis: int("percentMillis"),
+  overtimeRuleJson: json("overtimeRuleJson"),
+  eligibleRevenueBasisJson: json("eligibleRevenueBasisJson"),
+  minimumMeasurementAuthority: varchar("minimumMeasurementAuthority", { length: 60 }),
+  requiresJob: boolean("requiresJob").default(false).notNull(),
+  requiresUnit: boolean("requiresUnit").default(false).notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CompensationEarningRuleRow = typeof compensationEarningRules.$inferSelect;
+
+/* ---- 0227: Payroll P2 — pay schedules ---- */
+
+export const PAY_FREQUENCIES = ["weekly", "biweekly", "semi_monthly", "monthly", "custom"] as const;
+
+/** A book's payroll calendar; periods are generated from it on calendar dates (see 0227 for the rules). */
+export const paySchedules = mysqlTable("paySchedules", {
+  id: int("id").autoincrement().primaryKey(),
+  scheduleRef: varchar("scheduleRef", { length: 40 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  frequency: mysqlEnum("frequency", PAY_FREQUENCIES).notNull(),
+  anchorDate: date("anchorDate", { mode: "string" }).notNull(),
+  periodLengthDays: int("periodLengthDays"),
+  paymentLagDays: int("paymentLagDays").default(0).notNull(),
+  cutoffLagDays: int("cutoffLagDays").default(0).notNull(),
+  timezone: varchar("timezone", { length: 64 }).notNull(),
+  status: mysqlEnum("status", ["active", "retired"]).default("active").notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  retiredByUserId: int("retiredByUserId"),
+  retiredAt: timestamp("retiredAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type PayScheduleRow = typeof paySchedules.$inferSelect;
+
+/* ---- 0210/0211: Driver Portfolio and Credential Wallet ---- */
+
+/**
+ * What a customer, a site, a job type, a piece of equipment or the company
+ * itself requires of the operator. `company` binds with subjectCode `*` and
+ * applies to every job; it is also the wallet's baseline. Only a `mandatory`
+ * binding can block dispatch.
+ */
+export const driverRequirementBindings = mysqlTable("driverRequirementBindings", {
+  id: int("id").autoincrement().primaryKey(),
+  bindingRef: varchar("bindingRef", { length: 96 }).notNull().unique(),
+  /** 0212 — an update retires a binding and creates this successor, which names what it replaced. */
+  supersedesBindingRef: varchar("supersedesBindingRef", { length: 96 }),
+  /** NULL = the historical single tenant. Applies only to work of the same organization. */
+  orgRef: varchar("orgRef", { length: 64 }),
+  subjectType: mysqlEnum("subjectType", ["company", "customer", "site", "job_type", "equipment", "job"]).notNull(),
+  subjectCode: varchar("subjectCode", { length: 160 }).notNull(),
+  requirementKind: mysqlEnum("requirementKind", ["credential", "licence_class", "equipment"]).notNull(),
+  requirementCode: varchar("requirementCode", { length: 160 }).notNull(),
+  label: varchar("label", { length: 220 }),
+  enforcement: mysqlEnum("enforcement", ["mandatory", "informational"]).default("mandatory").notNull(),
+  effectiveAt: timestamp("effectiveAt"),
+  expiresAt: timestamp("expiresAt"),
+  active: boolean("active").default(true).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  retiredByUserId: int("retiredByUserId"),
+  retiredAt: timestamp("retiredAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** Append-only (0211): what happened to a driver's credentials, and who did it. */
+export const driverPortfolioEvents = mysqlTable("driverPortfolioEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 96 }).notNull().unique(),
+  /** 0212 — the organization the event belongs to. NULL = the historical single tenant. */
+  orgRef: varchar("orgRef", { length: 64 }),
+  /** NULL for an organization-level event (a requirement bound, changed or retired). */
+  operatorId: int("operatorId"),
+  credentialId: int("credentialId"),
+  actorUserId: int("actorUserId"),
+  eventType: mysqlEnum("eventType", [
+    "credential_uploaded", "credential_verified", "credential_rejected", "credential_superseded",
+    "requirement_bound", "requirement_modified", "requirement_retired",
+    "wallet_viewed", "portfolio_viewed", "credential_shared", "share_revoked", "share_verified", "used_for_dispatch",
+  ]).notNull(),
+  detail: varchar("detail", { length: 400 }),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/**
+ * 0212 — a one-credential share. The token is `newToken()` and only its SHA-256
+ * is stored; redeeming re-reads the credential, so a share never outlives the
+ * credential being valid. Revocation is `revokedAt`; the audit is in
+ * `driverPortfolioEvents`.
+ */
+export const driverCredentialShares = mysqlTable("driverCredentialShares", {
+  id: int("id").autoincrement().primaryKey(),
+  shareRef: varchar("shareRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  operatorId: int("operatorId").notNull(),
+  credentialId: int("credentialId").notNull(),
+  credentialCode: varchar("credentialCode", { length: 160 }).notNull(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+  audience: varchar("audience", { length: 160 }).notNull(),
+  issuedByUserId: int("issuedByUserId").notNull(),
+  issuedAt: timestamp("issuedAt").notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  revokedAt: timestamp("revokedAt"),
+  revokedByUserId: int("revokedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/* ==================================================================
+ * 0228 — Safety & Compliance Program Builder (drafted as 0182; renumbered on merging main)
+ *
+ * A company's safety management system as controlled objects rather than a
+ * "Safety Manual" upload box. The library (modules, templates, regulatory
+ * references) is LeaseOS-owned and seeded from code; a company's program,
+ * policies, versions, acknowledgements, overlays, reviews, training
+ * requirements, matrix snapshots and corrective actions are the company's.
+ *
+ * `orgRef` NULL = the historical single tenant (0132). `scopeKey` is
+ * COALESCE(orgRef, 'platform'), maintained by the write path, so a unique
+ * index can see the platform/tenant split a NULL orgRef hides from it.
+ *
+ * The earlier `writtenProgramVersions` / `programAcknowledgements` pair
+ * (0036) stays as the compliance registry's record of a program having been
+ * published; the builder below is where the program is authored, versioned
+ * by section and acknowledged per version.
+ * ================================================================== */
+
+export const safetyProgramModules = mysqlTable("safetyProgramModules", {
+  id: int("id").autoincrement().primaryKey(),
+  moduleKey: varchar("moduleKey", { length: 60 }).notNull().unique(),
+  ordinal: int("ordinal").notNull(),
+  title: varchar("title", { length: 160 }).notNull(),
+  description: text("description"),
+  /** Policy code prefix, e.g. HSE in HSE-POL-001. */
+  codePrefix: varchar("codePrefix", { length: 8 }).notNull(),
+  appliesWhenJson: text("appliesWhenJson"),
+  active: boolean("active").default(true).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type SafetyProgramModuleRow = typeof safetyProgramModules.$inferSelect;
+
+export const policyTemplates = mysqlTable("policyTemplates", {
+  id: int("id").autoincrement().primaryKey(),
+  templateKey: varchar("templateKey", { length: 120 }).notNull().unique(),
+  /** NULL = a LeaseOS platform template; set = a company's own template. */
+  orgRef: varchar("orgRef", { length: 64 }),
+  moduleKey: varchar("moduleKey", { length: 60 }).notNull(),
+  packKey: varchar("packKey", { length: 60 }).notNull(),
+  documentKind: mysqlEnum("documentKind", ["policy", "procedure", "safe_work_practice", "plan", "program", "form", "statement"]).notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  summary: text("summary"),
+  templateVersion: int("templateVersion").default(1).notNull(),
+  /** skeleton = headings only; draft = body written, not reviewed; reviewed = a person reviewed it against the cited sources. */
+  contentStatus: mysqlEnum("contentStatus", ["skeleton", "draft", "reviewed"]).default("skeleton").notNull(),
+  sectionsJson: text("sectionsJson").notNull(),
+  bodyMarkdown: text("bodyMarkdown"),
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  acknowledgementRequired: boolean("acknowledgementRequired").default(false).notNull(),
+  reviewIntervalMonths: int("reviewIntervalMonths").default(12).notNull(),
+  defaultOwnerRole: varchar("defaultOwnerRole", { length: 40 }).notNull(),
+  regulatoryReferenceKeysJson: text("regulatoryReferenceKeysJson").notNull(),
+  regulatoryBasis: mysqlEnum("regulatoryBasis", ["not_inferred_from_template", "verified_source_cited"]).default("not_inferred_from_template").notNull(),
+  active: boolean("active").default(true).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({ moduleIdx: index("policyTemplates_module_pack").on(t.moduleKey, t.packKey) }));
+export type PolicyTemplateRow = typeof policyTemplates.$inferSelect;
+
+export const regulatoryReferences = mysqlTable("regulatoryReferences", {
+  id: int("id").autoincrement().primaryKey(),
+  referenceKey: varchar("referenceKey", { length: 120 }).notNull().unique(),
+  jurisdiction: varchar("jurisdiction", { length: 40 }).notNull(),
+  authority: varchar("authority", { length: 160 }).notNull(),
+  instrument: varchar("instrument", { length: 220 }).notNull(),
+  provision: varchar("provision", { length: 160 }),
+  title: varchar("title", { length: 240 }).notNull(),
+  url: varchar("url", { length: 500 }),
+  summary: text("summary"),
+  /** Seeds are unverified. A person verifies a reference against the current instrument; the recorder never verifies their own. */
+  verificationStatus: mysqlEnum("verificationStatus", ["unverified", "verified", "superseded"]).default("unverified").notNull(),
+  recordedByUserId: int("recordedByUserId"),
+  verifiedByUserId: int("verifiedByUserId"),
+  verifiedAt: timestamp("verifiedAt"),
+  verificationNote: varchar("verificationNote", { length: 400 }),
+  sourceSnapshotHash: varchar("sourceSnapshotHash", { length: 64 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type RegulatoryReferenceRow = typeof regulatoryReferences.$inferSelect;
+
+export const policyRegulatoryLinks = mysqlTable("policyRegulatoryLinks", {
+  id: int("id").autoincrement().primaryKey(),
+  subjectType: mysqlEnum("subjectType", ["template", "policy"]).notNull(),
+  subjectRef: varchar("subjectRef", { length: 120 }).notNull(),
+  referenceKey: varchar("referenceKey", { length: 120 }).notNull(),
+  linkedByUserId: int("linkedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({ subjectUnique: uniqueIndex("policyRegulatoryLinks_subject_ref").on(t.subjectType, t.subjectRef, t.referenceKey) }));
+
+export const companySafetyPrograms = mysqlTable("companySafetyPrograms", {
+  id: int("id").autoincrement().primaryKey(),
+  programRef: varchar("programRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  scopeKey: varchar("scopeKey", { length: 64 }).notNull(),
+  financialEntityId: int("financialEntityId"),
+  name: varchar("name", { length: 220 }).notNull(),
+  jurisdictionPackKeysJson: text("jurisdictionPackKeysJson").notNull(),
+  moduleKeysJson: text("moduleKeysJson").notNull(),
+  operationsProfileJson: text("operationsProfileJson").notNull(),
+  status: mysqlEnum("status", ["draft", "active", "retired"]).default("draft").notNull(),
+  assembledAt: timestamp("assembledAt"),
+  assemblyHash: varchar("assemblyHash", { length: 64 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({ scopeIdx: index("companySafetyPrograms_scope").on(t.scopeKey, t.status) }));
+export type CompanySafetyProgramRow = typeof companySafetyPrograms.$inferSelect;
+
+export const companyPolicies = mysqlTable("companyPolicies", {
+  id: int("id").autoincrement().primaryKey(),
+  policyRef: varchar("policyRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  scopeKey: varchar("scopeKey", { length: 64 }).notNull(),
+  programRef: varchar("programRef", { length: 64 }),
+  /** HSE-POL-001: module prefix, document-kind code, sequence — minted by the server, never typed. */
+  policyCode: varchar("policyCode", { length: 40 }).notNull(),
+  templateKey: varchar("templateKey", { length: 120 }),
+  templateVersion: int("templateVersion"),
+  moduleKey: varchar("moduleKey", { length: 60 }).notNull(),
+  packKey: varchar("packKey", { length: 60 }).notNull(),
+  documentKind: mysqlEnum("documentKind", ["policy", "procedure", "safe_work_practice", "plan", "program", "form", "statement"]).notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  appliesTo: varchar("appliesTo", { length: 300 }).notNull(),
+  ownerRole: varchar("ownerRole", { length: 40 }).notNull(),
+  ownerUserId: int("ownerUserId"),
+  approverRole: varchar("approverRole", { length: 40 }).notNull(),
+  status: mysqlEnum("status", ["draft", "active", "retired"]).default("draft").notNull(),
+  currentVersionId: int("currentVersionId"),
+  acknowledgementRequired: boolean("acknowledgementRequired").default(true).notNull(),
+  reviewIntervalMonths: int("reviewIntervalMonths").default(12).notNull(),
+  nextReviewDueAt: timestamp("nextReviewDueAt"),
+  retiredAt: timestamp("retiredAt"),
+  retiredByUserId: int("retiredByUserId"),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({
+  codeUnique: uniqueIndex("companyPolicies_scope_code").on(t.scopeKey, t.policyCode),
+  scopeIdx: index("companyPolicies_scope_status").on(t.scopeKey, t.status, t.moduleKey),
+}));
+export type CompanyPolicyRow = typeof companyPolicies.$inferSelect;
+
+export const policyVersions = mysqlTable("policyVersions", {
+  id: int("id").autoincrement().primaryKey(),
+  versionRef: varchar("versionRef", { length: 64 }).notNull().unique(),
+  companyPolicyId: int("companyPolicyId").notNull(),
+  versionNumber: int("versionNumber").notNull(),
+  versionLabel: varchar("versionLabel", { length: 20 }).notNull(),
+  state: mysqlEnum("state", ["draft", "approved", "superseded", "withdrawn"]).default("draft").notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  sectionsJson: text("sectionsJson").notNull(),
+  bodyMarkdown: text("bodyMarkdown").notNull(),
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  changeSummary: varchar("changeSummary", { length: 500 }),
+  clientOverlayRefsJson: text("clientOverlayRefsJson"),
+  preparedByUserId: int("preparedByUserId").notNull(),
+  preparedAt: timestamp("preparedAt").notNull(),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  approvalNote: varchar("approvalNote", { length: 400 }),
+  effectiveFrom: timestamp("effectiveFrom"),
+  supersededAt: timestamp("supersededAt"),
+  supersedesVersionId: int("supersedesVersionId"),
+  supersededByVersionId: int("supersededByVersionId"),
+  withdrawnAt: timestamp("withdrawnAt"),
+  withdrawnByUserId: int("withdrawnByUserId"),
+  withdrawalReason: varchar("withdrawalReason", { length: 400 }),
+  /** Chain: hash(previousVersionHash + contentHash + versionNumber). A rewritten history breaks the chain. */
+  previousVersionHash: varchar("previousVersionHash", { length: 64 }),
+  versionHash: varchar("versionHash", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({ policyVersionUnique: uniqueIndex("policyVersions_policy_number").on(t.companyPolicyId, t.versionNumber) }));
+export type PolicyVersionRow = typeof policyVersions.$inferSelect;
+
+export const policyAcknowledgements = mysqlTable("policyAcknowledgements", {
+  id: int("id").autoincrement().primaryKey(),
+  acknowledgementRef: varchar("acknowledgementRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  companyPolicyId: int("companyPolicyId").notNull(),
+  policyVersionId: int("policyVersionId").notNull(),
+  userId: int("userId").notNull(),
+  versionHash: varchar("versionHash", { length: 64 }).notNull(),
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  readAt: timestamp("readAt"),
+  understoodAt: timestamp("understoodAt"),
+  questionsAnsweredAt: timestamp("questionsAnsweredAt"),
+  questionsNote: varchar("questionsNote", { length: 500 }),
+  signedAt: timestamp("signedAt"),
+  method: mysqlEnum("method", ["in_app", "signed_document", "training_session"]).default("in_app").notNull(),
+  signatureHash: varchar("signatureHash", { length: 64 }),
+  evidenceRecordId: int("evidenceRecordId"),
+  deviceRef: varchar("deviceRef", { length: 64 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({
+  versionUserUnique: uniqueIndex("policyAcknowledgements_version_user").on(t.policyVersionId, t.userId),
+  userIdx: index("policyAcknowledgements_org_user").on(t.orgRef, t.userId),
+}));
+export type PolicyAcknowledgementRow = typeof policyAcknowledgements.$inferSelect;
+
+export const clientPolicyOverlays = mysqlTable("clientPolicyOverlays", {
+  id: int("id").autoincrement().primaryKey(),
+  overlayRef: varchar("overlayRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  clientOrgRef: varchar("clientOrgRef", { length: 64 }),
+  customerAccountId: int("customerAccountId"),
+  clientName: varchar("clientName", { length: 220 }).notNull(),
+  moduleKey: varchar("moduleKey", { length: 60 }),
+  companyPolicyId: int("companyPolicyId"),
+  title: varchar("title", { length: 220 }).notNull(),
+  requirementsJson: text("requirementsJson").notNull(),
+  sourceDescription: varchar("sourceDescription", { length: 400 }),
+  sourceEvidenceRecordId: int("sourceEvidenceRecordId"),
+  status: mysqlEnum("status", ["draft", "active", "retired"]).default("active").notNull(),
+  effectiveFrom: timestamp("effectiveFrom").notNull(),
+  effectiveTo: timestamp("effectiveTo"),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({ orgIdx: index("clientPolicyOverlays_org_status").on(t.orgRef, t.status) }));
+export type ClientPolicyOverlayRow = typeof clientPolicyOverlays.$inferSelect;
+
+export const policyReviews = mysqlTable("policyReviews", {
+  id: int("id").autoincrement().primaryKey(),
+  reviewRef: varchar("reviewRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  companyPolicyId: int("companyPolicyId").notNull(),
+  policyVersionId: int("policyVersionId"),
+  reviewType: mysqlEnum("reviewType", ["scheduled", "triggered", "post_incident", "regulatory_change", "client_requirement", "audit_finding"]).notNull(),
+  scheduledFor: timestamp("scheduledFor").notNull(),
+  status: mysqlEnum("status", ["scheduled", "completed", "cancelled"]).default("scheduled").notNull(),
+  completedAt: timestamp("completedAt"),
+  reviewedByUserId: int("reviewedByUserId"),
+  outcome: mysqlEnum("outcome", ["no_change", "revision_required", "retire"]),
+  findings: text("findings"),
+  resultingVersionId: int("resultingVersionId"),
+  nextReviewDueAt: timestamp("nextReviewDueAt"),
+  scheduledByUserId: int("scheduledByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({ policyIdx: index("policyReviews_policy_status").on(t.companyPolicyId, t.status) }));
+export type PolicyReviewRow = typeof policyReviews.$inferSelect;
+
+export const trainingRequirements = mysqlTable("trainingRequirements", {
+  id: int("id").autoincrement().primaryKey(),
+  requirementRef: varchar("requirementRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  scopeKey: varchar("scopeKey", { length: 64 }).notNull(),
+  /** A position code: an organizationWorkers.workerType or a company-defined position. */
+  positionCode: varchar("positionCode", { length: 60 }).notNull(),
+  requirementKind: mysqlEnum("requirementKind", ["external_certificate", "company_training", "client_orientation", "policy_acknowledgement", "equipment_competency"]).notNull(),
+  qualificationCode: varchar("qualificationCode", { length: 100 }),
+  policyRef: varchar("policyRef", { length: 64 }),
+  title: varchar("title", { length: 220 }).notNull(),
+  source: mysqlEnum("source", ["pack", "company", "client_overlay"]).notNull(),
+  packKey: varchar("packKey", { length: 60 }),
+  overlayRef: varchar("overlayRef", { length: 64 }),
+  renewalMonths: int("renewalMonths"),
+  warnDaysBeforeExpiry: int("warnDaysBeforeExpiry").default(60).notNull(),
+  enforcement: mysqlEnum("enforcement", ["block", "review", "inform"]).default("block").notNull(),
+  active: boolean("active").default(true).notNull(),
+  createdByUserId: int("createdByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({ positionIdx: index("trainingRequirements_scope_position").on(t.scopeKey, t.positionCode, t.active) }));
+export type TrainingRequirementRow = typeof trainingRequirements.$inferSelect;
+
+export const companyTrainingMatrix = mysqlTable("companyTrainingMatrix", {
+  id: int("id").autoincrement().primaryKey(),
+  matrixRef: varchar("matrixRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  /** One computation run; every row of a run shares it, so a run can be reproduced or compared. */
+  computationRef: varchar("computationRef", { length: 64 }).notNull(),
+  userId: int("userId").notNull(),
+  positionCode: varchar("positionCode", { length: 60 }).notNull(),
+  requirementRef: varchar("requirementRef", { length: 64 }).notNull(),
+  requirementKind: mysqlEnum("requirementKind", ["external_certificate", "company_training", "client_orientation", "policy_acknowledgement", "equipment_competency"]).notNull(),
+  status: mysqlEnum("status", ["compliant", "expiring", "expired", "missing", "pending_verification"]).notNull(),
+  expiresAt: timestamp("expiresAt"),
+  evidenceKind: mysqlEnum("evidenceKind", ["worker_qualification", "academy_qualification", "training_record", "policy_acknowledgement", "none"]).notNull(),
+  evidenceRef: varchar("evidenceRef", { length: 120 }),
+  detail: varchar("detail", { length: 400 }),
+  current: boolean("current").default(true).notNull(),
+  computedAt: timestamp("computedAt").notNull(),
+  computedByUserId: int("computedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  orgIdx: index("companyTrainingMatrix_org_current").on(t.orgRef, t.current, t.status),
+  userIdx: index("companyTrainingMatrix_user_current").on(t.userId, t.current),
+}));
+export type CompanyTrainingMatrixRow = typeof companyTrainingMatrix.$inferSelect;
+
+export const correctiveActions = mysqlTable("correctiveActions", {
+  id: int("id").autoincrement().primaryKey(),
+  actionRef: varchar("actionRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  sourceType: mysqlEnum("sourceType", ["policy_review", "inspection", "incident", "near_miss", "audit_finding", "cor_gap", "acknowledgement_gap", "training_gap", "observation", "client_requirement", "other"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  title: varchar("title", { length: 220 }).notNull(),
+  description: text("description").notNull(),
+  rootCause: text("rootCause"),
+  priority: mysqlEnum("priority", ["low", "medium", "high", "critical"]).default("medium").notNull(),
+  assignedToUserId: int("assignedToUserId").notNull(),
+  dueAt: timestamp("dueAt").notNull(),
+  /** Overdue is derived from dueAt, never stored: a stored flag is a fact that stops being true without anyone changing it. */
+  status: mysqlEnum("status", ["open", "in_progress", "completed", "verified", "cancelled"]).default("open").notNull(),
+  completedAt: timestamp("completedAt"),
+  completedByUserId: int("completedByUserId"),
+  completionNote: varchar("completionNote", { length: 500 }),
+  verifiedAt: timestamp("verifiedAt"),
+  verifiedByUserId: int("verifiedByUserId"),
+  verificationNote: varchar("verificationNote", { length: 500 }),
+  evidenceRecordId: int("evidenceRecordId"),
+  cancelledAt: timestamp("cancelledAt"),
+  cancelledByUserId: int("cancelledByUserId"),
+  cancellationReason: varchar("cancellationReason", { length: 400 }),
+  openedByUserId: int("openedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({ orgIdx: index("correctiveActions_org_status_due").on(t.orgRef, t.status, t.dueAt) }));
+export type CorrectiveActionRow = typeof correctiveActions.$inferSelect;
+
+export const safetyProgramEvents = mysqlTable("safetyProgramEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  actorUserId: int("actorUserId"),
+  subjectType: varchar("subjectType", { length: 80 }).notNull(),
+  subjectRef: varchar("subjectRef", { length: 120 }).notNull(),
+  eventType: varchar("eventType", { length: 120 }).notNull(),
+  eventJson: text("eventJson").notNull(),
+  previousHash: varchar("previousHash", { length: 64 }),
+  eventHash: varchar("eventHash", { length: 64 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  subjectIdx: index("safetyProgramEvents_subject").on(t.subjectType, t.subjectRef),
+  /** One successor per event (0241): a concurrent writer extends the chain instead of forking it. */
+  previousHashUnique: uniqueIndex("safetyProgramEvents_previousHash_unique").on(t.previousHash),
+}));
+export type SafetyProgramEventRow = typeof safetyProgramEvents.$inferSelect;
+
+/* ==================================================================
+ * Integration Hub (0229–0232)
+ *
+ * One integration plane. Connectors are the typed, tenant-owned definitions of an
+ * external system; contracts are the versioned, declarative data-sync agreements
+ * over what crosses the boundary; sync runs and cursors are durable polling state;
+ * dead letters are where an exhausted or terminally refused operation goes to be
+ * seen; conflicts are where two authorities disagree and a person decides; hub
+ * events are the audit trail.
+ *
+ * Credential storage is NOT duplicated here: a connector's credential is a row in
+ * `providerCredentials` (S2-C), resolved through `providerCredentialService.ts`,
+ * keyed by a deterministic providerKey (`connectorProviderKey`). Outbound webhook
+ * delivery, its claim/lease and retry schedule are NOT duplicated either: they are
+ * `webhookSubscriptions`/`webhookDeliveries` and `webhookDispatchService.ts`
+ * (SEC-004), extended only by a nullable `connectorId` on `webhookSubscriptions`.
+ * ================================================================== */
+
+export const INTEGRATION_PROVIDER_TYPES = ["transportation_feed", "eld", "telematics", "fuel_card", "disposal_facility", "customer_system", "vendor_system", "accounting", "payroll", "email_sms", "mapping", "document_storage", "government_regulatory", "other"] as const;
+export const INTEGRATION_AUTH_METHODS = ["none", "api_key", "hmac_shared_secret", "bearer_token", "oauth2_client_credentials", "oauth2_refresh", "signed_request", "mutual_tls"] as const;
+export const INTEGRATION_HEALTH_STATES = ["unknown", "healthy", "degraded", "rate_limited", "authentication_required", "disabled", "suspended", "failing", "dead_letter_backlog"] as const;
+export const INTEGRATION_CONFLICT_POLICIES = ["reject_review", "source_wins", "leaseos_wins", "newest_wins", "manual"] as const;
+
+export const integrationConnectors = mysqlTable("integrationConnectors", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  connectorRef: varchar("connectorRef", { length: 64 }).notNull().unique(),
+  /** The registry definition this instance is of (server/_core/integrationHub/registry.ts). */
+  connectorKey: varchar("connectorKey", { length: 80 }).notNull(),
+  definitionVersion: int("definitionVersion").default(1).notNull(),
+  name: varchar("name", { length: 160 }).notNull(),
+  providerType: mysqlEnum("providerType", [...INTEGRATION_PROVIDER_TYPES]).notNull(),
+  direction: mysqlEnum("direction", ["inbound", "outbound", "bidirectional"]).notNull(),
+  authMethod: mysqlEnum("authMethod", [...INTEGRATION_AUTH_METHODS]).notNull(),
+  /** Declared capabilities accepted from the registry: inbound/outbound event types, scopes, sync support. */
+  capabilitiesJson: text("capabilitiesJson").notNull(),
+  /** Non-secret configuration only. Secret material is a providerCredentials row, referenced by providerKey convention. */
+  configJson: text("configJson").notNull(),
+  status: mysqlEnum("status", ["draft", "active", "disabled", "suspended", "revoked"]).default("draft").notNull(),
+  /** A critical connector's failure is surfaced to readiness; an optional one never takes the service down. */
+  critical: boolean("critical").default(false).notNull(),
+  dataClassification: mysqlEnum("dataClassification", ["public", "internal", "confidential", "restricted"]).default("internal").notNull(),
+  timeoutMs: int("timeoutMs").default(10000).notNull(),
+  maxPayloadBytes: int("maxPayloadBytes").default(1048576).notNull(),
+  syncIntervalSeconds: int("syncIntervalSeconds"),
+  nextSyncAt: timestamp("nextSyncAt"),
+  defaultContractId: int("defaultContractId"),
+  /** Links a data source to the licence registry (externalDataSources.sourceKey); the adapter asks that gate before fetching. */
+  externalSourceKey: varchar("externalSourceKey", { length: 80 }),
+  residency: varchar("residency", { length: 40 }),
+  retentionDays: int("retentionDays"),
+  requiresApprovalJson: text("requiresApprovalJson"),
+  healthState: mysqlEnum("healthState", [...INTEGRATION_HEALTH_STATES]).default("unknown").notNull(),
+  consecutiveFailures: int("consecutiveFailures").default(0).notNull(),
+  circuitOpenUntil: timestamp("circuitOpenUntil"),
+  lastSuccessAt: timestamp("lastSuccessAt"),
+  lastInboundAt: timestamp("lastInboundAt"),
+  lastOutboundAt: timestamp("lastOutboundAt"),
+  lastSyncAt: timestamp("lastSyncAt"),
+  lastHealthCheckAt: timestamp("lastHealthCheckAt"),
+  lastError: varchar("lastError", { length: 400 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => ({
+  orgStatus: index("integrationConnectors_org_status_idx").on(t.orgRef, t.status),
+  due: index("integrationConnectors_sync_due_idx").on(t.status, t.nextSyncAt),
+}));
+
+export const integrationContracts = mysqlTable("integrationContracts", {
+  id: int("id").autoincrement().primaryKey(),
+  /** NULL = a shared, system-defined contract every organization may use. */
+  orgRef: varchar("orgRef", { length: 64 }),
+  /** orgRef, or "shared" — so uniqueness of (scope, key, version) holds across NULL. */
+  scopeKey: varchar("scopeKey", { length: 64 }).notNull(),
+  contractKey: varchar("contractKey", { length: 80 }).notNull(),
+  version: int("version").notNull(),
+  direction: mysqlEnum("direction", ["inbound", "outbound", "bidirectional"]).notNull(),
+  sourceEntity: varchar("sourceEntity", { length: 80 }).notNull(),
+  destinationEntity: varchar("destinationEntity", { length: 80 }).notNull(),
+  schemaVersion: varchar("schemaVersion", { length: 20 }).notNull(),
+  /** The declarative definition (fields, validation, normalization) — see contracts.ts. Never executable. */
+  definitionJson: text("definitionJson").notNull(),
+  conflictPolicy: mysqlEnum("conflictPolicy", [...INTEGRATION_CONFLICT_POLICIES]).notNull(),
+  idempotencyStrategy: mysqlEnum("idempotencyStrategy", ["external_id", "payload_hash", "external_id_and_revision"]).notNull(),
+  cursorStrategy: mysqlEnum("cursorStrategy", ["none", "opaque", "timestamp", "sequence", "page"]).notNull(),
+  tombstoneBehaviour: mysqlEnum("tombstoneBehaviour", ["ignore", "mark_deleted", "reject"]).default("reject").notNull(),
+  freshnessSeconds: int("freshnessSeconds"),
+  retentionClass: varchar("retentionClass", { length: 40 }).default("operational").notNull(),
+  /** The LeaseOS permission a person needs to act on what this contract produces. */
+  authorizationRequirement: varchar("authorizationRequirement", { length: 80 }).notNull(),
+  dataOwnership: mysqlEnum("dataOwnership", ["external", "leaseos", "shared"]).notNull(),
+  checksum: varchar("checksum", { length: 64 }).notNull(),
+  status: mysqlEnum("status", ["draft", "active", "retired"]).default("active").notNull(),
+  createdByUserId: int("createdByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  version: uniqueIndex("integrationContracts_scope_key_version_unique").on(t.scopeKey, t.contractKey, t.version),
+}));
+
+/** The Hub's audit trail: append-only, one row per operator or system action, with before/after where a value changed. Never a secret. */
+export const integrationHubEvents = mysqlTable("integrationHubEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  eventType: varchar("eventType", { length: 60 }).notNull(),
+  targetType: varchar("targetType", { length: 40 }).notNull(),
+  targetRef: varchar("targetRef", { length: 80 }).notNull(),
+  actorUserId: int("actorUserId"),
+  actorSource: mysqlEnum("actorSource", ["human", "system", "integration"]).notNull(),
+  correlationId: varchar("correlationId", { length: 64 }),
+  beforeJson: text("beforeJson"),
+  afterJson: text("afterJson"),
+  detail: varchar("detail", { length: 500 }),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  org: index("integrationHubEvents_org_idx").on(t.orgRef, t.occurredAt),
+  target: index("integrationHubEvents_target_idx").on(t.targetType, t.targetRef),
+}));
+
+export const integrationSyncRuns = mysqlTable("integrationSyncRuns", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  connectorId: int("connectorId").notNull(),
+  contractId: int("contractId"),
+  runRef: varchar("runRef", { length: 64 }).notNull().unique(),
+  triggerKind: mysqlEnum("triggerKind", ["scheduled", "manual", "replay", "resume"]).notNull(),
+  state: mysqlEnum("state", ["pending", "claimed", "running", "succeeded", "failed", "cancelled", "dead"]).default("pending").notNull(),
+  cursorBefore: text("cursorBefore"),
+  cursorAfter: text("cursorAfter"),
+  recordsExamined: int("recordsExamined").default(0).notNull(),
+  recordsAccepted: int("recordsAccepted").default(0).notNull(),
+  recordsRejected: int("recordsRejected").default(0).notNull(),
+  recordsChanged: int("recordsChanged").default(0).notNull(),
+  recordsUnchanged: int("recordsUnchanged").default(0).notNull(),
+  pagesFetched: int("pagesFetched").default(0).notNull(),
+  failureCount: int("failureCount").default(0).notNull(),
+  attemptCount: int("attemptCount").default(0).notNull(),
+  lastError: varchar("lastError", { length: 400 }),
+  lastErrorClass: varchar("lastErrorClass", { length: 32 }),
+  scheduledFor: timestamp("scheduledFor"),
+  nextAttemptAt: timestamp("nextAttemptAt"),
+  claimedAt: timestamp("claimedAt"),
+  claimedBy: varchar("claimedBy", { length: 64 }),
+  startedAt: timestamp("startedAt"),
+  finishedAt: timestamp("finishedAt"),
+  correlationId: varchar("correlationId", { length: 64 }),
+  requestedByUserId: int("requestedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  due: index("integrationSyncRuns_due_idx").on(t.state, t.nextAttemptAt),
+  org: index("integrationSyncRuns_org_idx").on(t.orgRef, t.connectorId, t.createdAt),
+}));
+
+/** A checkpoint advances only inside the transaction that committed the work it stands for. */
+export const integrationSyncCursors = mysqlTable("integrationSyncCursors", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  connectorId: int("connectorId").notNull(),
+  contractId: int("contractId").default(0).notNull(),
+  cursorKey: varchar("cursorKey", { length: 80 }).default("default").notNull(),
+  cursorValue: text("cursorValue"),
+  cursorHash: varchar("cursorHash", { length: 64 }),
+  committedRunId: int("committedRunId"),
+  committedAt: timestamp("committedAt"),
+  resetByUserId: int("resetByUserId"),
+  resetAt: timestamp("resetAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  one: uniqueIndex("integrationSyncCursors_unique").on(t.connectorId, t.contractId, t.cursorKey),
+}));
+
+export const integrationDeadLetters = mysqlTable("integrationDeadLetters", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  connectorId: int("connectorId"),
+  deadLetterRef: varchar("deadLetterRef", { length: 64 }).notNull().unique(),
+  kind: mysqlEnum("kind", ["outbound_delivery", "inbound_event", "sync_run"]).notNull(),
+  /** deliveryRef, inboundRef or runRef — the thing that died. */
+  sourceRef: varchar("sourceRef", { length: 80 }).notNull(),
+  subscriptionId: int("subscriptionId"),
+  eventId: varchar("eventId", { length: 64 }),
+  eventType: varchar("eventType", { length: 80 }),
+  occurredAt: timestamp("occurredAt"),
+  payloadRef: varchar("payloadRef", { length: 120 }),
+  payloadHash: varchar("payloadHash", { length: 64 }),
+  attemptHistoryJson: text("attemptHistoryJson").notNull(),
+  attemptCount: int("attemptCount").default(0).notNull(),
+  lastError: varchar("lastError", { length: 400 }),
+  httpStatus: int("httpStatus"),
+  contractVersion: varchar("contractVersion", { length: 40 }),
+  correlationId: varchar("correlationId", { length: 64 }),
+  reason: varchar("reason", { length: 40 }).notNull(),
+  reasonDetail: varchar("reasonDetail", { length: 500 }),
+  deadLetteredAt: timestamp("deadLetteredAt").notNull(),
+  state: mysqlEnum("state", ["open", "requeued", "cancelled", "acknowledged", "resolved"]).default("open").notNull(),
+  requeueCount: int("requeueCount").default(0).notNull(),
+  /** A requeued item that dies again is a NEW dead letter pointing back here; nothing loops on its own. */
+  previousDeadLetterId: int("previousDeadLetterId"),
+  acknowledgedByUserId: int("acknowledgedByUserId"),
+  acknowledgedAt: timestamp("acknowledgedAt"),
+  resolvedByUserId: int("resolvedByUserId"),
+  resolvedAt: timestamp("resolvedAt"),
+  resolutionNote: varchar("resolutionNote", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  org: index("integrationDeadLetters_org_state_idx").on(t.orgRef, t.state, t.deadLetteredAt),
+  source: index("integrationDeadLetters_source_idx").on(t.kind, t.sourceRef),
+}));
+
+export const integrationDeadLetterActions = mysqlTable("integrationDeadLetterActions", {
+  id: int("id").autoincrement().primaryKey(),
+  deadLetterId: int("deadLetterId").notNull(),
+  sequence: int("sequence").notNull(),
+  action: mysqlEnum("action", ["inspected", "requeued", "retried_now", "cancelled", "acknowledged", "resolved", "reopened"]).notNull(),
+  actorUserId: int("actorUserId"),
+  note: varchar("note", { length: 500 }),
+  resultRef: varchar("resultRef", { length: 80 }),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  seq: uniqueIndex("integrationDeadLetterActions_seq_unique").on(t.deadLetterId, t.sequence),
+}));
+
+export const integrationConflicts = mysqlTable("integrationConflicts", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  connectorId: int("connectorId").notNull(),
+  contractId: int("contractId"),
+  conflictRef: varchar("conflictRef", { length: 64 }).notNull().unique(),
+  entityType: varchar("entityType", { length: 80 }).notNull(),
+  entityRef: varchar("entityRef", { length: 120 }).notNull(),
+  fieldPath: varchar("fieldPath", { length: 160 }),
+  sourceValueJson: text("sourceValueJson"),
+  leaseosValueJson: text("leaseosValueJson"),
+  sourceRevision: varchar("sourceRevision", { length: 80 }),
+  leaseosRevision: varchar("leaseosRevision", { length: 80 }),
+  policy: mysqlEnum("policy", [...INTEGRATION_CONFLICT_POLICIES]).notNull(),
+  decision: mysqlEnum("decision", ["pending", "source_applied", "leaseos_kept", "newest_applied", "rejected", "manual_source", "manual_leaseos", "manual_custom"]).default("pending").notNull(),
+  inboundEventId: int("inboundEventId"),
+  syncRunId: int("syncRunId"),
+  detectedAt: timestamp("detectedAt").notNull(),
+  resolvedByUserId: int("resolvedByUserId"),
+  resolvedAt: timestamp("resolvedAt"),
+  resolutionNote: varchar("resolutionNote", { length: 500 }),
+  resolvedValueJson: text("resolvedValueJson"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  org: index("integrationConflicts_org_decision_idx").on(t.orgRef, t.decision),
+}));
+
+export type InsertIntegrationConnector = typeof integrationConnectors.$inferInsert;
+export type IntegrationConnector = typeof integrationConnectors.$inferSelect;
+export type IntegrationContract = typeof integrationContracts.$inferSelect;
+export type IntegrationSyncRun = typeof integrationSyncRuns.$inferSelect;
+export type IntegrationDeadLetter = typeof integrationDeadLetters.$inferSelect;
+export type IntegrationConflict = typeof integrationConflicts.$inferSelect;
+
+/* ---- 0233: approved external source registry — endpoints, approvals, events (server/_core/sourceRegistry.ts) ---- */
+
+/** Exactly what may be contacted for a source. Host and path are stored canonical and compared exactly. */
+export const externalSourceEndpoints = mysqlTable("externalSourceEndpoints", {
+  id: int("id").autoincrement().primaryKey(),
+  endpointRef: varchar("endpointRef", { length: 210 }).notNull().unique(),
+  externalDataSourceId: int("externalDataSourceId").notNull(),
+  endpointKey: varchar("endpointKey", { length: 80 }).notNull(),
+  displayName: varchar("displayName", { length: 200 }).notNull(),
+  serviceType: mysqlEnum("serviceType", ENDPOINT_SERVICE_TYPES).notNull(),
+  httpMethod: mysqlEnum("httpMethod", ENDPOINT_METHODS).default("GET").notNull(),
+  hostname: varchar("hostname", { length: 253 }).notNull(),
+  port: int("port").default(443).notNull(),
+  pathPrefix: varchar("pathPrefix", { length: 600 }).notNull(),
+  pathMatch: mysqlEnum("pathMatch", ENDPOINT_PATH_MATCHES).default("prefix").notNull(),
+  canonicalUrl: varchar("canonicalUrl", { length: 1024 }).notNull(),
+  authScheme: mysqlEnum("authScheme", ENDPOINT_AUTH_SCHEMES).default("NONE").notNull(),
+  /** A pointer into providerCredentials, never a value. */
+  credentialRef: varchar("credentialRef", { length: 64 }),
+  contentTypesJson: json("contentTypesJson").$type<string[]>().notNull(),
+  timeoutMs: int("timeoutMs"),
+  maxBytes: int("maxBytes"),
+  enabled: boolean("enabled").default(false).notNull(),
+  lastAttemptAt: timestamp("lastAttemptAt"),
+  lastSuccessAt: timestamp("lastSuccessAt"),
+  lastFailureAt: timestamp("lastFailureAt"),
+  consecutiveFailures: int("consecutiveFailures").default(0).notNull(),
+  lastOutcome: mysqlEnum("lastOutcome", ENDPOINT_OUTCOMES),
+  lastHttpStatus: int("lastHttpStatus"),
+  lastSchemaFingerprint: varchar("lastSchemaFingerprint", { length: 64 }),
+  schemaChangedAt: timestamp("schemaChangedAt"),
+  createdByUserId: int("createdByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedByUserId: int("updatedByUserId"),
+  updatedAt: timestamp("updatedAt"),
+}, t => ({
+  sourceKey: uniqueIndex("externalSourceEndpoints_source_key_unique").on(t.externalDataSourceId, t.endpointKey),
+  host: index("externalSourceEndpoints_host_idx").on(t.hostname, t.port),
+}));
+export type ExternalSourceEndpointRow = typeof externalSourceEndpoints.$inferSelect;
+
+/** One request for approval and what became of it: one revision, a scope, a review-by date. */
+export const externalSourceApprovals = mysqlTable("externalSourceApprovals", {
+  id: int("id").autoincrement().primaryKey(),
+  approvalRef: varchar("approvalRef", { length: 40 }).notNull().unique(),
+  externalDataSourceId: int("externalDataSourceId").notNull(),
+  sourceRevision: int("sourceRevision").notNull(),
+  state: mysqlEnum("state", SOURCE_APPROVAL_STATES).default("proposed").notNull(),
+  scopeJson: json("scopeJson").$type<string[]>().notNull(),
+  requestedByUserId: int("requestedByUserId"),
+  requestedAt: timestamp("requestedAt").defaultNow().notNull(),
+  requestReason: varchar("requestReason", { length: 1000 }).notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  reviewedAt: timestamp("reviewedAt"),
+  reviewNote: varchar("reviewNote", { length: 1000 }),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  expiresAt: timestamp("expiresAt"),
+  revokedByUserId: int("revokedByUserId"),
+  revokedAt: timestamp("revokedAt"),
+  revokeReason: varchar("revokeReason", { length: 1000 }),
+  supersededAt: timestamp("supersededAt"),
+}, t => ({
+  source: index("externalSourceApprovals_source_idx").on(t.externalDataSourceId, t.state),
+}));
+export type ExternalSourceApprovalRow = typeof externalSourceApprovals.$inferSelect;
+
+/** Append-only: every change to a source, its endpoints or its approval. Triggers in 0233 refuse an UPDATE or a DELETE. */
+export const externalSourceEvents = mysqlTable("externalSourceEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  externalDataSourceId: int("externalDataSourceId").notNull(),
+  endpointId: int("endpointId"),
+  approvalId: int("approvalId"),
+  eventType: mysqlEnum("eventType", SOURCE_EVENT_TYPES).notNull(),
+  fromLifecycle: mysqlEnum("fromLifecycle", SOURCE_LIFECYCLES),
+  toLifecycle: mysqlEnum("toLifecycle", SOURCE_LIFECYCLES),
+  sourceRevision: int("sourceRevision").notNull(),
+  actorUserId: int("actorUserId"),
+  reason: varchar("reason", { length: 1000 }),
+  detailJson: json("detailJson"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  source: index("externalSourceEvents_source_idx").on(t.externalDataSourceId, t.id),
+}));
+export type ExternalSourceEventRow = typeof externalSourceEvents.$inferSelect;
