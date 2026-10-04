@@ -93,8 +93,10 @@ rounded), a deterministic SVG renderer (Catmull-Rom → cubic Béziers, width fr
 reported it, fixed number formatting, no raster) and PDF path operators for SA3. The pad
 (`client/src/attest/SignaturePad.tsx` over `strokeCapture.ts`): Pointer Events with coalesced samples,
 `pointerType` recorded as the input kind, pressure only from a pen, a captured pointer clamped into the
-canvas, one kind of pointer per document, undo, clear; it draws into an SVG so the preview a signer sees
-is the bytes the office keeps. The signing screen (`AttestSigningScreen.tsx`): one signer's pending
+canvas, one kind of pointer per mark (a field's stroke document — not per signing document), undo,
+clear; it draws into an SVG through the sealed render's own path generator, so a finished stroke on
+screen has the sealed render's geometry (see "Closure review" below for exactly what is and is not
+byte-identical). The signing screen (`AttestSigningScreen.tsx`): one signer's pending
 fields, a pad per drawn field, typed name, checkbox, approval, comment, the server's date; the consent
 sentence beside the revision's fingerprint; Sign only when every required field is marked; decline with
 a reason. The device runtime: `LocalSignableRevision` and `LocalAttestSession` on the `LocalStore`
@@ -164,3 +166,74 @@ re-reads stroke bytes only on the offline path, where the bytes arrived through 
 (SA1's online `attest.sign` still checks the seal hash alone); a replaced drawn mark's vault files are
 deleted and its capture rows stay as drafts that were never queued; the pad records no keyboard input
 (a signer who cannot draw uses the typed-name or acknowledgement field the screen offers).
+
+### SA2 closure (2026-10-04) — frozen at `463c1d3`
+
+SA2 was not frozen when it was first pushed (`29810ab`): the confirmation gate was still running, and
+the record above claimed a full gate when the canonical gate (`set -euo pipefail`) had stopped at the
+test suite, so fixture isolation, the production build, the production-only boot, the portal and
+machine pins and the current-state check had never run. This section is the closure, with evidence.
+
+**What was verified first, unchanged.** The canonical gate on `29810ab` (`bash scripts/ci-gate.sh`,
+pinned Node 22.23.3, MariaDB 10.11) exited 1: 464 files (462 passed, 2 failed), 6980 tests (6975
+passed, 2 failed, 3 skipped) — not "one remaining failure" as first reported. The steps the gate skipped
+were then run by hand on the same tree, all green: fixture isolation verified, production build,
+production-only boot (`/healthz`, `/readyz`, SPA, tRPC, clean SIGTERM for server and worker), 40
+externally-gated portal procedures with no role procedure in the portal, 2 integration procedures with
+no role or external procedure inbound, current-state current. Both failures were proved pre-existing
+by running them in an isolated worktree of SA2's untouched base `240b2dd`, where they fail with the
+same assertion: `calendarFixtures` (a clock-driven warning about `server/cash.test.ts`'s 2026-10-10
+fixture) and `documentValidityCanonical`'s census (`_core/openShifts.ts` imports `./documentValidity`).
+Neither file is touched by SA2. Current `main` (`d41407f`) passes both: fixed upstream.
+
+**Closure review** (the owner's concerns A–H, each verified from the code; red-before-green where a
+defect was found):
+
+| | Concern | Finding | Action |
+|---|---|---|---|
+| A | Nonce / replay persistence | Nonces live in `deviceSyncNonces` (unique per device) and sessions in `attestSigningSessions` (unique `sessionRef`): nothing is held in memory, so a restart replays nothing. **Defect:** a spent nonce with no session recorded answered `REPLAY`, which the device settles — a request interrupted between the nonce insert and the session commit, redelivered byte-for-byte, was marked synchronized with nothing stored. Proven red on the pre-fix code. Envelope freshness is judged by the device's own clock (the 0142 rule) and so bounds replay only at the 24-hour skew limit; the replay guard is the persisted nonce plus `sessionRef`, and the record says so. | New answer `IN_FLIGHT` with a `retry` handling: the device keeps the session queued and resends with a fresh nonce, idempotent on `sessionRef`. Tests: an interrupted request (nonce persisted, no session) and a concurrent doubled delivery — one session, one mark, at most one `accepted`. |
+| B | Byte-identical replay | A resend (fresh nonce) and an exact replay (spent nonce) both reconcile to the recorded session through the service's `sessionRef` lookup or `recorded()`; neither writes. | Coverage added: event count unchanged, payload hashes identical, the idempotent answer names the same marks; after finalization a late resend and an exact replay leave the receipt, chain head and artifacts unchanged and finalize stays `alreadyFinalized`. |
+| C | Offline revision conflict | The session names its revision; the server never looks for another. A voided revision was covered; a superseded one was not. | Coverage added: revision A downloaded, the scan amended and A superseded by B, A signed offline → `DOCUMENT_SUPERSEDED` as a row; B's field pending with no mark; A's pending field voided. |
+| D | Authority after capture | The design answers it (§6.5 races 7–8): **submit-time authority**. Device status, the envelope key, signer state and assignment, membership and the document's state are judged when the session arrives; capture-time facts (the device's claimed time, skew, capture-authorization claim) are recorded, never obeyed. The one deliberate hybrid is the completion-time signature's key: any key the device held, because a tablet that completes offline and rotates on reconnect is legitimate. **Defect:** the envelope (signed at send time) accepted any key the device ever held, so rotation retired nothing for signatures; the sync protocol's own rule (`admitPackage`: current key, or retired inside 72 h, never compromised) was not applied. Proven red: an envelope signed with a key retired four days earlier was accepted. | Envelope key held to `admitPackage`; inner key may be any key the device held, never a compromised one. Coverage added: rotation on reconnect accepted (row names the completion-time key); an envelope key retired beyond the grace window refused, not a row; a signer who declined from another device refused as a row; a membership ended between marks and session refused by the gate at submit, nothing recorded, the device keeps the session. Revoked device was already covered. Signer reassignment has no API in SA1 (assigned fields refuse reassignment); a changed assignment arrives as a superseding revision, covered under C. |
+| E | Renderer equivalence | `renderStrokeSvg` produces the sealed render on the device, and the server recomputes it from the sealed stroke bytes byte-for-byte (verified at submit, against the declared hash and the stored render's bytes). The pad's preview used the same path generator over the **un-normalised** samples, so a finished stroke could differ from the sealed one by coalesced jitter, and the preview's file (React SVG, baseline guide, layout scaling) is not the sealed file. "The preview is the evidence" overstated it. | Preview now draws the normalised strokes: a finished stroke's path data equals the sealed render's, tested path for path. Wording corrected in `SignaturePad.tsx`, the SA2 ruling and this record: identical geometry, not identical bytes. The final stored render is the device's sealed file, accepted only if it equals the server's recomputation. |
+| F | Pointer-kind scope | The rule is per mark — one `StrokeCapture` per pad, one pad per field — not per signing document; the record's "per document" was misleading. | Wording corrected. DOM test: a pen on the signature and a finger on the initials, both accepted, each recording its own input kind. |
+| G | Pressure | Recorded only for `pointerType === "pen"`; finger and mouse are null and render at constant width; nothing is derived from pressure but line width; no biometrics. **Gap:** a pen without a sensor reports the Pointer Events default (0.5 pressed) on every sample, which was recorded as pressure. | Such a document now records no pressure (`pressureAvailable: false`, all null). Tested; touch signatures were and remain fully usable. |
+| H | Sensitive data | No SA2 module logs; tRPC is mounted without an error logger; analytics only injects a page script; refusal messages carry refs, codes and key-fingerprint prefixes, never strokes; event details and outbox payloads carry hashes and refs; strokes and renders live only in the evidence vault. Typed names are stored on the mark because they are the mark. | None needed. |
+
+**A failure SA2 caused on current main, repaired.** Merging `main` (`d41407f`, 283 commits; merge
+`1f8ba48`) brought SPINE item 3's rule that every client `Outbox` saving drafts is built with a capture
+gate (`server/spineItem3Structure.test.ts`); SA2's `AttestSigning` built one without it. The gate on
+`1f8ba48` exited 1 on that single test (513 files, 7799 tests). Repaired in `463c1d3`: a required
+`CaptureGate`, no ungated construction; a device without the vault is refused at the first mark
+(`NotOnDeviceError`), tested.
+
+**Final gate, `463c1d3`** (`bash scripts/ci-gate.sh`, 2026-10-04): version truth Node 22.23.3 / pnpm
+10.4.1; reserved slots 0016/0017; 490 migrations from an empty database, table parity OK, 0170 backfill
+verified; `tsc` clean, test-file type errors 0 (ceiling 0); procedure census clean (926 role, 40
+external, 2 integration, 4 session); test suite 513 files (512 passed, 1 failed), 7800 tests (7796
+passed, 1 failed, 3 skipped). Steps 6b–8 run by hand on the same tree: fixture isolation verified,
+production build, production-only boot, portal and machine pins, current-state current.
+
+**The one exception, baseline-equivalent:** `server/integrationGateway.test.ts` › "subscribes a
+webhook … and goes dead" reads the **last** delivered webhook as its own event, but dispatch delivers
+every outbox event matching `test.*`, including `test.event` rows other suites leave in the shared
+database (`outboxLease.test.ts`, the two `webhook*.db.test.ts`). Whether it passes depends on vitest's
+file order: it passed on `1f8ba48` (where `outboxLease` ran after it) and failed on `463c1d3` (before
+it). Reproduced on clean `main` `d41407f` in an isolated worktree against the same database: fails the
+same way. SA2's commits touch none of these files. Proposed one-line fix for main's owners, not made
+here: select the delivery whose body carries the test's own `eventId` instead of `seen[seen.length - 1]`.
+
+**SA2 as frozen.** Files: `shared/attest.ts` (offline session and envelope vocabularies, refusal
+handling incl. `IN_FLIGHT`), `shared/attestStrokes.ts`, `client/src/attest/{SignaturePad.tsx,
+strokeCapture.ts, AttestSigningScreen.tsx}`, `client/src/runtime/{attestSession.ts, contracts.ts,
+syncEngine.ts, adapters/memory.ts}`, `server/_core/attest/{attestOffline.ts, attestStrokes.ts}`,
+`server/attestRouter.ts` (`attest.submitSession`), `server/_core/attest/attestService.ts` (offline facts,
+`recordRejectedSession`), `server/_core/attest/attestPayload.ts`, `server/_core/preDepartureCache.ts`.
+Migrations: **none**. Tests: `server/attestOffline.db.test.ts` (7), `server/_core/attest/attestStrokes.test.ts`
+(12), `client/src/attest/SignaturePad.dom.test.tsx` (7), five accessibility surfaces, the pre-departure
+case. Known limitations: envelope-level refusals (device, clock, key, nonce) are codes, not session rows,
+by design; the online `attest.sign` checks a drawn mark's seal hash but does not re-render it (the
+offline path does); a stroke document keeps per-point time offsets (the SA1 format) though the renderer
+uses only pressure; the native shell is still not exercised (memory adapters, as for the rest of the
+field runtime). Deferred, per the SA2 ruling: the field-placement editor and staff review (assigned to
+SA3 by its ruling), offline decline (unassigned), templates and PDF (SA3), saved marks (SA4).
