@@ -383,6 +383,10 @@ export type Permission =
   | "academy.read_own" | "academy.progress_own" | "academy.assessment_own" | "academy.certificate.sign_own" | "academy.direct_supervision_attest_own"
   | "academy.assign" | "academy.manage" | "academy.evaluate" | "academy.source.review"
   | "academy.certificate.issue" | "academy.requirement.manage" | "academy.direct_supervision.manage"
+  // 0245 — client services: one-time tracking links, customer document releases, the open-ticket
+  // billing lifecycle. Managing a link, releasing a document and moving a ticket's billing state
+  // each change what a customer may see or owe, and each fails closed without its audit row.
+  | "client_services.read" | "client_services.link.manage" | "client_services.document.release" | "client_services.ticket.manage"
   // 0212 — Driver Portfolio. The `_own` three are universal and self-scoped in the router: they read
   // the operator linked to ctx.user.id and take no operator id. Reading another driver's portfolio is
   // safety/HR/management's; managing requirements is safety's and management's. Verification reuses
@@ -523,6 +527,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   dispatcher: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
     // 0221 — opening a work order from a defect.
     "maintenance.defect.send_to_shop",
     // SA1 — Sign & Attest
@@ -997,6 +1004,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.triage",
   ],
   office: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
+    "client_services.ticket.manage",
     // SA1 — Sign & Attest
     "attest.read",
     "attest.document.open",
@@ -1193,6 +1204,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.send_to_shop",
   ],
   management: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
+    "client_services.ticket.manage",
     "portfolio.read",
     "portfolio.requirement.manage",
     // SA1 — Sign & Attest
@@ -1598,6 +1613,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "closeout.terms.approve",
   ],
   auditor: [
+    "client_services.read",
     // 0233 — the source registry, read-only: what is approved, by whom, and how it is answering.
     "source.directory.read", "source.health.review",
     // SA1 — Sign & Attest
@@ -1664,6 +1680,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   /* ---- B20.5 finance and payroll functions ---- */
 
   bookkeeper: [
+    "client_services.read",
+    "client_services.ticket.manage",
     "document.read",
     "document.intake",
     "facility.directory.read",
@@ -1802,6 +1820,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   controller: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
+    "client_services.ticket.manage",
     "document.read",
     "document.confirm",
     "document.issue",
@@ -2373,6 +2395,11 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // self-service grant into the restricted sector with no row saying the glass was
   // broken is that category, and without this it proceeded when the audit insert failed.
   "restricted.read",
+  // 0245 — client services writes: a link decides who sees a job, a release decides which
+  // document leaves the building, a billing-state change decides what the customer owes.
+  "client_services.link.manage",
+  "client_services.document.release",
+  "client_services.ticket.manage",
   // 0199 — a cancelled work order can leave a defect unrepaired. It may not happen unrecorded.
   "maintenance.workorder.cancel",
   // 0200 — a hold placed or released decides whether a unit may move; a verified meter reading counts.
@@ -3862,6 +3889,25 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "closeout.termsRecord": "closeout.terms.record",
   "closeout.termsApprove": "closeout.terms.approve",
   "closeout.termsApply": "closeout.terms.record",
+  /* ---- 0245: client services — tracking links, releases, open-ticket billing ---- */
+  "clientServices.trackingLinkCreate": "client_services.link.manage",
+  "clientServices.trackingLinkRevoke": "client_services.link.manage",
+  "clientServices.trackingLinkRegenerate": "client_services.link.manage",
+  "clientServices.trackingLinkConfigure": "client_services.link.manage",
+  "clientServices.trackingLinks": "client_services.read",
+  "clientServices.documentRelease": "client_services.document.release",
+  "clientServices.documentWithdraw": "client_services.document.release",
+  "clientServices.documentReleases": "client_services.read",
+  "clientServices.ticketPresent": "client_services.ticket.manage",
+  "clientServices.ticketReopen": "client_services.ticket.manage",
+  "clientServices.ticketFinalize": "client_services.ticket.manage",
+  "clientServices.ticketVoid": "client_services.ticket.manage",
+  "clientServices.ticketAmend": "client_services.ticket.manage",
+  "clientServices.lineUpdate": "client_services.ticket.manage",
+  "clientServices.ticketBilling": "client_services.read",
+  "clientServices.jobCustomerAssign": "client_services.link.manage",
+  "clientServices.auditTrail": "client_services.read",
+  "clientServices.auditVerify": "client_services.read",
 
   /* ---- 0212: Driver Portfolio API ---- */
   "driverPortfolio.myWallet": "portfolio.read_own",
@@ -4045,6 +4091,17 @@ export const EXTERNAL_PROCEDURE_PERMISSIONS = {
   "portal.alertPreferences": "portal.customer.read",
   "portal.alertPreferencesSet": "portal.credential.manage",
   "portal.me": "portal.self",
+  // 0245 — the authenticated client portal: the account's jobs, tickets, documents and people, from the canonical records.
+  "portal.clientDashboard": "portal.customer.read",
+  "portal.clientJobs": "portal.customer.read",
+  "portal.clientJob": "portal.customer.read",
+  "portal.clientJobLoads": "portal.customer.read",
+  "portal.clientTickets": "portal.customer.read",
+  "portal.clientTicketAct": "portal.customer.decide",
+  "portal.clientTicketDispute": "portal.customer.dispute",
+  "portal.clientDocuments": "portal.customer.documents",
+  "portal.clientDocumentDownload": "portal.customer.documents",
+  "portal.clientContacts": "portal.customer.read",
   "portal.customerStatement": "portal.customer.read",
   "portal.invoiceDispute": "portal.customer.dispute",
   "portal.invoices": "portal.customer.read",
@@ -4097,4 +4154,37 @@ export const INTEGRATION_SENSITIVE_PERMISSIONS: readonly IntegrationPermission[]
 
 export function integrationPermissionForProcedure(name: string): IntegrationPermission | null {
   return (INTEGRATION_PROCEDURE_PERMISSIONS as Record<string, IntegrationPermission>)[name] ?? null;
+}
+
+/* ==================================================================
+ * 0245 — One-time tracking links
+ *
+ * A recipient of a tracking link is not a person with roles and not a portal
+ * identity: they hold exactly what the link's scope grants, for one job, for
+ * the life of the link. The map is consulted at wiring time; an unmapped
+ * tracking procedure refuses to mount. Everything here lives in
+ * server/trackingRouter.ts and nowhere else.
+ * ================================================================== */
+
+export type TrackingPermission = "tracking.read" | "tracking.loads" | "tracking.documents" | "tracking.billing" | "tracking.act";
+
+export const TRACKING_PROCEDURE_PERMISSIONS = {
+  "tracking.resolve": "tracking.read",
+  "tracking.status": "tracking.read",
+  "tracking.loads": "tracking.loads",
+  "tracking.documents": "tracking.documents",
+  "tracking.documentDownload": "tracking.documents",
+  "tracking.openTicket": "tracking.billing",
+  "tracking.acknowledge": "tracking.act",
+  "tracking.approve": "tracking.act",
+  "tracking.dispute": "tracking.act",
+  "tracking.comment": "tracking.act",
+  "tracking.sign": "tracking.act",
+} as const satisfies Record<string, TrackingPermission>;
+
+/** A customer action and a document download are refused when their audit row cannot be written. */
+export const TRACKING_SENSITIVE_PERMISSIONS: readonly TrackingPermission[] = ["tracking.act", "tracking.documents"];
+
+export function trackingPermissionForProcedure(name: string): TrackingPermission | null {
+  return (TRACKING_PROCEDURE_PERMISSIONS as Record<string, TrackingPermission>)[name] ?? null;
 }

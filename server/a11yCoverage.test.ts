@@ -30,6 +30,8 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/session/SessionGate.tsx": "a live tRPC caller; the three screens it renders — SignInView, WorkspaceChooserView, AccessDeniedView — are each surfaces in the suite",
   "client/src/dispatch/DispatchReadiness.tsx": "the readiness panel's container: a live tRPC caller that resolves the job's assignment and queries the gate; the panel it renders, DispatchReadinessView, is a surface in the suite",
   "client/src/dispatch/DispatchJobDetail.tsx": "the detail screen's container: a live tRPC caller that reads the job, its crew slots and the name lists, writes slot assignments, and composes the readiness panel; the screen it renders, DispatchJobDetailView, is a surface in the suite",
+  "client/src/tracking/TrackingPage.tsx": "the tracking link's container: reads the token from the route and calls the tracking gate; TrackingView is the surface, and its states are run through the axe rules",
+  "client/src/portal/client/ClientPortal.tsx": "the client portal's container: a live portal-token caller that reads the section from the route; ClientPortalView is the surface, and every section is run through the axe rules",
   "client/src/records/FileManager.tsx": "the file manager's container: a live tRPC caller that lists, opens, downloads and verifies records; the screen it renders, FileManagerView, is a surface in the suite",
   "client/src/pages/Customers.tsx": "the customers screen's container: a live tRPC caller for the list, the profile, its history and documents; CustomersView is the surface, in eleven states",
   "client/src/pages/Contract.tsx": "the contract screen's container: a live tRPC caller that reads one contract and drives its transitions; ContractView is the surface",
