@@ -168,3 +168,116 @@
 There is no migration while no boundary layer exists. The engine stays `probable`/`unknown` until verified polygons are loaded, so no answer becomes more permissive.
 
 **(b)** Or rule that 4a's jurisdiction is not reachable until C4/C6 (route jurisdictions, permits) and boundary data exist, and move on to the next 4a seam.
+
+---
+
+# Owner's ruling (2026-10-04) and Commit A: the canonical route jurisdiction set
+
+**Ruling.** `decideJurisdiction` is not wired into the dispatch composer as it exists. The route-geography jurisdiction set is a prerequisite seam for the dispatch gate:
+
+```
+route-geography jurisdiction normalization → canonical jurisdiction set → dispatch readiness consumes it → rest of the SPINE
+```
+
+This is a dependency correction, not a change in product authority.
+
+## Commit A, what it delivers
+
+**The set:** `server/_core/routeJurisdiction.ts` (pure; its only imports are types from `commRoute`).
+
+- `canonicalJurisdiction(raw)` is the one normalization boundary.
+  - `AB` and `CA-AB` are one value: the two-letter code the route engines already carry (`AB`), case- and space-insensitive.
+  - Only Canada's 13 provinces and territories are recognized.
+  - Anything else is `null`, meaning unknown: `CA-ZZ`, `ZZ`, `Alberta`, `US-MT`, the empty string. Nothing is ever normalized into Alberta.
+- `aggregateRouteJurisdictions(evidence[])` returns a `RouteJurisdictionResult`:
+
+  ```
+  { jurisdictions, confidence, complete, segmentCount, unknownSegments, conflictingSegments, rejectedCodes, evidenceRefs }
+  ```
+
+  The fields:
+  - `jurisdictions`: canonical and sorted (deterministic). Zero, one or many.
+  - `confidence`: the repository's `JurisdictionConfidence` (`confirmed`/`probable`/`ambiguous`/`unknown`). It is the weakest segment's confidence, `ambiguous` on any crossing or conflict, and `unknown` whenever the set is incomplete.
+  - `complete`: true only when every segment is established and nothing conflicts.
+
+  It answers geography only. It carries no permission, permit, HOS or authorization field.
+
+**The caller:** `server/routeCommunicationGeography.ts` (the one route-geography resolver; production callers are `readinessComposer`, `geoRouter`, `commsRouter`, `routeDependencies` and the comms package).
+
+- Per segment, it now asks `decideJurisdiction({ path, boundaries: BOUNDARY_LAYER, fallbackProvince })`. That makes the engine the one per-segment answer.
+- `routeJurisdictionsOf(geo)` aggregates the resolved segments into the set. A segment the resolver could not place counts as unknown evidence, so the set is incomplete rather than silently shrinking the route.
+- `provinceFromJurisdiction` delegates to `canonicalJurisdiction`, so `CA-ZZ` is now unknown instead of `ZZ`.
+
+**The dataset's jurisdiction is fallback evidence, not proof.** A verified dataset's `CA-AB` becomes `fallbackProvince`. The engine never promotes it above `probable`, and only for that segment. An unverified source offers no province at all. Without its own established jurisdiction, no segment makes the route AB-only.
+
+**`legalLand.standingFor` is demoted.** Its `jurisdiction` is documented as a road source's declared coverage, a legal-land and road-source context hint. It is set per source key whether or not the source is verified, and it is never a route fact. It does not feed the set; a guard asserts this.
+
+**HOS is a separate concept.** These are different questions, not aliases:
+
+| Concept | Where it is decided |
+|---|---|
+| route jurisdictions | `routeJurisdiction` (this seam) |
+| HOS regulatory jurisdiction | `hos.selectProfile`: the carrier's authority, "not its position" |
+| licence jurisdiction | the driver's licence and its restriction |
+| facility province | the facility's own field |
+
+They may become related inputs later.
+
+**Boundary polygons.** There are none: no table, and no fabricated data.
+
+- **Level 1 (now):** structured segment and source evidence gives a known, partial (`complete: false`) or unknown set.
+  - AB + BC segments → {AB, BC};
+  - only endpoints and no route → endpoints only, and completeness is unknown;
+  - no authoritative geography → `unknown`.
+- **Level 2 (later):** verified polygons in `BOUNDARY_LAYER` let `decideJurisdiction` say `confirmed` and detect crossings within a segment. Loading them must also join the geometry hash. No precise crossing is claimed until then.
+
+**No behaviour change.** With an empty boundary layer, each segment's province, confidence and crossing are exactly what the resolver produced before. Geometry hashes do not move, and the dispatch composer does not read the set yet.
+
+**Corrections in this commit:**
+- The census entry for `jurisdiction` is removed, because the engine is reached through the real production resolver (unwired 73 → 72). Its stale note ("profile lookup; callers use their own") described HOS `selectProfile`.
+- The misnamed engine test now says what it asserts.
+
+**Permits.** The dispatch jurisdiction set exists before any permit consumer exists. `permitRequired: false` and the absent permit model (C6) are unchanged, and no fake boolean was added. Identifying {AB, BC} does **not** mean a cross-province movement is legally cleared.
+
+**Tests:**
+- `server/routeJurisdiction.test.ts` (14; RED first, the module did not exist): normalization; one, two and three jurisdictions; duplicates; an unknown segment makes the set incomplete; conflict → ambiguous; a crossing segment; an unverified hint never confirmed; an invalid code is rejected, never Alberta; empty → unknown; permutation-deterministic; no authority fields.
+- `server/routeJurisdictionGeography.db.test.ts` (4, through the real resolver):
+  - AB road + BC road → {AB, BC}, `probable`, complete, with the same set in reverse while the geography hash moves;
+  - an unverified SK source makes the set incomplete;
+  - a segment missing from the build makes it incomplete;
+  - `CA-ZZ` is unknown.
+- `server/spineItem4Structure.test.ts` (AST):
+  - `decideJurisdiction` and `aggregateRouteJurisdictions` have only the resolver as a production caller;
+  - the result and normalizer are declared once;
+  - the aggregation imports only types from `commRoute`;
+  - `legalLand` feeds no route-jurisdiction module.
+
+  Mutation: a second production caller fails it.
+
+## Commit B (proposed; not built until A is reviewed and green)
+
+**Where it plugs in.** `composeReadiness` already resolves route geography for a `routeApprovalRef` (`readinessComposer.ts:979`). Commit B calls `routeJurisdictionsOf` on that same resolution, so there is no new read path and no client input.
+
+| Route jurisdiction result | Readiness outcome (existing vocabulary) |
+|---|---|
+| no `routeApprovalRef` | unchanged: `route_not_evaluated` (unknown, manager). Missing route data is never turned into a jurisdiction guess. |
+| `complete`, `probable`/`confirmed` | recorded in the facts, then the existing checks continue. No new pass and no permit block (there is no permit model). |
+| `complete: false` (unknown segments, rejected codes) | a review-level unknown blocker: route jurisdiction not established. It replaces the current mislabelled `communication_geometry_missing` for jurisdiction gaps. |
+| `ambiguous` (conflict or crossing segment) | review/blocked per the existing unknown-blocker policy. Never ready on its own strength. |
+
+**Fingerprint.** `EligibilityFacts` gains a stable `routeJurisdictionVersion`: a hash of the canonical sorted result. An AB-only evaluation and a later AB+BC route give different fingerprints, so a stale check refuses at award. Input order does not move it.
+
+**Unchanged in Commit B:**
+- Emergency stays out of it: `priority` remains a non-input, and unknown is never promoted.
+- Tenant scope is unchanged: geography is built only from the in-scope subject's `routeApprovalRef` via `assertReadinessSubjectInScope`.
+
+**Tests to add:**
+- AB-only, then AB+BC → fingerprint moves;
+- incomplete → review;
+- conflict → not ready;
+- no route → `route_not_evaluated` unchanged;
+- emergency with unknown jurisdiction is still not ready;
+- org A cannot pull org B's route approval into its readiness;
+- input-order stability.
+
+**No migration.** The result rides in the fingerprint facts and blockers.

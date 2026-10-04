@@ -104,7 +104,6 @@ const DECLARED_UNWIRED: Record<string, string> = {
   heartbeat: "liveness helper; no monitor calls it",
   "managedKeyBackend.fake": "S2-KMS-A: the managed key backend tests stand in for a vendor adapter — a KEK it never exports, AES-GCM wrapping, the failure modes a real backend has. Imported by tests only, never by production (secretKeyWiring.test.ts pins that); the production backend registry is empty until S2-KMS-B proves the hosting platform",
   imageGeneration: "unused capability",
-  jurisdiction: "profile lookup; callers use their own",
   map: "map geometry helpers; callers use the routing adapter path instead",
   loadSenseMaterialMovement: "recovered LoadSense manifest/billing projection; persistence is present but no device ingestion path calls it yet",
   loadSenseEvents: "recovered LoadSense event vocabulary; device ingestion does not emit it yet",
@@ -335,7 +334,7 @@ describe("every engine is reached, or says why not", () => {
   it("keeps the count visible, so the gap cannot grow quietly", () => {
     const unwired = engines.filter(m => !isReached(m));
     // Moving this number is a deliberate act either way.
-    expect(unwired).toHaveLength(73);   // merge of main (b35bac4) into #59: main's 73 already counts openShifts as reached (SPINE item 2), the one engine #59 wired;   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
+    expect(unwired).toHaveLength(72);   // SPINE item 4a Commit A: -1 jurisdiction — decideJurisdiction is the per-segment answer inside routeCommunicationGeography (called by readinessComposer, geoRouter, commsRouter, routeDependencies); its stale note ("profile lookup; callers use their own") described HOS selectProfile, not this module.   // merge of main (b35bac4) into #59: main's 73 already counts openShifts as reached (SPINE item 2), the one engine #59 wired;   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
     expect(engines.length).toBeGreaterThan(130);
   });
 });
