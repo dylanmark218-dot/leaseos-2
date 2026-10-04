@@ -170,7 +170,8 @@ describe("A1: an ice road is a seasonal crossing, never an ordinary road", () =>
   };
 
   it("A1-1: ice_road=yes is recorded as a seasonal crossing, as winter_road and seasonal=winter already were", () => {
-    for (const tags of [{ ice_road: "yes" }, { winter_road: "yes" }, { seasonal: "winter" }]) {
+    const seasonal: Record<string, string>[] = [{ ice_road: "yes" }, { winter_road: "yes" }, { seasonal: "winter" }];
+    for (const tags of seasonal) {
       expect(imp({ highway: "track", ...tags }).surfaceKind, JSON.stringify(tags)).toBe("winter");
     }
     expect(isSeasonalCrossing({ highway: "track", ice_road: "yes" })).toBe(true);
