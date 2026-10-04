@@ -22,13 +22,36 @@ vi.mock("./storage", () => ({
 import mysql from "mysql2/promise";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { appRouter } from "./routers";
-import { FlagConnectivity, MemoryKeystore, MemoryStore, MemoryVault, SettableClock } from "../client/src/runtime/adapters/memory";
+import { FlagConnectivity, MemoryKeystore, MemoryStore, MemoryVault, SettableClock, memoryProbes } from "../client/src/runtime/adapters/memory";
+import { captureGate } from "../client/src/runtime/capabilities";
+import { NotOnDeviceError } from "../client/src/runtime/contracts";
 import { SyncEngine } from "../client/src/runtime/syncEngine";
 import { AttestSigning } from "../client/src/runtime/attestSession";
 import { StrokeCapture } from "../client/src/attest/strokeCapture";
 import type { LocalSignableRevision, Transport } from "../client/src/runtime/contracts";
 import { serializeStrokeDocument, type AttestSessionSubmitResponse } from "../shared/attest";
 import { normaliseStrokeDocument, renderStrokeSvg } from "../shared/attestStrokes";
+
+/** No database: the capture gate refuses a drawn mark on a device without the encrypted vault (SPINE item 3). */
+describe("the signing flow is gated like every capture path", () => {
+  it("refuses the first drawn mark on a device with no file vault, in the runtime's words, and saves nothing", async () => {
+    const clock = new SettableClock(new Date("2026-10-04T08:00:00Z"));
+    const keystore = new MemoryKeystore(clock);
+    const store = new MemoryStore();
+    const vault = new MemoryVault(keystore);
+    const noVault = { ...memoryProbes(), fileVault: async () => false };
+    const signing = new AttestSigning({ store, vault, keystore, clock, gate: captureGate({ probes: noVault, connectivity: new FlagConnectivity(false) }) });
+    await store.setMeta("deviceRef", "DEV-T");
+    const field = { fieldRef: "ATF-1", fieldKey: "sig", fieldType: "signature" as const, page: 1, xFrac: 0.1, yFrac: 0.1, widthFrac: 0.3, heightFrac: 0.08, signerRef: "ATS-1", required: true, signingOrder: null, subjectLineRef: null, state: "pending" };
+    await signing.cacheRevision({ revisionRef: "ATR-1", revisionId: null, revisionHash: "ab".repeat(32), instanceRef: "EV-1", subjectType: "evidence_record", subjectRef: "evidence:1", title: "Scan", pageCount: 1, pageGeometry: null, pageImages: [], fields: [field], signers: [{ signerRef: "ATS-1", displayName: "Dana", partyKind: "internal_user", signerRole: "driver", requiredAuth: "session_login", userId: 7, state: "active" }], jobId: 1, unitId: null });
+    const s = await signing.start({ revisionRef: "ATR-1", signerRef: "ATS-1" });
+    const pad = new StrokeCapture({ widthPx: 600, heightPx: 200, devicePixelRatio: 2, fieldRef: "ATF-1", widthFrac: 0.3, heightFrac: 0.08 }, () => clock.now());
+    pad.begin("touch", 10, 10, 0.5, 0); pad.extend(80, 60, 0.5, 16); pad.end();
+    await expect(signing.addDrawnMark(s.localId, "sig", pad.document()!)).rejects.toBeInstanceOf(NotOnDeviceError);
+    expect(await store.listCaptures()).toHaveLength(0);
+    expect((await store.getAttestSession(s.localId))!.marks).toHaveLength(0);
+  });
+});
 
 const DB_URL = process.env.DATABASE_URL;
 const d = DB_URL ? describe : describe.skip;
@@ -110,7 +133,8 @@ async function tablet(userId: number, hooks: Parameters<typeof transportFor>[1] 
   const engine = new SyncEngine({ store, vault, keystore, transport, connectivity: net, clock, platform: "android" });
   const enrolled = await engine.enroll("Tablet");
   await engine.activate();
-  const signing = new AttestSigning({ store, vault, keystore, clock });
+  // SPINE item 3: the signing flow's outbox is gated like every other capture path.
+  const signing = new AttestSigning({ store, vault, keystore, clock, gate: captureGate({ probes: memoryProbes(), connectivity: net }) });
   return { clock, keystore, vault, store, net, transport, engine, signing, deviceRef: enrolled.deviceRef };
 }
 

@@ -17,6 +17,7 @@ import {
 } from "@shared/attest";
 import { prepareStrokeDocument, renderStrokeSvg } from "@shared/attestStrokes";
 import type { CaptureAuthorizationClaim, Clock, FileVault, Keystore, LocalAttestMark, LocalAttestSession, LocalSignableRevision, LocalStore } from "./contracts";
+import type { CaptureGate } from "./capabilities";
 import { canonicalJson, sha256Hex, sha256HexOfString } from "./crypto";
 import { Outbox } from "./outbox";
 
@@ -27,8 +28,14 @@ export type ValueMarkKind = Exclude<AttestMarkKind, "drawn" | "paper_scan" | "ad
 
 export class AttestSigning {
   private outbox: Outbox;
-  constructor(private deps: { store: LocalStore; vault: FileVault; keystore: Keystore; clock: Clock; outbox?: Outbox }) {
-    this.outbox = deps.outbox ?? new Outbox(deps.store, deps.vault, deps.clock);
+  /**
+   * `gate` is SPINE item 3's capture gate (`capabilities.captureGate`): a `signature` capture is evidence —
+   * recorded without signal — and needs the local store and the encrypted vault. A device without a vault
+   * is refused at the first mark, in the runtime's words (`NotOnDeviceError`), never after a session that
+   * could not be sealed. There is no ungated construction.
+   */
+  constructor(private deps: { store: LocalStore; vault: FileVault; keystore: Keystore; clock: Clock; gate: CaptureGate }) {
+    this.outbox = new Outbox(deps.store, deps.vault, deps.clock, deps.gate);
   }
 
   /** A revision downloaded while online (`attest.view`), kept with the time it was fetched (§6.1: cached is not current). */
