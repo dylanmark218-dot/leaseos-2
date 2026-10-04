@@ -93,7 +93,16 @@ describe("the real tree", () => {
     expect(files.filter(f => f.includes("_marketplace_"))).toEqual([
       "0237_marketplace_bid_award.sql", "0238_marketplace_contracts.sql", "0239_marketplace_social_layer.sql", "0240_marketplace_verified_readiness.sql",
     ]);
-    expect(headSlot(files)).toBe("0240");
+    // The Safety Program Builder's follow-up, the event-chain uniqueness guard, took 0241. Drafted as 0233, then 0236, then 0237;
+    // other branches claimed each before it merged (0233: the external source registry above, which merged it, and
+    // billing-invoicing-ar; 0234–0235: payroll P4; 0236: marketplace-main-reconcile and the driver portfolio hardening
+    // above, which merged it; 0237–0240: fleet-equipment-portfolio-design and the marketplace branches), so it
+    // moved above them. It is a new file because the ledger refuses an edited 0228.
+    expect(files).toContain("0241_safety_program_event_chain_unique.sql");
+    expect(files).not.toContain("0233_safety_program_event_chain_unique.sql");
+    expect(files).not.toContain("0236_safety_program_event_chain_unique.sql");
+    expect(files).not.toContain("0237_safety_program_event_chain_unique.sql");
+    expect(headSlot(files)).toBe("0241");
   });
 
   it("keeps the reserved slots empty", () => {
