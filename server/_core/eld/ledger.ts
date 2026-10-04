@@ -40,7 +40,7 @@ export const ELD_APPEND_REASON_CODES = [
   "device_not_callers",
   "operator_unresolved",          // a duty-status event from a device whose user has no operator record
   "operator_ambiguous",
-  "operator_not_in_organization",
+  "operator_not_in_organization",   // no longer emitted: the resolver (operatorForUserInScope) reads a record owned elsewhere as none, so it is operator_unresolved
   "unit_unknown",
   "unit_not_in_organization",
 ] as const;

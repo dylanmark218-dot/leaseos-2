@@ -16,7 +16,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb } from "./db";
+import { getDb, operatorForUserInScope } from "./db";
 import { deviceKeyEvents, deviceSyncNonces, fieldDevices, operators } from "../drizzle/schema";
 import { resolveActingScope } from "./_core/actingScope";
 import { DEVICE_SIGNATURE_MAX_SKEW_MS, handleSyncRefusal, signatureFreshness, verifyP256PackageSignature, type SyncRefusalCode } from "./_core/deviceSignature";
@@ -160,11 +160,12 @@ export const eldRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       const acting = (await resolveActingScope(db, ctx.user.id)).tenantId;
 
-      const own = await db.select({ id: operators.id }).from(operators).where(eq(operators.userId, ctx.user.id));
-      const ownId = own.length === 1 ? own[0]!.id : null;
+      // The caller's own operator, through the one resolver (scoped to the acting organization; two rows refused).
+      const own = await operatorForUserInScope(ctx.user.id, { tenantId: acting });
+      const ownId: number | null = own.kind === "resolved" ? own.operatorId : null;
       const operatorId = input.operatorId ?? ownId;
       if (operatorId == null) {
-        throw new TRPCError({ code: "PRECONDITION_FAILED", message: own.length > 1 ? `User ${ctx.user.id} has ${own.length} operator records; which one is meant has to be established, not guessed` : "No operator record for the signed-in user; name an operator to read someone else's hours" });
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: own.kind === "ambiguous" ? `User ${ctx.user.id} has more than one operator record here; which one is meant has to be established, not guessed` : "No operator record for the signed-in user; name an operator to read someone else's hours" });
       }
       if (operatorId !== ownId) {
         const roles = (ctx as unknown as { roles?: readonly string[] }).roles ?? [];

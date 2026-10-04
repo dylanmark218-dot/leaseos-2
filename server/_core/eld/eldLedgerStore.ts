@@ -21,9 +21,10 @@
  */
 import { and, desc, eq, gte, inArray, isNotNull, lt, lte } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { eldEventIngestConflicts, eldEvents, operators, units, type EldEventRow } from "../../../drizzle/schema";
+import { eldEventIngestConflicts, eldEvents, units, type EldEventRow } from "../../../drizzle/schema";
 import type { Db, Tx } from "../dbTypes";
 import { recordBelongsToOrganization } from "../coreRecordOwnership";
+import { operatorForUserInScope } from "../../db";
 import type { LedgerEventLike } from "./hosProjection";
 import { assessDeviceChain, prepareEldBatch, type BatchProblem, type ChainAssessment, type EldAppendReasonCode, type HashedEldEvent } from "./ledger";
 import { ELD_SCALE } from "../../../shared/eld/eldEvent";
@@ -99,15 +100,16 @@ export async function appendEldEvents(db: Db, args: EldAppendArgs): Promise<EldA
   const batch = prepared.events;
 
   return db.transaction(async (tx) => {
-    /* ---- identity: the device's user is the operator, and both belong to the device's org ---- */
-    const opRows = await tx.select({ id: operators.id }).from(operators).where(eq(operators.userId, d.userId));
-    if (opRows.length > 1) return refuse("operator_ambiguous", `User ${d.userId} has ${opRows.length} operator records; which one this log belongs to has to be established, not guessed`);
-    let operatorId: number | null = opRows[0]?.id ?? null;
-    if (operatorId != null && !(await recordBelongsToOrganization(tx, orgRef, "operator", operatorId))) {
-      return refuse("operator_not_in_organization", `Operator ${operatorId} is not owned by organization ${orgRef}`);
-    }
+    /* ---- identity: the device's user is the operator, resolved in the device's organization ---- */
+    // The one resolver for a person's operator record (OPID, server/operatorIdentityGuard.test.ts): it
+    // filters by the organization's ownership and refuses two rows. A record another organization owns
+    // is not this person's operator HERE, so it reads as none — a duty status is then refused as having
+    // no driver, exactly as for a user with no operator record at all.
+    const resolution = await operatorForUserInScope(d.userId, { tenantId: orgRef }, tx);
+    if (resolution.kind === "ambiguous") return refuse("operator_ambiguous", `User ${d.userId} has more than one operator record in organization ${orgRef}; which one this log belongs to has to be established, not guessed`);
+    let operatorId: number | null = resolution.kind === "resolved" ? resolution.operatorId : null;
     if (operatorId == null && batch.some(h => h.input.dutyStatus != null)) {
-      return refuse("operator_unresolved", `Device ${d.deviceRef} belongs to a user with no operator record; a duty status needs a driver`);
+      return refuse("operator_unresolved", `Device ${d.deviceRef} belongs to a user with no operator record in organization ${orgRef}; a duty status needs a driver`);
     }
 
     /* ---- units: named by number by the device, resolved and checked against the org, never assumed ---- */

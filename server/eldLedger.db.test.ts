@@ -193,14 +193,30 @@ d("a device appends its own events, in its own organization", () => {
     await expect(callerFor(s.userId).eld.eventsAppend(signedBatch(s, [ev(0)]))).rejects.toThrow(/not bound to the active organization/);
   });
 
-  it("refuses when the device user's operator record is owned by another organization", async () => {
+  it("does not take an operator record another organization owns: a duty status from that user has no driver here", async () => {
+    // Through the one resolver (operatorForUserInScope), a record owned elsewhere is not this person's
+    // operator in the device's organization; the duty status is refused for want of a driver, and no
+    // event is ever attributed to the other organization's operator.
     const orgRef = await org();
     const userId = await userIn(orgRef, "driver");
-    await operatorFor(userId, await org());               // owned elsewhere
+    const elsewhere = await operatorFor(userId, await org());
     const dev = await deviceFor(userId);
     const r = await callerFor(userId).eld.eventsAppend(signedBatch(dev, [ev(0)]));
     expect(r.state).toBe("refused");
-    expect(r.state === "refused" && r.code).toBe("operator_not_in_organization");
+    expect(r.state === "refused" && r.code).toBe("operator_unresolved");
+    const power = accepted(await callerFor(userId).eld.eventsAppend(signedBatch(dev, [ev(0, { eventType: "engine_power_up", dutyStatus: null })])));
+    expect(power.operatorId).toBeNull();
+    expect(power.operatorId).not.toBe(elsewhere);
+  });
+
+  it("an operator record owned elsewhere does not make the user's own record here ambiguous", async () => {
+    const orgRef = await org();
+    const userId = await userIn(orgRef, "driver");
+    await operatorFor(userId, await org());               // owned by another organization
+    const mine = await operatorFor(userId, orgRef);
+    const dev = await deviceFor(userId);
+    const r = accepted(await callerFor(userId).eld.eventsAppend(signedBatch(dev, [ev(0)])));
+    expect(r.operatorId).toBe(mine);
   });
 
   it("refuses a duty status from a device whose user has no operator record, and accepts a non-duty observation", async () => {
