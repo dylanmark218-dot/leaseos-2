@@ -573,3 +573,27 @@ so slots below it that are still empty stay usable for the branches that hold th
 **Next free number for new work: `0244`** (re-check with the scan before committing).
 
 * **2026-10-03 (PR #140 merged)**: `0241` merged to `main` as `5283a8e`; next free `0244`.
+
+## Claim: 0245 (Client Services Portal merge, 2026-10-04)
+
+| Number | Migration file | Branch | PR | Base (merge-base with main) | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|---|
+| 0245 | `0245_client_services_portal.sql` | `claude/client-portal-job-tracking-zqmejc` | #103 | `6f52b57` | merging `main` | with `main`'s own `0175_session_families.sql` | **renumbered 0175 → 0245** at this branch's merge of `main` |
+
+Drafted as `0175` on 2026-09-24, the first number free on `main` and on every open branch at that time (see
+the Checkpoint 0 survey above). By the time this branch merged `main` (`251f758`, after PR #140 and #109),
+`main` itself had taken `0175` for `sessionFamilies` (S1-A), so the drafted number collided with `main`
+directly rather than with another open branch. A fresh scan of `main` and all 150 other remote branches at
+merge time found the highest number held anywhere to be `0244` (`claude/document-control-g-disposal`); under
+the rule of thumb, as the later, unmerged claimant on the contested number, this branch moves to `0245`, the
+first slot free everywhere. The migration creates only new tables and adds columns to tables no other
+migration in this range touches, so the renumbering changes no DDL order. Every in-code comment tagging this
+checkpoint's work (`0175 — ...`) was updated to `0245` in the same commit; nothing on `main` referencing its
+own `0175` (`sessionFamilies`, B23.2) was touched.
+
+**Next free number for new work: `0246`** (re-check with the scan before committing).
+
+## Change log (continued)
+
+* **2026-10-04 (Client Services Portal merge)**: `0175_client_services_portal.sql` renumbered `0245` on
+  merging `main` (`251f758`); `main`'s own `0175_session_families.sql` kept its number. Next free `0246`.

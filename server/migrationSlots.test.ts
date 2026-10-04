@@ -109,7 +109,14 @@ describe("the real tree", () => {
     expect(files).not.toContain("0233_safety_program_event_chain_unique.sql");
     expect(files).not.toContain("0236_safety_program_event_chain_unique.sql");
     expect(files).not.toContain("0237_safety_program_event_chain_unique.sql");
-    expect(headSlot(files)).toBe("0241");
+    // The Client Services Portal (tracking links, document releases, open-ticket billing) took 0245.
+    // Drafted as 0175 when that was the first number free everywhere; by the time this branch merged
+    // main, main itself had taken 0175 for sessionFamilies (S1-A). A scan of main and all 150 other
+    // remote branches at merge time found the highest number held anywhere to be 0244
+    // (document-control-g-disposal), so it moved to 0245, the first slot free everywhere.
+    expect(files).toContain("0245_client_services_portal.sql");
+    expect(files.filter(f => f.startsWith("0175_") && f !== "0175_session_families.sql")).toEqual([]);
+    expect(headSlot(files)).toBe("0245");
   });
 
   it("keeps the reserved slots empty", () => {

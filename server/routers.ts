@@ -156,6 +156,8 @@ import { marketplaceRouter } from "./marketplaceRouter";
 import { auditRouter } from "./auditRouter";
 import { spatialRouter } from "./spatialRouter";
 import { closeoutRouter } from "./closeoutRouter";
+import { clientServicesRouter } from "./clientServicesRouter";
+import { trackingRouter } from "./trackingRouter";
 import { insuranceRouter } from "./insuranceRouter";
 import { eldRouter } from "./eldRouter";
 import { publicProcedure, roleProcedure, router } from "./_core/trpc";
@@ -423,6 +425,10 @@ export const appRouter = router({
   invoicing: invoicingRouter,
   geo: geoRouter,
   closeout: closeoutRouter,
+  // 0245 — client services: tracking links, releases, open-ticket billing (roles) …
+  clientServices: clientServicesRouter,
+  // … and the one-time link gate (server/trackingRouter.ts): its own gate, never roles, never portal identities.
+  tracking: trackingRouter,
   // SA1 — Sign & Attest: the signing foundation (docs/sign-attest/SA1_OWNER_RULING.md).
   attest: attestRouter,
   portalAdmin: portalAdminRouter,

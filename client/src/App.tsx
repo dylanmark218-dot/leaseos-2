@@ -37,6 +37,8 @@ import AssistantCalibration from "./pages/AssistantCalibration";
 import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
 import DispatchJobDetail from "./dispatch/DispatchJobDetail";
+import { TrackingPage } from "./tracking/TrackingPage";
+import { ClientPortal } from "./portal/client/ClientPortal";
 import FileManager from "./records/FileManager";
 
 function DashboardRoute({ children }: { children: ReactNode }) {
@@ -59,6 +61,11 @@ function Router() {
       <Route path="/portal/:portal/*?" component={() => <PortalShell />} />
       {/* v21.13 — the customer's portal, on external procedures only. */}
       <Route path="/customer" component={() => <CustomerPortal />} />
+      {/* 0245 — the one-time tracking link: no session, no account; the token in the path is the whole credential. */}
+      <Route path="/t/:token" component={() => <TrackingPage />} />
+      {/* 0245 — the client services portal: the account's jobs, tickets, documents and people, on external procedures only. */}
+      <Route path="/client" component={() => <ClientPortal />} />
+      <Route path="/client/:section" component={() => <ClientPortal />} />
       <Route path="/hos-verification" component={() => <HosVerificationConsole />} />
       <Route path="/widgets" component={() => <WidgetBoardPage />} />
       <Route path="/vendor" component={() => <VendorFacilityPortal />} />
