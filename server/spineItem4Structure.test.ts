@@ -20,10 +20,17 @@ const PRODUCTION = [...walk("server"), ...walk("shared"), ...walk("client/src")]
 const parse = (f: string) => ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
 const each = (sf: ts.SourceFile, fn: (n: ts.Node) => void) => { const v = (n: ts.Node): void => { fn(n); ts.forEachChild(n, v); }; v(sf); };
 
-const callersOf = (name: string) => PRODUCTION.filter(f => { let hit = false; each(parse(f), n => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name) hit = true; }); return hit; });
-const declarersOf = (name: string) => PRODUCTION.filter(f => { let hit = false; each(parse(f), n => {
-  if ((ts.isFunctionDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) && n.name?.text === name) hit = true;
-}); return hit; });
+// Parse the production tree once, indexing call and declaration sites by name (re-walking it per
+// assertion is slow enough to time out on CI).
+const CALLERS = new Map<string, Set<string>>();
+const DECLARERS = new Map<string, Set<string>>();
+const note = (m: Map<string, Set<string>>, name: string, f: string) => { if (!m.has(name)) m.set(name, new Set()); m.get(name)!.add(f); };
+for (const f of PRODUCTION) each(parse(f), n => {
+  if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) note(CALLERS, n.expression.text, f);
+  if ((ts.isFunctionDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) && n.name) note(DECLARERS, n.name.text, f);
+});
+const callersOf = (name: string) => Array.from(CALLERS.get(name) ?? []).sort();
+const declarersOf = (name: string) => Array.from(DECLARERS.get(name) ?? []).sort();
 const importsOf = (f: string) => { const out: { from: string; typeOnly: boolean }[] = []; each(parse(f), n => { if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) out.push({ from: n.moduleSpecifier.text, typeOnly: !!n.importClause?.isTypeOnly }); }); return out; };
 
 describe("SPINE item 4a — one route-jurisdiction answer", () => {
