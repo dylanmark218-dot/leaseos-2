@@ -1,8 +1,8 @@
 # LeaseOS — v23.32 Checkpoint: Billing, Invoicing, Accounts Receivable & Financial Reconciliation
 
-| | Before (`main` 9ec123a / 9895188) | **v23.32** |
+| | Before (`main` 9ec123a) | **v23.32** |
 |---|---|---|
-| Dependency SHA | — | **`9895188`** (current `main`: #132, two test-isolation fixes, over `9ec123a`, #99, which carries the commercial checkpoint #98 `b35bac4`) |
+| Dependency SHA | — | **`251f758`** (current `main` at the 2026-10-04 merge: #109 marketplace, #111, #115, #144–#148 and others over `9895188`; carries the commercial checkpoint #98 `b35bac4`) |
 | Release | v23.31 | **v23.32** — `LEASEOS_RELEASE` read `v23.31` at the dependency SHA (set by the previous numbered checkpoint, B23.3); this checkpoint increments it by one. Payroll P1/P2 and the Safety Program Builder did not move it. |
 | Migration | head `0241` | **`0245_billing_invoicing_ar.sql`** (first slot free on main and all 151 refs; see the register) |
 | Tables | 479 | **484** (+5: `billingWorkspaces`, `billableCharges`, `invoiceJobLinks`, `invoiceAdjustments`, `accountingSyncRecords`) |
@@ -37,8 +37,11 @@ table is created (`billingBoundary.test.ts` reads the migration and fails if one
   **`9ec123a`** (#99 Safety Program Builder) → **`9895188`** (#132, two DB test assertions made independent of other
   suites' data; no migration, no overlap with this checkpoint). The branch was re-based onto each before its first
   commit and merged with `9895188` (merge commit `56def0c`, no history rewritten); nothing here stands on a stale `main`.
-- **Final dependency SHA: `9895188`** for code. `main` then took `c9e3b46` (#136: two files under `docs/register/`,
-  no code); it is merged as well (`04d9e4e`), so the branch contains the current `main`.
+- `main` then took `c9e3b46` (#136, docs only; merged as `04d9e4e`) and, by 2026-10-04, **`251f758`** (203 commits:
+  the marketplace, the external source registry, the intelligence engine, route legality, CI-flake fixes and a vitest 3
+  / vite 7.3 upgrade). The branch could no longer merge: eleven files conflicted and `main` had taken `0233`. It was
+  merged with `251f758` (merge commit **`67025c8`**, no history rewritten) and the billing migration moved to `0245`.
+- **Final dependency SHA: `251f758`.**
 - Baseline gate on the untouched dependency — see §17.
 
 ## 3. Collision scan
@@ -300,6 +303,15 @@ The difference in tests is exactly this checkpoint's: +24 (`billingEngine.test.t
 (`billingBoundary.test.ts`), +36 (axe: 12 billing states × 3 widths) = **+79**. There is no pre-existing failure to
 prove against the baseline: both are green. The 3 skipped tests are the same three on both sides.
 
+**After merging `main` `251f758`** (merge commit **`67025c8`**, 2026-10-04), on vitest 3.2.7 / vite 7.3.6 as main
+now pins: **PASS** (exit 0) — 218 migrations (`0245_billing_invoicing_ar.sql` last), `parity OK`, **508** tables,
+typecheck, 0 bare `protectedProcedure` / 13 ungated sites pinned, **528 files, 8,131 passed, 3 skipped** (8,134),
+4 files 67 passed, `FIXTURE ISOLATION VERIFIED`, production build, production-only boot PASS, 40 / 2 external /
+machine gates, **999** role-authorized procedures, current-state `current`. A first run of this gate stopped at 7a
+with `ERR_PNPM_NO_OFFLINE_TARBALL` (express 4.22.3, new in main's lockfile, absent from this restarted container's
+pnpm store — the step installs offline); after `pnpm fetch` filled the store from the lockfile, the full gate was run
+again from the start and passed. No code changed between the two runs.
+
 **After merging `main` `9895188`** (merge commit `56def0c`), the full gate was run again on the merged head: **PASS**
 (exit 0) — 206 migrations, `parity OK`, 484 tables, typecheck, 0 bare `protectedProcedure` / 13 ungated sites pinned,
 488 files **7,477 passed, 3 skipped** (7,480), 4 files 67 passed, `FIXTURE ISOLATION VERIFIED`, production build,
@@ -311,10 +323,10 @@ Earlier evidence on the way (each superseded by `main` moving): baseline on `b36
 
 ## 18. Final commit
 
-The implementation is commit **`13847b9`**; `9900d63` filled this document's evidence; **`56def0c`** merged `main`
-`9895188` (the gate in §17 ran on `13847b9` and again on `56def0c`). The commit that carries this paragraph is
-documentation-only: `git diff 56def0c..HEAD` touches only this file and #136's two `docs/register/` files, so no code
-or test differs from the head the gate passed on. Branch `claude/leaseos-billing-invoicing-ar`,
+The implementation is commit **`13847b9`**; `56def0c` and `04d9e4e` merged `main` `9895188` and `c9e3b46`;
+**`67025c8`** merged `main` `251f758` and moved the migration to `0245` (the gate in §17 ran on `13847b9`, `56def0c`
+and `67025c8`). The commit that carries this paragraph is documentation-only: `git diff 67025c8..HEAD` touches only
+this file. Branch `claude/leaseos-billing-invoicing-ar`,
 pushed; no pull request opened.
 
 ## 19. Known limitations (named, not hidden)
