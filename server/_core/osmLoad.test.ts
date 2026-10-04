@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { OSM_EXTRACT_FORMAT_VERSION, parseExtractLine, planIsLoadable, planLoad, refusalSummary } from "./osmLoad";
+import { LEGAL_CHECKS } from "./osmImport";
 
 const rec = (id: number, tags: Record<string, string>, nodes: number[]) =>
   JSON.stringify({ id, tags, nodes, geometry: nodes.map(n => [-114 + n / 1000, 53 + n / 1000]) });
@@ -324,3 +325,40 @@ describe("one loader", () => {
   });
 });
 
+
+describe("PART C — the one loader keeps what the importer decided about each road", () => {
+  const segment = (id: number) => `OSM-AB-way/${id}`;
+
+  it("an ice road is still a seasonal crossing after header → parse → plan → edges, and a plain track is not", () => {
+    const plan = planLoad([
+      hdr(),
+      rec(1, { highway: "track", ice_road: "yes", name: "Ice crossing" }, [1, 2, 3]),
+      rec(2, { highway: "track", name: "Range Road 51" }, [3, 4]),
+    ], OPTS);
+    expect(planIsLoadable(plan).loadable).toBe(true);
+    const ice = plan.edges.filter(e => e.segmentId === segment(1));
+    const plain = plan.edges.filter(e => e.segmentId === segment(2));
+    expect(ice.length).toBeGreaterThan(0);
+    expect(plain.length).toBeGreaterThan(0);
+    for (const e of ice) {
+      expect(e.surfaceKind).toBe("winter");
+      expect(e.advisories.some(a => a.startsWith("seasonal_road_ban:"))).toBe(true);
+      expect(e.silentChecks).toContain("seasonal_road_ban");
+    }
+    for (const e of plain) {
+      expect(e.surfaceKind).toBe("dry_weather");
+      expect(e.advisories.some(a => a.startsWith("seasonal_road_ban"))).toBe(false);
+    }
+  });
+
+  it("OSM topology is not legal authority: every planned edge keeps every legal check silent and states no limit as an answer", () => {
+    const plan = planLoad([hdr(), rec(1, { highway: "track", maxweight: "10", hazmat: "designated", ice_road: "yes" }, [1, 2])], OPTS);
+    const all = LEGAL_CHECKS.map(c => c.check);
+    for (const e of plan.edges) {
+      expect([...e.silentChecks].sort()).toEqual([...all].sort());
+      // Tagged limits arrive as advisories that say they are not limits — never as a field to rely on.
+      expect(e.advisories.some(a => /maxweight=10 — unverified/.test(a))).toBe(true);
+      expect(Object.keys(e).filter(k => /weight|clearance|permit|hazmat|dangerous|open|close|season|authori[sz]/i.test(k))).toEqual([]);
+    }
+  });
+});
