@@ -208,6 +208,8 @@ describe("A1: an ice road is a seasonal crossing, never an ordinary road", () =>
     const ice = imp({ highway: "track", ice_road: "yes", name: "Wapasu ice crossing" });
     const advisory = ice.advisories.find(a => a.startsWith("seasonal_road_ban"))!;
     expect(advisory).toMatch(/no opening or closing date is stated/);
-    for (const a of ice.advisories) expect(a).not.toMatch(/\b\d{4}-\d{2}-\d{2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i);
+    // A date in any common form: ISO, or a month as a whole word ("marks" is not March).
+    const DATE = /\b\d{4}-\d{2}-\d{2}\b|\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b/i;
+    for (const a of ice.advisories) expect(a).not.toMatch(DATE);
   });
 });
