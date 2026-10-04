@@ -42,6 +42,12 @@ export function inputKindOf(pointerType: string): AttestInputKind {
  */
 export const pressureReported = (kind: AttestInputKind): boolean => kind === "pen";
 
+/** True when every recorded pressure is the spec's default for a pen without a sensor (0.5 pressed, 0 unpressed). */
+export function pressureIsDefault(strokes: readonly { points: readonly Point[] }[]): boolean {
+  const ps = strokes.flatMap(s => s.points.map(p => p[3]));
+  return ps.length > 0 && ps.every(p => p === null || p === 0.5 || p === 0);
+}
+
 export type BeginVerdict = { ok: true } | { ok: false; reason: string };
 
 export class StrokeCapture {
@@ -59,7 +65,11 @@ export class StrokeCapture {
   strokeCount(): number { return this.strokes.length + (this.active ? 1 : 0); }
   pointCount(): number { return this.strokes.reduce((n, s) => n + s.points.length, 0) + (this.active?.points.length ?? 0); }
 
-  /** A pointer went down. Refused when a second kind of pointer joins a document another kind started. */
+  /**
+   * A pointer went down. Refused when a second kind of pointer joins a mark another kind started. The
+   * scope is this capture — one field's stroke document — not the signing document: a signer may sign
+   * one field with a pen and initial the next with a finger, each mark recording its own input kind.
+   */
   begin(pointerType: string, x: number, y: number, pressure: number, timeStampMs: number): BeginVerdict {
     const kind = inputKindOf(pointerType);
     if (this.inputKind && this.inputKind !== kind && !this.isEmpty()) {
@@ -101,10 +111,15 @@ export class StrokeCapture {
 
   clear(): void { this.strokes = []; this.active = null; this.resetOrigin(); }
 
-  /** The strokes to draw now, the stroke in progress included. */
+  /**
+   * The strokes to draw now, the stroke in progress included — normalised, through the same path
+   * generator `renderStrokeSvg` uses, so a finished stroke on screen has exactly the path data the
+   * sealed render carries. (The live tail of a stroke in progress can lose its last jittery sample
+   * when the next one arrives; that is the coalescing rule, not a second renderer.)
+   */
   paths(): RenderedStroke[] {
     const doc = this.draft();
-    return doc ? renderStrokePaths(doc) : [];
+    return doc ? renderStrokePaths(normaliseStrokeDocument(doc)) : [];
   }
 
   /** The finished, normalised document — or null when nothing was drawn. A stroke still in progress is not included. */
@@ -121,13 +136,19 @@ export class StrokeCapture {
 
   private build(strokes: { points: Point[] }[]): StrokeDocument {
     const g = this.geometry;
+    // A pen without a pressure sensor reports the Pointer Events default — 0.5 while pressed (0 with no
+    // button down) — on every sample. That is not a measurement, so such a document records no pressure:
+    // pressureAvailable false, every p null, constant-width rendering. Nothing about the hand is derived
+    // either way; pressure only ever widens the rendered line.
+    const measured = pressureReported(this.inputKind!) && !pressureIsDefault(strokes);
+    const recorded = measured ? strokes : strokes.map(s => ({ points: s.points.map(p => [p[0], p[1], p[2], null] as Point) }));
     return {
       format: STROKE_FORMAT_V1,
       canvas: { widthPx: g.widthPx, heightPx: g.heightPx, devicePixelRatio: g.devicePixelRatio, orientation: g.widthPx >= g.heightPx ? "landscape" : "portrait" },
       field: { fieldRef: g.fieldRef, widthFrac: g.widthFrac, heightFrac: g.heightFrac },
       inputKind: this.inputKind!,
-      pressureAvailable: pressureReported(this.inputKind!),
-      strokes,
+      pressureAvailable: measured,
+      strokes: recorded,
       startedAt: this.startedAt ?? this.clock().toISOString(),
       durationMs: Math.max(0, Math.round((this.lastSampleAtMs ?? 0) - (this.firstStrokeAtMs ?? 0))),
     };

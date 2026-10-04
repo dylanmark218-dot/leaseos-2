@@ -11,7 +11,9 @@
  * on (`attestRefusalHandling`), never a thrown error the outbox would retry for ever:
  *
  *   wire shape → device admission (enrolled by the active organization, bound to the caller, active,
- *   keyed) → envelope freshness → envelope signature → nonce → inner signature → the sealed stroke
+ *   keyed) → envelope freshness → envelope key (current, or retired inside the rotation grace window;
+ *   never compromised) and signature → nonce → inner signature (any key the device held, never
+ *   compromised) → the sealed stroke
  *   bytes are strokes, drawn for this field, rendering to the declared hash → the service (binding,
  *   signer, fields, seals, rows, events, outbox — one transaction).
  *
@@ -29,6 +31,7 @@ import {
 import { storageRead } from "../../storage";
 import type { Db } from "../dbTypes";
 import { DEVICE_SIGNATURE_MAX_SKEW_MS, signatureFreshness, verifyP256PackageSignature } from "../deviceSignature";
+import { admitPackage, type FieldDeviceRecord, type KeyEvent } from "../fieldDevice";
 import { consentTextHash, sessionPayloadBytes } from "./attestPayload";
 import { AttestRefusal, recordRejectedSession, submitSession, type MarkInput, type SubmitActor, type SubmitInput } from "./attestService";
 import { verifyDrawnMarkBytes } from "./attestStrokes";
@@ -68,25 +71,44 @@ export async function submitDeviceEnvelope(db: Db, caller: EnvelopeCaller, input
   if (dev.status !== "active" || dev.revokedAt || dev.suspendedAt) return refusal(sessionRef, "DEVICE_NOT_ACTIVE", `Device ${input.deviceRef} is ${dev.revokedAt ? "revoked" : dev.suspendedAt ? "suspended" : `not active (${dev.status})`}. Revocation takes effect for signatures too.`);
   if (!dev.publicKeySpkiBase64) return refusal(sessionRef, "DEVICE_NOT_ENROLLED", "A fingerprint-only device must be re-enrolled with a public key before it submits signatures.");
   const history = await db.select().from(deviceKeyEvents).where(eq(deviceKeyEvents.fieldDeviceId, dev.id));
-  const keyFor = (fp: string): string | null => dev.keyFingerprint === fp ? dev.publicKeySpkiBase64 : history.find(h => h.keyFingerprint === fp && h.publicKeySpkiBase64)?.publicKeySpkiBase64 ?? null;
+  const compromised = (fp: string) => history.some(h => h.keyFingerprint === fp && h.eventType === "compromised");
+  /** A key this device held (enrolled or rotated in), never one reported compromised. Which of them may sign WHAT is decided below. */
+  const keyFor = (fp: string): string | null => {
+    if (compromised(fp)) return null;
+    return dev.keyFingerprint === fp ? dev.publicKeySpkiBase64 : history.find(h => h.keyFingerprint === fp && h.publicKeySpkiBase64)?.publicKeySpkiBase64 ?? null;
+  };
 
   // 3. Freshness of the envelope, by the device's clock; the skew between the clocks is recorded.
   const fresh = signatureFreshness({ signedAt: new Date(env.signedAt), now, deviceClockAt: new Date(env.deviceClockAt) });
   if (!fresh.fresh) return refusal(sessionRef, fresh.code, `Envelope refused: ${fresh.reason} (server time ${serverTimeIso}; allowed ±${DEVICE_SIGNATURE_MAX_SKEW_MS / 60_000} min by the device's clock).`, fresh.skewMs);
   const clockSkewMs = fresh.skewMs;
 
-  // 4. The envelope signature, over the very bytes the device sent.
+  // 4. The envelope signature, over the very bytes the device sent. The envelope is signed NOW, so its
+  // key is held to the sync protocol's rotation rule (`admitPackage`): the current key, or a retired one
+  // inside the rotation grace window, never a compromised one. Without this a key retired weeks ago —
+  // or lifted from an old backup — could sign fresh envelopes, and rotation would retire nothing.
+  const admission = admitPackage({
+    device: { deviceRef: dev.deviceRef, userId: dev.userId, status: dev.status, keyFingerprint: dev.keyFingerprint, encryptedStorageAttested: dev.encryptedStorageAttested, keystoreAttestation: dev.keystoreAttestation, revokedAt: dev.revokedAt } satisfies FieldDeviceRecord,
+    claimedUserId: caller.userId, signedWithFingerprint: input.signedWithFingerprint, now,
+    keyHistory: history.map(h => ({ keyFingerprint: h.keyFingerprint, eventType: h.eventType, validFrom: h.validFrom, validUntil: h.validUntil }) satisfies KeyEvent),
+  });
+  // The device facts were checked above with codes of their own; what admission can still refuse is the key.
+  if (!admission.admitted) return refusal(sessionRef, "KEY_FINGERPRINT_MISMATCH", `Envelope key refused: ${admission.reason}.`, clockSkewMs);
   const envelopeKey = keyFor(input.signedWithFingerprint);
   if (!envelopeKey) return refusal(sessionRef, "KEY_FINGERPRINT_MISMATCH", `The envelope names key ${input.signedWithFingerprint.slice(0, 12)}…, which was never enrolled or rotated in for ${input.deviceRef}.`, clockSkewMs);
   if (!verifyP256PackageSignature({ publicKeySpkiBase64: envelopeKey, payload: Buffer.from(input.signedPayloadJson, "utf8"), signatureP1363Base64: input.signatureP1363Base64 })) {
     return refusal(sessionRef, "SIGNATURE_INVALID", "The envelope signature does not verify against the device's key.", clockSkewMs);
   }
 
-  // 5. The nonce. A replay answers with what the server already holds (§6.4).
+  // 5. The nonce, in the database (`deviceSyncNonces`, unique per device): a restart forgets nothing.
+  // A replay answers with what the server already holds (§6.4). A spent nonce with NOTHING recorded
+  // under the session is an earlier delivery of these bytes still running, or one interrupted between
+  // this insert and the session commit: the device is told to send again (with a fresh nonce), never
+  // that the session is settled.
   try {
     await db.insert(deviceSyncNonces).values({ fieldDeviceId: dev.id, orgRef: dev.orgRef, nonce: env.nonce, signedAt: new Date(env.signedAt), packageRef: sessionRef.slice(-64), receivedAt: now });
   } catch {
-    return (await recorded(db, sessionRef, clockSkewMs, serverTimeIso)) ?? refusal(sessionRef, "REPLAY", "This envelope's nonce was already used; no session is recorded under its reference.", clockSkewMs);
+    return (await recorded(db, sessionRef, clockSkewMs, serverTimeIso)) ?? refusal(sessionRef, "IN_FLIGHT", "This envelope's nonce was already used by a delivery that has recorded no session yet. Send the session again; it is idempotent on its reference.", clockSkewMs);
   }
 
   // 6. Where a refusal from here on is filed: the revision and signer in the caller's organization.
@@ -108,9 +130,13 @@ export async function submitDeviceEnvelope(db: Db, caller: EnvelopeCaller, input
   const consentHash = consentTextHash(session.consentVersion);
   if (!consentHash) return settled("CONSENT_MISSING", `Unknown consent statement ${session.consentVersion}.`);
 
-  // 7. The inner signature: the session as signed at completion, by the key the device held then.
+  // 7. The inner signature: the session as signed at completion, by the key the device held then. A key
+  // rotated out since is legitimate here — a tablet that completes a session offline and rotates its key
+  // on reconnect (`KEY_ROTATION_DAYS`) signs the session with the old key and the envelope with the new —
+  // so any key this device held is accepted, except one reported compromised. Present possession is what
+  // the envelope (step 4) proves; this signature proves what was signed at completion.
   const innerKey = keyFor(inner.keyFingerprint);
-  if (!innerKey) return settled("KEY_FINGERPRINT_MISMATCH", `The session was signed with key ${inner.keyFingerprint.slice(0, 12)}…, which was never enrolled or rotated in for this device.`);
+  if (!innerKey) return settled("KEY_FINGERPRINT_MISMATCH", compromised(inner.keyFingerprint) ? `The session was signed with key ${inner.keyFingerprint.slice(0, 12)}…, which was reported compromised.` : `The session was signed with key ${inner.keyFingerprint.slice(0, 12)}…, which was never enrolled or rotated in for this device.`);
   const innerPayload = sessionPayloadBytes({
     sessionRef, revisionRef: session.revisionRef, revisionHash: session.revisionHashAtStart, signerRef: session.signerRef,
     marks: session.marks.map(m => ({ fieldKey: m.fieldKey, markKind: m.markKind, strokeHash: m.strokeHash, renderedHash: m.renderedHash, valueText: m.markKind === "date" ? null : m.valueText })),

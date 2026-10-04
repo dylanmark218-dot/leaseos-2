@@ -5,9 +5,12 @@
  * it, so a fast stroke keeps every sample the hardware produced), `pointerup`, `pointercancel`.
  * `pointerType` becomes the recorded input kind; pressure is recorded when a pen reports it.
  *
- * The pad draws into an SVG, not a canvas, and draws exactly what `renderStrokeSvg` will seal: the
- * preview a signer sees is the evidence the office keeps, with no raster in between. That is also
- * what makes the pad testable where there is no canvas (jsdom).
+ * The pad draws into an SVG, not a canvas, through the same path generator `renderStrokeSvg` uses,
+ * over the normalised strokes: a finished stroke on screen has exactly the path data of the sealed
+ * render, with no raster in between. The file around it differs (the pad adds a baseline guide and is
+ * scaled by layout), so the claim is identical geometry, not identical bytes; byte identity holds
+ * between the sealed render and the server's recomputation. The SVG is also what makes the pad
+ * testable where there is no canvas (jsdom).
  *
  * The pad records a drawn mark and nothing else. A signer who cannot draw is offered the typed name
  * or the acknowledgement the signing screen provides for those field types — a keyboard on this pad

@@ -126,6 +126,19 @@ describe("the signing screen", () => {
     expect(marks[1]!.valueText).toBe("Dana Driver");
   });
 
+  it("scopes one pointer kind to one mark: a pen on the signature and a finger on the initials are both accepted", () => {
+    const onSubmit = vi.fn();
+    const rev = { ...REVISION, fields: [field({ fieldKey: "driver_sig", fieldType: "signature" }), field({ fieldKey: "line_1", fieldType: "initials", subjectLineRef: "FTL-1", yFrac: 0.2 })] };
+    render(<AttestSigningScreen revision={rev} signerRef="ATS-1" onSubmit={onSubmit} onDecline={vi.fn()} />);
+    draw(within(screen.getByTestId("field-driver_sig")).getByTestId("signature-pad-surface"), "pen", [[20, 60], [80, 20], [140, 70]], 0.6);
+    draw(within(screen.getByTestId("field-line_1")).getByTestId("signature-pad-surface"), "touch", [[10, 10], [40, 30]]);
+    expect(screen.queryByTestId("signature-pad-refusal")).toBeNull();
+    fireEvent.click(screen.getByTestId("consent"));
+    fireEvent.click(screen.getByTestId("sign"));
+    const { marks } = onSubmit.mock.calls[0]![0] as { marks: { fieldKey: string; inputKind: string; strokes: StrokeDocument | null }[] };
+    expect(marks.map(m => [m.fieldKey, m.inputKind, m.strokes!.pressureAvailable])).toEqual([["driver_sig", "pen", true], ["line_1", "touch", false]]);
+  });
+
   it("needs a reason to decline, and says the decline goes when the device is online", () => {
     const onDecline = vi.fn();
     render(<AttestSigningScreen revision={REVISION} signerRef="ATS-1" onSubmit={vi.fn()} onDecline={onDecline} />);

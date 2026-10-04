@@ -20,7 +20,7 @@ vi.mock("./storage", () => ({
 }));
 
 import mysql from "mysql2/promise";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { appRouter } from "./routers";
 import { FlagConnectivity, MemoryKeystore, MemoryStore, MemoryVault, SettableClock } from "../client/src/runtime/adapters/memory";
 import { SyncEngine } from "../client/src/runtime/syncEngine";
@@ -59,10 +59,12 @@ const box = (i: number) => ({ page: 1, xFrac: 0.1, yFrac: 0.05 + i * 0.1, widthF
 async function rows<T extends mysql.RowDataPacket = mysql.RowDataPacket>(sql: string, params: (string | number | null)[] = []) { const [r] = await pool.execute<T[]>(sql, params); return r; }
 
 /** The device talks to the real router. `beforeSubmit` is the hand that acts between the marks' arrival and the session's. */
-function transportFor(userId: number, hooks: { beforeSubmit?: () => Promise<void>; dropSubmit?: boolean } = {}) {
+function transportFor(userId: number, hooks: { beforeSubmit?: () => Promise<void>; dropSubmit?: boolean; duplicateConcurrently?: boolean } = {}) {
   const c = callerFor(userId);
   const t = {
     lastEnvelope: null as Parameters<Transport["submitAttestSession"]>[0] | null,
+    /** Every answer the server gave, including the duplicate's, when a delivery was doubled on the wire. */
+    answers: [] as AttestSessionSubmitResponse[],
     async enroll(i: Parameters<Transport["enroll"]>[0]) { const r = await c.device.enroll({ platform: i.platform, publicKeySpkiBase64: i.publicKeySpkiBase64, keystoreAttestation: i.keystoreAttestation, displayName: i.displayName ?? null }); return { deviceRef: r.deviceRef, status: r.status }; },
     async activate(i: { deviceRef: string }) { const r = await c.device.activate(i); return { status: r.status }; },
     async rotateKey(i: Parameters<Transport["rotateKey"]>[0]) { const r = await c.device.rotateKey(i); return { status: String((r as { status?: string }).status ?? "rotated") }; },
@@ -82,7 +84,15 @@ function transportFor(userId: number, hooks: { beforeSubmit?: () => Promise<void
       t.lastEnvelope = i;
       if (hooks.dropSubmit) throw new Error("ECONNRESET: connection dropped before the envelope was sent");
       if (hooks.beforeSubmit) await hooks.beforeSubmit();
-      return c.attest.submitSession(i);
+      if (hooks.duplicateConcurrently) {
+        // A proxy that retries: the very same bytes, delivered twice at once. The device sees one answer.
+        const both = await Promise.all([c.attest.submitSession(i), c.attest.submitSession(i)]);
+        t.answers.push(...both);
+        return both[1];
+      }
+      const r = await c.attest.submitSession(i);
+      t.answers.push(r);
+      return r;
     },
   };
   return t satisfies Transport & { lastEnvelope: unknown };
@@ -202,21 +212,44 @@ d("a driver signs a field ticket offline on a tablet, and the office receives th
     expect((await callerFor(office).attest.verify({ revisionRef: opened.revisionRef })).verified).toBe(true);
 
     // Duplicate sync: the device never saw the answer, so it sends the session again with a fresh nonce — one act, no second row.
+    const eventCount = async () => Number((await rows("SELECT COUNT(*) AS n FROM attestEvents e JOIN attestDocumentRevisions r ON r.id = e.revisionId WHERE r.revisionRef = ?", [opened.revisionRef]))[0]!.n);
+    const payloadHashes = async () => (await rows("SELECT m.markRef, m.payloadHash FROM attestMarks m JOIN attestSigningSessions s ON s.id = m.sessionId WHERE s.sessionRef = ? ORDER BY m.id", [s.sessionRef])).map(r => `${r.markRef}=${r.payloadHash}`);
+    const eventsBefore = await eventCount(), hashesBefore = await payloadHashes();
+    const firstAnswer = local.serverResult as AttestSessionSubmitResponse & { state: "accepted" };
     await T.store.putAttestSession({ ...local, state: "queued" });
     const again = await T.engine.syncOnce();
     expect(again.sessions).toMatchObject({ sent: 1, accepted: 1 });
-    expect(((await T.store.getAttestSession(s.localId))!.serverResult as AttestSessionSubmitResponse).state).toBe("already_recorded");
+    const againAnswer = (await T.store.getAttestSession(s.localId))!.serverResult as AttestSessionSubmitResponse & { state: "already_recorded" };
+    expect(againAnswer.state).toBe("already_recorded");
+    // The idempotent answer names the same marks with the same payload hashes as the first.
+    expect([...againAnswer.marks].sort((a, b) => a.markRef.localeCompare(b.markRef))).toEqual([...firstAnswer.marks].sort((a, b) => a.markRef.localeCompare(b.markRef)));
     // The very same bytes, replayed: the nonce is spent and the answer is still the recorded session.
     const replayed = await T.transport.submitAttestSession(T.transport.lastEnvelope!);
     expect(replayed.state).toBe("already_recorded");
     expect(Number((await rows("SELECT COUNT(*) AS n FROM attestSigningSessions WHERE sessionRef = ?", [s.sessionRef]))[0]!.n)).toBe(1);
     expect(Number((await rows("SELECT COUNT(*) AS n FROM attestMarks m JOIN attestSigningSessions s ON s.id = m.sessionId WHERE s.sessionRef = ?", [s.sessionRef]))[0]!.n)).toBe(3);
+    expect(await eventCount()).toBe(eventsBefore);   // a replay appends nothing to the chain
+    expect(await payloadHashes()).toEqual(hashesBefore);
 
     // The office finalizes; the receipt says the session was captured offline, with the skew.
     const fin = await callerFor(office).attest.finalize({ revisionRef: opened.revisionRef });
     const receipt = JSON.parse((await callerFor(office).attest.exportReceipt({ revisionRef: opened.revisionRef })).manifestJson) as { sessions: { sessionRef: string; capturedOffline: boolean; clockSkewMs: number | null; authMethod: string }[] };
     expect(fin.state).toBe("finalized");
     expect(receipt.sessions.find(x => x.sessionRef === s.sessionRef)).toMatchObject({ capturedOffline: true, authMethod: "device_auth" });
+
+    // After finalization, a late resend of the same session (fresh nonce) and a byte-identical replay
+    // both reconcile to the recorded session: nothing is appended, nothing is re-finalized, the receipt
+    // and the artifact do not move.
+    const artifactsBefore = await rows("SELECT a.artifactRef, a.contentHash FROM attestArtifacts a JOIN attestDocumentRevisions r ON r.id = a.revisionId WHERE r.revisionRef = ? ORDER BY a.id", [opened.revisionRef]);
+    const finalizedEvents = await eventCount();
+    await T.store.putAttestSession({ ...(await T.store.getAttestSession(s.localId))!, state: "queued" });
+    expect((await T.engine.syncOnce()).sessions).toMatchObject({ sent: 1, accepted: 1 });
+    expect(((await T.store.getAttestSession(s.localId))!.serverResult as AttestSessionSubmitResponse).state).toBe("already_recorded");
+    expect((await T.transport.submitAttestSession(T.transport.lastEnvelope!)).state).toBe("already_recorded");
+    expect(await callerFor(office).attest.finalize({ revisionRef: opened.revisionRef })).toMatchObject({ alreadyFinalized: true, receiptHash: fin.receiptHash, eventChainHead: fin.eventChainHead, artifactRef: fin.artifactRef });
+    expect(await eventCount()).toBe(finalizedEvents);
+    expect(await rows("SELECT a.artifactRef, a.contentHash FROM attestArtifacts a JOIN attestDocumentRevisions r ON r.id = a.revisionId WHERE r.revisionRef = ? ORDER BY a.id", [opened.revisionRef])).toEqual(artifactsBefore);
+    expect((await callerFor(office).attest.view({ revisionRef: opened.revisionRef })).revision).toMatchObject({ state: "finalized", receiptHash: fin.receiptHash, eventChainHead: fin.eventChainHead });
   }, 180_000);
 });
 
@@ -297,6 +330,172 @@ d("what the server refuses when the world moved while the tablet was offline", (
     expect((await T5b.syncOnce()).sessions).toMatchObject({ accepted: 1 });
     expect((await rows("SELECT state, clockSkewMs FROM attestSigningSessions WHERE sessionRef = ?", [s5.sessionRef]))[0]).toMatchObject({ state: "completed" });
   }, 300_000);
+});
+
+/**
+ * The SA2 closure review (docs/sign-attest/checkpoints/SA_IMPLEMENTATION_RECORD.md, "Closure review"):
+ * replay across an interrupted request and a doubled delivery, a superseded document, a signer who
+ * declined, a person whose membership ended, and key rotation between capture and sync. Authority is
+ * judged at SUBMIT (design §6.5 races 7–8): what the device believed at capture is recorded, never obeyed.
+ */
+d("SA2 closure review — replay, supersede, authority at submit, key rotation", () => {
+  it("never settles a delivery whose nonce was spent with nothing recorded, and a doubled delivery records one session", async () => {
+    const A = await org();
+    const office = await member(A, ["office"]), driver = await member(A, ["driver"]);
+    const openFor = async () => {
+      const ev = await sealedEvidence(A);
+      const o = await callerFor(office).attest.open({ subjectType: "evidence_record", subjectRef: ev.subjectRef, fields: [{ fieldKey: "sig", fieldType: "signature", ...box(0), signerRole: "driver" }], signers: [{ partyKind: "internal_user", userId: driver, displayName: "Dana Driver", signerRole: "driver", fieldKeys: ["sig"] }] });
+      return { ...o, jobId: ev.jobId, signerRef: o.signers[0]!.signerRef };
+    };
+    const signOffline = async (T: Awaited<ReturnType<typeof tablet>>, o: Awaited<ReturnType<typeof openFor>>) => {
+      const rev = await download(driver, o.revisionRef, o.jobId, T.signing);
+      T.net.isOnline = false;
+      const s = await T.signing.start({ revisionRef: rev.revisionRef, signerRef: o.signerRef });
+      await T.signing.addDrawnMark(s.localId, "sig", drawn(rev, "sig", T.clock));
+      return T.signing.complete(s.localId);
+    };
+    const sync = async (T: Awaited<ReturnType<typeof tablet>>) => { T.net.isOnline = true; T.clock.set(REAL()); return T.engine.syncOnce(); };
+    const sessionRows = (ref: string) => rows("SELECT state FROM attestSigningSessions WHERE sessionRef = ?", [ref]);
+
+    // An interrupted request: its nonce is in the database (it survives any restart) and its session never committed.
+    const o1 = await openFor();
+    let spentOnce = false;
+    let T1: Awaited<ReturnType<typeof tablet>>;
+    T1 = await tablet(driver, { beforeSubmit: async () => {
+      if (spentOnce) return;
+      spentOnce = true;
+      const env = JSON.parse(T1.transport.lastEnvelope!.signedPayloadJson) as { nonce: string; signedAt: string };
+      const [dev] = await rows("SELECT id, orgRef FROM fieldDevices WHERE deviceRef = ?", [T1.deviceRef]);
+      await pool.execute("INSERT INTO deviceSyncNonces (fieldDeviceId, orgRef, nonce, signedAt, packageRef, receivedAt) VALUES (?,?,?,?,?,NOW())", [dev!.id, dev!.orgRef, env.nonce, new Date(env.signedAt), "interrupted"]);
+    } });
+    const s1 = await signOffline(T1, o1);
+    const first = await sync(T1);
+    expect(first.sessions).toMatchObject({ sent: 1, accepted: 0, rejected: 0, waiting: 1 });
+    expect(await T1.store.getAttestSession(s1.localId)).toMatchObject({ state: "queued", lastCode: "IN_FLIGHT" });   // NOT synchronized
+    expect(await sessionRows(s1.sessionRef)).toHaveLength(0);
+    expect((await sync(T1)).sessions).toMatchObject({ accepted: 1 });   // the resend carries a fresh nonce
+    expect(await T1.store.getAttestSession(s1.localId)).toMatchObject({ state: "synchronized" });
+    expect((await sessionRows(s1.sessionRef)).map(r => r.state)).toEqual(["completed"]);
+
+    // A proxy that doubles the very same bytes, concurrently: one session, one mark, at most one "accepted".
+    const o2 = await openFor();
+    const T2 = await tablet(driver, { duplicateConcurrently: true });
+    const s2 = await signOffline(T2, o2);
+    await sync(T2);
+    expect(T2.transport.answers).toHaveLength(2);
+    expect(T2.transport.answers.filter(a => a.state === "accepted").length).toBe(1);
+    for (const a of T2.transport.answers) expect(a.state === "accepted" || a.state === "already_recorded" || (a.state === "rejected" && a.code === "IN_FLIGHT")).toBe(true);
+    if ((await T2.store.getAttestSession(s2.localId))!.state === "queued") await sync(T2);   // the device saw IN_FLIGHT: it resends and settles
+    expect(await T2.store.getAttestSession(s2.localId)).toMatchObject({ state: "synchronized" });
+    expect((await sessionRows(s2.sessionRef)).map(r => r.state)).toEqual(["completed"]);
+    expect(Number((await rows("SELECT COUNT(*) AS n FROM attestMarks m JOIN attestSigningSessions s ON s.id = m.sessionId WHERE s.sessionRef = ?", [s2.sessionRef]))[0]!.n)).toBe(1);
+  }, 240_000);
+
+  it("refuses a mark on a superseded revision and never transplants it onto the successor; judges signer and membership at submit", async () => {
+    const A = await org();
+    const office = await member(A, ["office"]), driver = await member(A, ["driver"]);
+    const ev = await sealedEvidence(A);
+    const openOn = async (subjectRef: string) => {
+      const o = await callerFor(office).attest.open({ subjectType: "evidence_record", subjectRef, fields: [{ fieldKey: "sig", fieldType: "signature", ...box(0), signerRole: "driver" }], signers: [{ partyKind: "internal_user", userId: driver, displayName: "Dana Driver", signerRole: "driver", fieldKeys: ["sig"] }] });
+      return { ...o, signerRef: o.signers[0]!.signerRef };
+    };
+    const signOffline = async (T: Awaited<ReturnType<typeof tablet>>, revisionRef: string, signerRef: string, jobId: number) => {
+      const rev = await download(driver, revisionRef, jobId, T.signing);
+      T.net.isOnline = false;
+      const s = await T.signing.start({ revisionRef: rev.revisionRef, signerRef });
+      await T.signing.addDrawnMark(s.localId, "sig", drawn(rev, "sig", T.clock));
+      return T.signing.complete(s.localId);
+    };
+    const sync = async (T: Awaited<ReturnType<typeof tablet>>) => { T.net.isOnline = true; T.clock.set(REAL()); return T.engine.syncOnce(); };
+
+    // 1. Revision A downloaded; the scan is amended (a second seal) and A is superseded by B while the tablet is offline.
+    const revA = await openOn(ev.subjectRef);
+    const T1 = await tablet(driver);
+    const sA = await signOffline(T1, revA.revisionRef, revA.signerRef, ev.jobId);
+    const amendedHash = sha(`amended-${rnd()}`);
+    await pool.execute("INSERT INTO evidenceSeals (evidenceRecordId, version, canonicalManifest, contentHash, manifestHash, sealedAt, sealedByUserId, verificationResult) VALUES (?,2,'{}',?,?,NOW(),1,'verified')", [ev.evidenceId, amendedHash, sha(`manifest-${amendedHash}`)]);
+    await pool.execute("UPDATE evidenceRecords SET currentVersion = 2, sealState = 'amended' WHERE id = ?", [ev.evidenceId]);
+    const revB = await callerFor(office).attest.supersede({ revisionRef: revA.revisionRef, reason: "The ticket was re-scanned after a correction at the facility" });
+    expect(revB.revisionHash).toBe(amendedHash);
+    const r1 = await sync(T1);
+    expect(r1.sessions).toMatchObject({ rejected: 1 });
+    expect(await T1.store.getAttestSession(sA.localId)).toMatchObject({ state: "failed", lastCode: "DOCUMENT_SUPERSEDED" });
+    expect((await rows("SELECT rejectionCode FROM attestSigningSessions WHERE sessionRef = ?", [sA.sessionRef]))[0]).toMatchObject({ rejectionCode: "DOCUMENT_SUPERSEDED" });
+    const viewB = await callerFor(office).attest.view({ revisionRef: revB.revisionRef });
+    expect(viewB.fields.map(f => [f.fieldKey, f.state, f.mark])).toEqual([["sig", "pending", null]]);   // nothing transplanted
+    expect(Number((await rows("SELECT COUNT(*) AS n FROM attestMarks m JOIN attestSigningSessions s ON s.id = m.sessionId JOIN attestDocumentRevisions r ON r.id = s.revisionId WHERE r.revisionRef = ?", [revB.revisionRef]))[0]!.n)).toBe(0);
+    expect((await callerFor(office).attest.view({ revisionRef: revA.revisionRef })).fields[0]!.state).toBe("voided");
+
+    // 2. The signer declined from another device before this tablet's session arrived: refused, and a row.
+    const ev2 = await sealedEvidence(A);
+    const revC = await openOn(ev2.subjectRef);
+    const T2 = await tablet(driver);
+    const sC = await signOffline(T2, revC.revisionRef, revC.signerRef, ev2.jobId);
+    await callerFor(driver).attest.decline({ revisionRef: revC.revisionRef, signerRef: revC.signerRef, reason: "The hours on this ticket are not what I worked" });
+    expect((await sync(T2)).sessions).toMatchObject({ rejected: 1 });
+    expect(await T2.store.getAttestSession(sC.localId)).toMatchObject({ state: "failed", lastCode: "SIGNER_NOT_AUTHENTICATED" });
+
+    // 3. The driver's membership ended after the marks arrived and before the session did: the gate refuses
+    //    at submit, nothing is recorded, and the device keeps the session (a refused call is not a settled one).
+    const ev3 = await sealedEvidence(A);
+    const revD = await openOn(ev3.subjectRef);
+    const T3 = await tablet(driver, { beforeSubmit: async () => { await pool.execute("UPDATE organizationMemberships SET status = 'ended' WHERE userId = ? AND orgRef = ?", [driver, A]); } });
+    const sD = await signOffline(T3, revD.revisionRef, revD.signerRef, ev3.jobId);
+    const r3 = await sync(T3);
+    expect(r3.synchronized).toBe(2);   // the strokes and their render, before the membership ended
+    expect(r3.sessions).toMatchObject({ accepted: 0, rejected: 0 });
+    expect(await T3.store.getAttestSession(sD.localId)).toMatchObject({ state: "queued", lastError: expect.stringMatching(/membership/i) });
+    expect((await rows("SELECT COUNT(*) AS n FROM attestSigningSessions WHERE sessionRef = ?", [sD.sessionRef]))[0]!.n).toBe(0);
+    expect((await callerFor(office).attest.view({ revisionRef: revD.revisionRef })).fields[0]!.state).toBe("pending");
+  }, 240_000);
+
+  it("accepts a session signed with a key the device rotated out on reconnect, and refuses an envelope signed with a key retired beyond the grace window", async () => {
+    const A = await org();
+    const office = await member(A, ["office"]), driver = await member(A, ["driver"]);
+    const openFor = async () => {
+      const ev = await sealedEvidence(A);
+      const o = await callerFor(office).attest.open({ subjectType: "evidence_record", subjectRef: ev.subjectRef, fields: [{ fieldKey: "sig", fieldType: "signature", ...box(0), signerRole: "driver" }], signers: [{ partyKind: "internal_user", userId: driver, displayName: "Dana Driver", signerRole: "driver", fieldKeys: ["sig"] }] });
+      return { ...o, jobId: ev.jobId, signerRef: o.signers[0]!.signerRef };
+    };
+    const signOffline = async (T: Awaited<ReturnType<typeof tablet>>, o: Awaited<ReturnType<typeof openFor>>) => {
+      const rev = await download(driver, o.revisionRef, o.jobId, T.signing);
+      T.net.isOnline = false;
+      const s = await T.signing.start({ revisionRef: rev.revisionRef, signerRef: o.signerRef });
+      await T.signing.addDrawnMark(s.localId, "sig", drawn(rev, "sig", T.clock));
+      return T.signing.complete(s.localId);
+    };
+    const sync = async (T: Awaited<ReturnType<typeof tablet>>) => { T.net.isOnline = true; T.clock.set(REAL()); return T.engine.syncOnce(); };
+
+    // 1. Completed offline with key K1; on reconnect the tablet rotates to K2 before pushing (the engine's own path):
+    //    the session carries K1's signature, the envelope K2's. Accepted, and the row names the key that signed the session.
+    const o1 = await openFor();
+    const T1 = await tablet(driver);
+    const s1 = await signOffline(T1, o1);
+    const k1 = await T1.keystore.fingerprint();
+    T1.net.isOnline = true;
+    const rot = await T1.keystore.rotate();
+    await T1.transport.rotateKey({ deviceRef: T1.deviceRef, newPublicKeySpkiBase64: rot.newPublicKeySpkiBase64, reason: "scheduled" });
+    expect(rot.oldFingerprint).toBe(k1);
+    expect((await sync(T1)).sessions).toMatchObject({ accepted: 1 });
+    expect(T1.transport.lastEnvelope!.signedWithFingerprint).toBe(rot.newFingerprint);
+    expect((await rows("SELECT keyFingerprint, state FROM attestSigningSessions WHERE sessionRef = ?", [s1.sessionRef]))[0]).toMatchObject({ keyFingerprint: k1, state: "completed" });
+
+    // 2. The office rotated the device's key elsewhere (the tablet never learned the new one) and the tablet keeps
+    //    signing with the retired key. Inside the rotation grace window that is the sync protocol's rule; beyond it, refused.
+    const o2 = await openFor();
+    const T2 = await tablet(driver, { dropSubmit: true });
+    const s2 = await signOffline(T2, o2);
+    const other = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ type: "spki", format: "der" }).toString("base64");
+    await callerFor(driver).device.rotateKey({ deviceRef: T2.deviceRef, newPublicKeySpkiBase64: other, reason: "reissued by the office" });
+    expect((await sync(T2)).synchronized).toBe(2);   // marks land under the just-retired key (inside the grace window); the envelope's connection drops
+    await pool.execute("UPDATE deviceKeyEvents k JOIN fieldDevices d ON d.id = k.fieldDeviceId SET k.validUntil = DATE_SUB(NOW(), INTERVAL 4 DAY) WHERE d.deviceRef = ? AND k.keyFingerprint = ?", [T2.deviceRef, await T2.keystore.fingerprint()]);
+    const T2b = new SyncEngine({ store: T2.store, vault: T2.vault, keystore: T2.keystore, transport: transportFor(driver), connectivity: T2.net, clock: T2.clock, platform: "android" });
+    T2.clock.set(REAL());
+    expect((await T2b.syncOnce()).sessions).toMatchObject({ sent: 1, rejected: 1 });
+    const refused = (await T2.store.getAttestSession(s2.localId))!;
+    expect(refused).toMatchObject({ state: "failed", lastCode: "KEY_FINGERPRINT_MISMATCH", lastError: expect.stringContaining("grace window") });
+    expect((await rows("SELECT COUNT(*) AS n FROM attestSigningSessions WHERE sessionRef = ?", [s2.sessionRef]))[0]!.n).toBe(0);   // an envelope refusal is not a session row
+  }, 240_000);
 });
 
 d("a witnessed mark on the driver's tablet, the caller who may not witness, and a device that lies", () => {

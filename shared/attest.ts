@@ -248,8 +248,16 @@ export function sessionSigningObject(s: { sessionRef: string; revisionRef: strin
   };
 }
 
-/** What `attest.submitSession` answers. A rejection is an answer with a code the device acts on, never a thrown error the outbox would retry. */
-export type AttestSubmitRefusalCode = AttestRejectionCode | "NO_DEVICE_CLOCK";
+/**
+ * What `attest.submitSession` answers. A rejection is an answer with a code the device acts on, never a thrown error the outbox would retry.
+ *
+ * `IN_FLIGHT` is not a refusal of the session: the envelope's nonce was spent by a request that has
+ * recorded nothing yet (still running, or interrupted after the nonce and before the session commit).
+ * Only a transport-level redelivery of the very same bytes can see it — the device mints a fresh
+ * nonce on every send — and the device answers it by sending the session again, which `sessionRef`
+ * makes idempotent. Reading it as settled would mark a signature synchronized that the server never stored.
+ */
+export type AttestSubmitRefusalCode = AttestRejectionCode | "NO_DEVICE_CLOCK" | "IN_FLIGHT";
 export type AttestSessionSubmitResponse =
   | { state: "accepted" | "already_recorded"; sessionRef: string; revisionState: AttestRevisionState; signerState: string; marks: { fieldKey: string; fieldRef: string; markRef: string; payloadHash: string }[]; clockSkewMs: number | null }
   | { state: "rejected"; sessionRef: string; code: AttestSubmitRefusalCode; reason: string; handling: AttestRefusalHandling; serverTimeIso: string; skewMs: number | null };
@@ -261,6 +269,8 @@ export type AttestSessionSubmitResponse =
  */
 export type AttestRefusalHandling =
   | { action: "move_on"; reason: string }
+  /** Send the same session again on the next pass, with a fresh nonce. Nothing is wrong with the session. */
+  | { action: "retry"; reason: string }
   | { action: "stop_and_prompt"; title: string; instruction: string }
   | { action: "stop_and_escalate"; title: string; instruction: string };
 
@@ -269,6 +279,8 @@ export function attestRefusalHandling(args: { code: AttestSubmitRefusalCode; ske
   switch (args.code) {
     case "REPLAY":
       return { action: "move_on", reason: "The server already holds this session; the device records it as synchronized and moves on." };
+    case "IN_FLIGHT":
+      return { action: "retry", reason: "An earlier delivery of these exact bytes has not recorded a session yet. The device keeps the session queued and sends it again with a fresh nonce; if the earlier delivery lands first, the resend is answered with it." };
     case "CLOCK_SKEW_TOO_LARGE": {
       const minutes = args.skewMs == null ? null : Math.round(args.skewMs / 60_000);
       const by = minutes == null ? "" : ` by about ${Math.abs(Math.round(minutes / 60))} hour(s)${minutes > 0 ? " behind" : " ahead of"} the server`;

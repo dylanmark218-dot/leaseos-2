@@ -32,7 +32,9 @@ ticket close), whose `drawn` method still records no drawing because nothing cou
   the server's recomputation), PDF path operators for SA3, and the device-facing refusal handling.
 - `client/src/attest/strokeCapture.ts` and `client/src/attest/SignaturePad.tsx`: pointer-event capture
   (`pointerType` → `inputKind`, coalesced events, pressure when the hardware reports it, DPR,
-  orientation, clear and undo), drawing into an SVG so the preview is the evidence.
+  orientation, clear and undo), drawing into an SVG through the sealed render's own path generator, so
+  a finished stroke on screen has the sealed render's geometry. _(Wording corrected at the SA2 closure:
+  the earlier "the preview is the evidence" overstated it — the geometry is identical, the file is not.)_
 - `client/src/attest/AttestSigningScreen.tsx`: the signing screen a field worker uses — the fields
   assigned to one signer, a pad per drawn field, typed, checkbox, approval and comment marks, the
   consent sentence, decline with a reason.

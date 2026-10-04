@@ -187,6 +187,13 @@ export class SyncEngine {
       out.sent++;
       if (r.state !== "rejected") { out.accepted++; await put(s, { state: "synchronized", attempts: s.attempts + 1, lastError: null, lastCode: null, serverResult: r }); continue; }
       if (attestRefusalIsSettled(r.code)) { out.accepted++; await put(s, { state: "synchronized", attempts: s.attempts + 1, lastError: null, lastCode: r.code, serverResult: r }); continue; }
+      if (r.handling.action === "retry") {
+        // Nothing is wrong with the session: an earlier delivery of the same bytes has not landed yet.
+        // Keep it queued; the next pass sends it with a fresh nonce and `sessionRef` makes that one act.
+        out.waiting++;
+        await put(s, { state: "queued", attempts: s.attempts + 1, lastError: r.reason, lastCode: r.code, serverResult: r });
+        continue;
+      }
       out.rejected++;
       if (r.handling.action === "stop_and_prompt") {
         // A wrong clock refuses every envelope the same way: hold this session as queued with the

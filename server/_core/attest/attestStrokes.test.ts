@@ -153,6 +153,32 @@ describe("the pad's state (client/src/attest/strokeCapture.ts)", () => {
     expect(c.kind).toBeNull();
     expect(c.undo()).toBe(false);
   });
+  it("records no pressure from a pen that only reports the spec's default, and still renders it at constant width", () => {
+    const c = new StrokeCapture(geometry, clock);
+    c.begin("pen", 10, 10, 0.5, 0); c.extend(60, 40, 0.5, 16); c.extend(120, 90, 0.5, 33); c.end();
+    const d = c.document()!;
+    expect(d.inputKind).toBe("pen");
+    expect(d.pressureAvailable).toBe(false);
+    expect(d.strokes[0]!.points.every(p => p[3] === null)).toBe(true);
+    expect(assessStrokeDocument(d)).toMatchObject({ ok: true });
+    expect(renderStrokePaths(d)[0]!.runs).toHaveLength(1);   // one width: no pressure, no runs
+    // A pen whose pressure varies is a measurement and is kept.
+    const real = new StrokeCapture(geometry, clock);
+    real.begin("pen", 10, 10, 0.5, 0); real.extend(60, 40, 0.62, 16); real.end();
+    expect(real.document()!.pressureAvailable).toBe(true);
+  });
+
+  it("draws the preview through the sealed render's path generator, over the same normalised strokes", () => {
+    const c = new StrokeCapture(geometry, clock);
+    c.begin("pen", 10, 10, 0.3, 0); c.extend(10.1, 10.2, 0.31, 2); c.extend(50, 40, 0.6, 16); c.extend(50.2, 40.1, 0.61, 18); c.extend(90, 30, 0.8, 33); c.end();
+    c.begin("pen", 200, 100, 0.5, 300); c.extend(260, 120, 0.7, 320); c.end();
+    const previewD = c.paths().flatMap(s => s.runs.map(r => r.d));
+    const sealed = renderStrokeSvg(c.document()!);
+    const sealedD = Array.from(sealed.matchAll(/<path d="([^"]+)"/g)).map(m => m[1]);
+    expect(previewD).toEqual(sealedD);   // identical geometry, path for path
+    expect(previewD.length).toBeGreaterThan(0);
+  });
+
   it("produces bytes the server hashes identically after a round trip through JSON", () => {
     const c = new StrokeCapture(geometry, clock);
     c.begin("pen", 10.25, 10.5, 0.31, 0); c.extend(10.3, 10.6, 0.32, 2); c.extend(50.125, 40.875, 0.6, 16); c.end();
@@ -165,12 +191,15 @@ describe("the pad's state (client/src/attest/strokeCapture.ts)", () => {
 
 describe("what a device does with a refusal (§6.3 step 4)", () => {
   it("names an action for every code, settles only a replay, and holds the queue for a wrong clock", () => {
-    const codes: AttestSubmitRefusalCode[] = [...ATTEST_REJECTION_CODES, "NO_DEVICE_CLOCK"];
+    const codes: AttestSubmitRefusalCode[] = [...ATTEST_REJECTION_CODES, "NO_DEVICE_CLOCK", "IN_FLIGHT"];
     for (const code of codes) {
       const h = attestRefusalHandling({ code, skewMs: -7_200_000, serverTimeIso: "2026-10-01T12:00:00.000Z" });
-      expect(["move_on", "stop_and_prompt", "stop_and_escalate"]).toContain(h.action);
+      expect(["move_on", "retry", "stop_and_prompt", "stop_and_escalate"]).toContain(h.action);
       expect(attestRefusalIsSettled(code)).toBe(code === "REPLAY");
     }
+    // A spent nonce with nothing recorded is never settled: the device sends the session again.
+    expect(attestRefusalHandling({ code: "IN_FLIGHT" }).action).toBe("retry");
+    expect(attestRefusalHandling({ code: "REPLAY" }).action).toBe("move_on");
     expect(attestRefusalHandling({ code: "CLOCK_SKEW_TOO_LARGE", skewMs: -7_200_000, serverTimeIso: "2026-10-01T12:00:00.000Z" })).toMatchObject({ action: "stop_and_prompt", instruction: expect.stringContaining("2 hour(s) ahead of the server") });
     expect(attestRefusalHandling({ code: "REVISION_MISMATCH" }).action).toBe("stop_and_escalate");
     expect(attestRefusalHandling({ code: "FIELD_ALREADY_COMPLETED" }).action).toBe("stop_and_escalate");
