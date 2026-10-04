@@ -186,6 +186,10 @@ export type Permission =
   | "payroll.expense.reject"
   // Contractor settlement is its own ledger, never employee payroll.
   | "contractor.read" | "contractor.write" | "contractor.approve"
+  // 0237 — the marketplace: a client organization posts work, contractor organizations bid,
+  // the client AWARDS. Posting and bidding are two sides and two permissions, so a company
+  // that only ever tenders work never holds the right to bid on its own postings by accident.
+  | "marketplace.read" | "marketplace.posting.manage" | "marketplace.bid.manage" | "marketplace.award"
   | "finance.entity.write"
   /* --- B20.13: funding & incentives --- */
   // Reading the opportunity pipeline is broad; recording a claim against an
@@ -327,6 +331,12 @@ export type Permission =
   | "live_assist.use" | "live_assist.administer" | "live_assist.review"
   // v22.20 — clearing a government data source for operational use.
   | "geo.source.review"
+  // 0233 — the approved external source registry (server/_core/sourceRegistry.ts). Reading, proposing,
+  // editing what may be contacted, binding a credential reference, and each decision (reject, approve,
+  // suspend, revoke) are separate, so no permission both proposes a source and authorises it.
+  | "source.directory.read" | "source.registry.submit" | "source.registry.review" | "source.registry.approve"
+  | "source.registry.suspend" | "source.registry.revoke" | "source.endpoint.edit" | "source.credential_ref.edit"
+  | "source.health.review"
   // v22.19 — the package a truck carries when nothing can be fetched.
   | "comms.package.build" | "comms.package.fetch"
   // v22.20 — hours of service as versioned rules. A verified figure is what a
@@ -361,6 +371,10 @@ export type Permission =
   | "project.read" | "project.quote.manage" | "project.quote.issue" | "project.change.manage" | "project.rfi.manage" | "project.budget.manage" | "project.budget.approve"
   // v21.18 — the gateway. Registering a machine or a webhook is a door; both are sensitive.
   | "integration.read" | "integration.client.manage" | "integration.webhook.manage"
+  // Integration Hub — configuring a connector, issuing/rotating a credential, requeueing a dead letter,
+  // resetting a sync cursor, resolving a conflict and publishing a contract each change what LeaseOS
+  // will accept from, or send to, another system. Reading stays under integration.read.
+  | "integration.connector.manage" | "integration.credential.rotate" | "integration.deadletter.manage" | "integration.sync.manage" | "integration.conflict.resolve" | "integration.contract.manage"
   // v21.19 — telematics. Reading telemetry is operational; acknowledging a fault is the mechanic's determination;
   // reviewing a driving event is safety's; viewing video identifies a person and is its own permission.
   | "telematics.read" | "telematics.fault.acknowledge" | "safety.event.review" | "safety.video.read"
@@ -549,6 +563,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.read",
     "document.intake",
     "document.confirm",
+    "marketplace.read",
+    "marketplace.bid.manage",
     "hos.recordScannedLog",
     "hos.attest",
     "automation.policy.read",
@@ -651,6 +667,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "project.change.manage",
     "project.rfi.manage",
     "integration.read",
+    "integration.deadletter.manage",
+    "integration.sync.manage",
     "telematics.read",
     "hr.probation.recommend",
     "spatial.read",
@@ -878,6 +896,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "payroll.time.reject",
     "portfolio.read",
     "portfolio.requirement.manage",
+    // 0233 — safety runs the facility directory's regulator imports: it proposes and configures a source,
+    // can stop one at once, and reads health. Approving, rejecting, revoking and binding credentials are not its.
+    "source.directory.read", "source.registry.submit", "source.endpoint.edit", "source.registry.suspend", "source.health.review",
     // SA1 — Sign & Attest
     "attest.read",
     "attest.document.open",
@@ -1142,6 +1163,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "hos.write",
     "contractor.read",
     "contractor.write",
+    "marketplace.read",
+    "marketplace.posting.manage",
+    "marketplace.bid.manage",
     "tax.expense.create",
     "funding.read",
     "funding.manage",
@@ -1337,6 +1361,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "oos.policy.manage",
     "oos.policy.approve",
     "geo.source.review",
+    // 0233 — the approved external source registry: the whole lifecycle, as for licence review.
+    "source.directory.read", "source.registry.submit", "source.registry.review", "source.registry.approve",
+    "source.registry.suspend", "source.registry.revoke", "source.endpoint.edit", "source.credential_ref.edit",
+    "source.health.review",
     "hos.read",
     "hos.rule.manage",
     "hos.rule.verify",
@@ -1419,6 +1447,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "contractor.read",
     "contractor.write",
     "contractor.approve",
+    "marketplace.read",
+    "marketplace.posting.manage",
+    "marketplace.bid.manage",
+    "marketplace.award",
     "finance.entity.write",
     "tax.expense.create",
     "funding.read",
@@ -1509,6 +1541,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "integration.read",
     "integration.client.manage",
     "integration.webhook.manage",
+    "integration.connector.manage",
+    "integration.credential.rotate",
+    "integration.deadletter.manage",
+    "integration.sync.manage",
+    "integration.conflict.resolve",
+    "integration.contract.manage",
     "telematics.read",
     "safety.event.review",
     "safety.video.read",
@@ -1632,11 +1670,14 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "closeout.terms.approve",
   ],
   auditor: [
+    // 0233 — the source registry, read-only: what is approved, by whom, and how it is answering.
+    "source.directory.read", "source.health.review",
     // SA1 — Sign & Attest
     "attest.read",
     "attest.export",
     "document.read",
     "safety_program.read",
+    "marketplace.read",
     "facility.directory.read",
     "evidence.read_job_operational",
     "evidence.browse",
@@ -1869,6 +1910,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "oos.policy.manage",
     "oos.policy.approve",
     "geo.source.review",
+    // 0233 — the approved external source registry: the whole lifecycle, as for licence review.
+    "source.directory.read", "source.registry.submit", "source.registry.review", "source.registry.approve",
+    "source.registry.suspend", "source.registry.revoke", "source.endpoint.edit", "source.credential_ref.edit",
+    "source.health.review",
     "hos.read",
     "hos.rule.manage",
     "hos.rule.verify",
@@ -1914,6 +1959,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "finance.entity.write",
     "contractor.read",
     "contractor.approve",
+    "marketplace.read",
+    "marketplace.award",
     "tax.rules.manage",
     "funding.read",
     "funding.manage",
@@ -2018,6 +2065,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "integration.read",
     "integration.client.manage",
     "integration.webhook.manage",
+    "integration.connector.manage",
+    "integration.credential.rotate",
+    "integration.deadletter.manage",
+    "integration.sync.manage",
+    "integration.conflict.resolve",
+    "integration.contract.manage",
     "audit.package.prepare",
     "audit.package.release",
     "audit.package.read",
@@ -2259,6 +2312,15 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // Clearing a source decides whether the company may commercially use a
   // government dataset. That is a determination, not an edit.
   "geo.source.review",
+  // 0233 — reviewing, approving, suspending or revoking a source decides whether the server may contact
+  // it; editing an endpoint or the credential it presents changes where the server connects and what it
+  // sends. A registry decision with no audit row is refused.
+  "source.registry.review",
+  "source.registry.approve",
+  "source.registry.suspend",
+  "source.registry.revoke",
+  "source.endpoint.edit",
+  "source.credential_ref.edit",
   // v22.20 — a verified HOS figure becomes a legal determination about a person.
   "hos.rule.verify",
   // v22.1 — approved terms decide what a customer is billed.
@@ -2284,6 +2346,14 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // v21.18 — a machine's key and a webhook's secret are doors.
   "integration.client.manage",
   "integration.webhook.manage",
+  // Integration Hub — so are a connector, a credential, a requeue, a cursor reset, a conflict
+  // decision and a contract.
+  "integration.connector.manage",
+  "integration.credential.rotate",
+  "integration.deadletter.manage",
+  "integration.sync.manage",
+  "integration.conflict.resolve",
+  "integration.contract.manage",
   // v21.17 — a price given to a customer and an approved budget are commitments.
   "project.quote.issue",
   "project.budget.approve",
@@ -2438,6 +2508,10 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "attest.void",
   "attest.supersede",
   "attest.export",
+  // 0237 — an award binds two organizations to a hashed bid; a submission freezes an immutable
+  // revision. Neither may happen with no record of who authorized it.
+  "marketplace.award",
+  "marketplace.bid.manage",
 ] as const;
 
 export function isSensitivePermission(p: Permission): boolean {
@@ -3016,6 +3090,7 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "commercialOffice.categoryCreate": "commercial.write",
   "securityIncidents.open": "incident.create",
   "securityIncidents.timelineAppend": "incident.create",
+  "securityIncidents.statusChange": "incident.review",
   "securityIncidents.organizationAffect": "incident.review",
   "securityIncidents.breachAssess": "incident.review",
   "securityIncidents.obligationCreate": "incident.review",
@@ -3350,6 +3425,47 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "contractorOperations.payableSubmitReview": "contractor.write",
   "contractorOperations.payableApprove": "contractor.approve",
 
+  /* ---- 0237: marketplace — posting + bid + award (checkpoint 1) ---- */
+  "marketplace.postingCreate": "marketplace.posting.manage",
+  "marketplace.postingUpdate": "marketplace.posting.manage",
+  "marketplace.postingPublish": "marketplace.posting.manage",
+  "marketplace.postingOpenBidding": "marketplace.posting.manage",
+  "marketplace.postingCloseBidding": "marketplace.posting.manage",
+  "marketplace.postingCancel": "marketplace.posting.manage",
+  "marketplace.postingInvite": "marketplace.posting.manage",
+  "marketplace.bidShortlist": "marketplace.posting.manage",
+  "marketplace.award": "marketplace.award",
+  "marketplace.postingGet": "marketplace.read",
+  "marketplace.postingsList": "marketplace.read",
+  "marketplace.postingEvents": "marketplace.read",
+  "marketplace.bidsForPosting": "marketplace.read",
+  "marketplace.bidsMine": "marketplace.read",
+  "marketplace.bidReadiness": "marketplace.bid.manage",
+  "marketplace.bidDraftSave": "marketplace.bid.manage",
+  "marketplace.bidSubmit": "marketplace.bid.manage",
+  "marketplace.bidWithdraw": "marketplace.bid.manage",
+  /* ---- 0238: the award → dispatch bridge. Issuing is the client's posting right; dispatching is the
+     contractor's DISPATCH right — the same permission its dispatcher's screen needs to create a posting. ---- */
+  "marketplace.contractIssue": "marketplace.posting.manage",
+  "marketplace.contractDispatch": "dispatch.assign",
+  "marketplace.contractGet": "marketplace.read",
+  "marketplace.contractsMine": "marketplace.read",
+  /* ---- 0239: the social layer — tender discussion, following, profiles, preferred contractors ---- */
+  "marketplace.questionAsk": "marketplace.bid.manage",
+  "marketplace.questionAnswer": "marketplace.posting.manage",
+  "marketplace.clarificationPublish": "marketplace.posting.manage",
+  "marketplace.noticeIssue": "marketplace.posting.manage",
+  "marketplace.clarifications": "marketplace.read",
+  "marketplace.followSet": "marketplace.bid.manage",
+  "marketplace.followRemove": "marketplace.bid.manage",
+  "marketplace.followsMine": "marketplace.read",
+  "marketplace.profileUpsert": "marketplace.bid.manage",
+  "marketplace.profileGet": "marketplace.read",
+  "marketplace.preferredAdd": "marketplace.posting.manage",
+  "marketplace.preferredRemove": "marketplace.posting.manage",
+  "marketplace.preferredList": "marketplace.read",
+  "marketplace.postingInvitePreferred": "marketplace.posting.manage",
+
   /* ---- v21.3: IFTA ---- */
   "ifta.distanceRecord": "ifta.distance.record",
   "ifta.tripSplit": "ifta.distance.record",
@@ -3479,6 +3595,25 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "geo.routeCompute": "geo.read",
   "geo.sourceReview": "geo.source.review",
   "geo.transportFeeds": "geo.source.review",
+
+  /* ---- 0233: approved external source registry (server/sourceRegistryRouter.ts) ---- */
+  "sourceRegistry.list": "source.directory.read",
+  "sourceRegistry.get": "source.directory.read",
+  "sourceRegistry.health": "source.health.review",
+  "sourceRegistry.seed": "source.registry.submit",
+  "sourceRegistry.create": "source.registry.submit",
+  "sourceRegistry.update": "source.registry.submit",
+  "sourceRegistry.requestReview": "source.registry.submit",
+  "sourceRegistry.endpointAdd": "source.endpoint.edit",
+  "sourceRegistry.endpointUpdate": "source.endpoint.edit",
+  "sourceRegistry.credentialBind": "source.credential_ref.edit",
+  "sourceRegistry.reject": "source.registry.review",
+  "sourceRegistry.approve": "source.registry.approve",
+  // Resuming re-authorises contact, so it is an approver's act; anyone who may suspend may only stop.
+  "sourceRegistry.resume": "source.registry.approve",
+  "sourceRegistry.suspend": "source.registry.suspend",
+  "sourceRegistry.revoke": "source.registry.revoke",
+  "sourceRegistry.retire": "source.registry.revoke",
 
   /* ---- v22.17: communications on the route ---- */
   "comms.channelSeed": "comms.channel.manage",
@@ -3691,6 +3826,37 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "integration.webhookSetStatus": "integration.webhook.manage",
   "integration.webhookDispatch": "integration.webhook.manage",
   "integration.deliveries": "integration.read",
+
+  /* ---- Integration Hub ---- */
+  "integrationHub.definitionsList": "integration.read",
+  "integrationHub.connectorsList": "integration.read",
+  "integrationHub.connectorGet": "integration.read",
+  "integrationHub.connectorCreate": "integration.connector.manage",
+  "integrationHub.connectorUpdate": "integration.connector.manage",
+  "integrationHub.connectorSetStatus": "integration.connector.manage",
+  "integrationHub.connectionTest": "integration.connector.manage",
+  "integrationHub.credentialIssue": "integration.credential.rotate",
+  "integrationHub.credentialRotate": "integration.credential.rotate",
+  "integrationHub.credentialRevoke": "integration.credential.rotate",
+  "integrationHub.subscriptionCreate": "integration.webhook.manage",
+  "integrationHub.subscriptionSetStatus": "integration.webhook.manage",
+  "integrationHub.subscriptionsList": "integration.read",
+  "integrationHub.deliveriesList": "integration.read",
+  "integrationHub.deliveryAttempts": "integration.read",
+  "integrationHub.inboundList": "integration.read",
+  "integrationHub.deadLettersList": "integration.read",
+  "integrationHub.deadLetterGet": "integration.read",
+  "integrationHub.deadLetterAct": "integration.deadletter.manage",
+  "integrationHub.syncRunsList": "integration.read",
+  "integrationHub.syncRunGet": "integration.read",
+  "integrationHub.syncTrigger": "integration.sync.manage",
+  "integrationHub.syncCursorReset": "integration.sync.manage",
+  "integrationHub.conflictsList": "integration.read",
+  "integrationHub.conflictResolve": "integration.conflict.resolve",
+  "integrationHub.contractsList": "integration.read",
+  "integrationHub.contractCreate": "integration.contract.manage",
+  "integrationHub.health": "integration.read",
+  "integrationHub.auditList": "integration.read",
 
   /* ---- v21.19: telematics and video safety ---- */
   "telematics.unit": "telematics.read",

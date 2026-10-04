@@ -41,7 +41,7 @@ async function dbOrThrow(): Promise<Db> {
 
 /** The caller's own payroll profile in this organization's books — the claimant, never from input. */
 async function claimant(userId: number, money: Money): Promise<ProfileRow> {
-  const p = await resolveOwnPayrollProfile(userId);
+  const p = await resolveOwnPayrollProfile(userId, money);
   if (!p || !ownsEntity(money as never, p.financialEntityId)) throw notFound("No payroll profile is linked to your account in this organization");
   const ok = employeeReimbursementEligible(p.workerClassification, await isOwnerOperator(p));
   if (!ok.allowed) throw badRequest(ok.reason);

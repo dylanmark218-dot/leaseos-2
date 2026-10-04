@@ -153,6 +153,29 @@ and all 131 remote refs immediately before the file was written, and again befor
 No ref holds anything at or above `0228`. **Next free number for new work: `0229`** (re-check with the scan before
 committing).
 
+## Claim: 0233 (approved external source registry, 2026-10-03)
+
+Scanned at the registry commit against `main` = `48a64e1` (head `0227`), and again before rebasing onto
+`main` = `9ec123a` (#99 merged; head **`0228_safety_program_builder.sql`**) over all 133 remote refs:
+
+| Number | Migration file | Branch | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|
+| 0220 | `0220_eld_event_ledger.sql` | `claude/eld-compliance-intelligence-ramlrd` | open | none (below main's head) | — |
+| 0224 | `0224_eld_duty_day_designations.sql` | `claude/eld-compliance-intelligence-ramlrd` | open | with ci-stabilization | first to merge keeps it |
+| 0224, 0225 | `0224_offline_capture_identity_scope.sql`, `0225_queued_package_identity_scope.sql` | `fix/main-ci-stabilization` | open | 0224 with ELD | first to merge keeps it |
+| 0228 | `0228_safety_program_builder.sql` | `main` (#99) | merged | — | keeps 0228 |
+| 0228 | `0228_payroll_time_candidates_exceptions.sql` | `claude/payroll-p3-time-candidates` | open | **with main** (#99) | its author renumbers at rebase |
+| 0229–0232 | `0229_integration_hub_connectors.sql` … `0232_integration_hub_conflicts_and_links.sql` | `claude/integration-hub-subsystem-6nzrkw` | open | none (renumbered from 0220–0223 by its author) | keeps 0229–0232 |
+| **0233** | **`0233_external_source_registry.sql`** | **`claude/external-source-registry`** | **claiming** | **none** | **keeps 0233** |
+
+The registry was drafted as `0228`, free on `main` and on every branch at the morning scan; the pre-commit rescan
+found `0228` claimed by payroll P3 and `0229`–`0232` by the integration hub, so it moved to `0233` before any
+environment applied it. Main has since taken `0228` itself (#99); `0233` was still free on main and every branch
+at the rescan. No ref then held anything at or above `0234`. Main has since taken `0236` (#135, which counted
+`0233` among the claimed slots); `0233` stays, below main's head, and the ledger applies it by name. Next free
+number for new work: see the latest section below (`0237` at the #135 merge; re-check with the scan before
+committing).
+
 ## Claim: 0227 (payroll P2 — pay schedules and the pay-period machine, 2026-10-03)
 
 `main` = `a61ff29`, migration head **`0226_payroll_compensation_agreements.sql`** (P1, merged as #130). Scan over
@@ -354,6 +377,14 @@ anywhere is `0193`, so `0194` is the first free everywhere.
 
 ## Change log
 
+* **2026-10-03 (PR)**: the safety program follow-up moves `0233 → 0236 → 0237 → 0241` before merging: `0233` became a
+  three-way collision (external-source-registry, billing-invoicing-ar), payroll P4 holds `0234`–`0235`, and
+  `0236` was claimed by marketplace-main-reconcile and security/driver-portfolio-hardening during the PR's gate. `0237` was then claimed by `claude/fleet-equipment-portfolio-design-3d13d5` (`0237`–`0238`)
+  and the marketplace branches (`0237`–`0240`, PR #109) while #140 was open, so it moves to `0241`.
+
+* **2026-10-03 (later)**: #99 merged with `0228`. Its follow-up takes `0233` for the event-chain uniqueness index:
+  `0229`–`0232` are the integration hub branch's.
+
 * **2026-10-03**: the Safety & Compliance Program Builder (#99) moves `0182 → 0228` on merging main: document
   control had claimed `0182`, and `0228` was the first slot above every slot in use in any lineage.
 
@@ -371,6 +402,22 @@ anywhere is `0193`, so `0194` is the first free everywhere.
   `0177_driver_portfolio_api → 0204`: the first run of three that neither `main` nor any open branch
   holds (every number 0175–0201 but 0190 is claimed). The three move together because 0203's triggers
   and 0204's ALTERs act on 0202's tables. The driver-portfolio rows above are superseded by this entry.
+
+## State at the Intelligence Engine Checkpoint 1 claim (2026-09-25, `main` = `a9a7246`, after PR #50)
+
+`main` migration head: **`0194_webhook_secret_ref.sql`**. Re-scanned across `main` and all 88 remote
+branches at the moment of claiming, with the scan above: the highest number held anywhere is `0196`
+(`0195_document_control_register.sql` and `0196_document_control_numbering.sql`, PR #29), so `0197` is
+the first free everywhere.
+
+| Number | Migration file | Branch | PR | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|
+| 0197 | `0197_knowledge_provenance.sql` | `claude/leaseos-intelligence-engine-cr2fg1` | none yet | claiming | none | keeps 0197 |
+
+## Change log
+
+* **2026-09-25 (Intelligence Engine Checkpoint 1)**: claimed `0197` and recorded it in the commit that
+  creates the migration, per the S2-E correction above. `0195`/`0196` are PR #29's and are left alone.
 
 ## State at the P0-A2.1 claim (2026-10-01, `main` = `64f784d`, after PR #73)
 
@@ -433,6 +480,71 @@ A scan of main and all 131 remote branches found every slot from `0180` to `0227
 every slot in use, so it moved to `0228`. The migration creates only new tables and depends on nothing after
 `0174`, so the move changes no DDL order. `server/migrationSlots.test.ts` records it and pins the head at `0228`.
 
+## Claim: 0241 (Safety program event chain, 2026-10-03)
+
+| Number | Migration file | Branch | PR | Base (merge-base with main) | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|---|
+| 0241 | `0241_safety_program_event_chain_unique.sql` | `claude/safety-compliance-program-builder-2qnty0` | #140, follow-up to #99 | `93b9cfc` (main merged in) | gated | none | keeps 0241 |
+
+A follow-up to #99, which merged with `0228`. It adds a UNIQUE index to `safetyProgramEvents.previousHash` so the
+hash chain cannot fork under concurrent writes. It is a new file rather than an edit to `0228` because the
+migration ledger refuses a changed, already-applied file. Drafted as `0233` (above `0229`–`0232`,
+`claude/integration-hub-subsystem-6nzrkw`), then `0236` when `0233` became a three-way collision
+(`claude/external-source-registry`, which then merged it to `main` as #133, and
+`claude/leaseos-billing-invoicing-ar`; recorded in main's SPINE reconciliation) and `0234`–`0235` were held by `claude/payroll-p4-expenses-reimbursements`. While the PR's gate
+ran, `0236` was claimed by `claude/marketplace-main-reconcile` and `security/driver-portfolio-hardening` (which then
+merged it to `main` as #135), it took `0237`, the number main's register named as next free after #135. While
+#140 was open, `0237` was claimed by `claude/fleet-equipment-portfolio-design-3d13d5` (`0237`–`0238`) and by
+`claude/leaseos-marketplace-bidding-h3stdw` / `claude/marketplace-main-reconcile` (`0237`–`0240`, PR #109), so at the
+final scan of main and all 142 remote branches it takes `0241`, the first slot above every slot in use. It was
+not merged or applied anywhere under any earlier number. This branch claims none of `0233`, `0236` or `0237`.
+**Next free number after this: `0242`** (re-check
+with the scan before committing).
+
 ## Change log (continued)
 
 * **2026-10-01 (SA1 merge)**: Sign & Attest `0214`–`0216` recorded against `main` `ce27fec`; next free `0220`.
+* **2026-10-03 (Marketplace renumber, PR #109)**: the marketplace branch (`claude/leaseos-marketplace-bidding-h3stdw`)
+  claimed `0189` (2026-10-01; highest held anywhere was `0188`), then `0190`, `0191` and `0192` for checkpoints 2–4.
+  `main` has since taken `0189` (rule ledger), `0191` (encrypted secrets) and `0192` (provider credentials). As the
+  later, unmerged claimant the branch moved all four, unchanged, to `0233`–`0236`, the first numbers free on `main`
+  and every remote ref (the Integration Hub holds `0229`–`0232`). Next free after it: `0237`.
+* **2026-10-01 (Intelligence Engine, merge of `main` = `b35bac4`)**: re-scanned `main` and every remote
+  branch. `0197` is still held only by `claude/leaseos-intelligence-engine-cr2fg1` (the P0-A2.1 entry's
+  "0197 unused" is about `main`, where it is indeed absent). It now sits below `main`'s head (`0219`), the
+  same position as LA-1a's `0202`/`0203`: `migrationLedger` applies any unapplied file by name, and no
+  migration on `main` touches the columns or the table 0197 adds, so it keeps `0197` rather than moving.
+* **2026-10-03 (Integration Hub renumber, PR #116)**: `0220`–`0223` → `0229`–`0232`, contents unchanged.
+  Scan of `main` (`48a64e1`) and every remote ref: `main` holds `0221`/`0222` (defect lifecycle) and
+  `0226`/`0227` (payroll P1/P2); `claude/eld-compliance-intelligence-ramlrd` holds `0220` and `0224`; an
+  offline-capture branch holds `0224`/`0225`; a payroll branch holds `0228`. As the later, unmerged claimant
+  the Hub moved to the first four numbers free everywhere. Next free after it: `0233`.
+
+## State at the Driver Portfolio security hardening (2026-10-03, `main` = `60de8c2`)
+
+`main` migration head: **`0228_safety_program_builder.sql`**. The security-hardening branch
+(`security/driver-portfolio-hardening`, PR #135) takes **`0236_compliance_document_recorder.sql`** — one
+nullable column, `complianceDocuments.recordedByUserId`, no back-fill (NULL = recorder unknown). Drafted as
+`0229`; the scan across all 144 remote branches found `0229` claimed by
+`claude/integration-hub-subsystem-6nzrkw` and `0230`–`0235` by other open branches, so it moved to `0236`
+before it was ever applied on main. The ledger runner applies it by name.
+
+**Next free number after this: `0237`** (re-check with the scan before committing).
+
+* **2026-10-03 (Driver Portfolio hardening)**: drafted `0229`, renumbered to `0236` on merging `main` `60de8c2` (0229–0235 claimed by open branches); next free `0237`.
+* **2026-10-03 (Marketplace renumber, second move, PR #109)**: `main` took `0236` for the compliance-document
+  recorder (#135) while the marketplace branch held `0233`–`0236` unmerged, and `0233`–`0235` are now also claimed
+  by other open branches (billing/AR, external source registry and the safety event chain at `0233`; payroll at
+  `0234` and `0235`). As the later, unmerged claimant the marketplace branch moved all four again, unchanged, to
+  `0237`–`0240`, the first contiguous numbers free on `main` and every remote ref. Next free after it: `0241`.
+
+## State at the safety program security follow-up merge (2026-10-03, `main` = `5283a8e`, PR #140)
+
+`main` migration head: **`0241_safety_program_event_chain_unique.sql`** (212 migrations). It is applied by name,
+so slots below it that are still empty stay usable for the branches that hold them: `0234`–`0235` (payroll P4),
+`0237`–`0240` (the marketplace branches, PR #109). At the post-merge scan of `main` and all 144 remote branches,
+`claude/fleet-equipment-portfolio-design-3d13d5` holds `0242`–`0243` and nothing holds a higher slot.
+
+**Next free number for new work: `0244`** (re-check with the scan before committing).
+
+* **2026-10-03 (PR #140 merged)**: `0241` merged to `main` as `5283a8e`; next free `0244`.

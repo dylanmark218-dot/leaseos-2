@@ -40,7 +40,7 @@ type Money = { tenantId: string; entityIds: readonly number[] };
 
 /** The caller's own payroll profile in this organization's books; never from input. */
 async function ownProfile(userId: number, money: Money) {
-  const p = await resolveOwnPayrollProfile(userId);
+  const p = await resolveOwnPayrollProfile(userId, money);
   if (!p || !ownsEntity(money as never, p.financialEntityId)) throw notFound("No payroll profile is linked to your account in this organization");
   if (await t.isOwnerOperator(p)) throw badRequest("An owner-operator is paid through contractor settlement, not employee payroll time");
   return p;
