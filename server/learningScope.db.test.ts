@@ -189,12 +189,12 @@ d("assistant proposals are their organization's alone (invariants 1, 2, 13)", ()
     const A = await org(), B = await org();
     const a1 = await person([A]);
     const p = await proposalOf(A, a1);
-    expect((await loadExceptionSources(new Date(), { tenantId: A })).aiProposals.some(x => x.proposalId === p)).toBe(true);
-    expect((await loadExceptionSources(new Date(), { tenantId: B })).aiProposals.some(x => x.proposalId === p)).toBe(false);
+    expect((await loadExceptionSources({ tenantId: A, entityIds: [] }, new Date())).aiProposals.some(x => x.proposalId === p)).toBe(true);
+    expect((await loadExceptionSources({ tenantId: B, entityIds: [] }, new Date())).aiProposals.some(x => x.proposalId === p)).toBe(false);
     // TEN-EXC-1: there is no unscoped call any more — the scope is a required argument, and a call
     // that smuggles in none fails rather than reading every organization's proposals.
     // @ts-expect-error scope is required
-    await expect(loadExceptionSources(new Date())).rejects.toThrow();
+    await expect(loadExceptionSources()).rejects.toThrow();
   });
 
   it("leaves a legacy row whose owner was never proved visible to nobody and committable by nobody (invariant 11)", async () => {
@@ -210,7 +210,7 @@ d("assistant proposals are their organization's alone (invariants 1, 2, 13)", ()
   });
 
   it("re-checks every anchor at commit, so a row never checked at draft cannot write into another organization", async () => {
-    // A row stamped A but naming B's trip — what a pre-0210 backfilled row could look like. The owner check
+    // A row stamped A but naming B's trip — what a pre-0245 backfilled row could look like. The owner check
     // passes (it is A's), so only the commit-side anchor re-check stands between it and B's trip.
     const A = await org(), B = await org();
     const a1 = await person([A]);
@@ -260,38 +260,41 @@ d("a draft is owned by the session's organization, and names only that organizat
   });
 
   it("refuses another organization's job, trip, unit or trip stop before the model is called", async () => {
+    // Two layers refuse a foreign record before the model is called: SEC-1's uniform "Record not found" (main)
+    // first, then AIL-1A's per-record re-check. Either is NOT_FOUND; neither names whose record it was.
+    const NOT_FOUND_EITHER = expect.stringMatching(/^(Record|Job \d+|Trip \d+|Unit \d+|Trip stop \d+|Financial entity \d+) not found$/);
     const { invokeLLM } = await import("./_core/llm");
     const A = await org(), B = await org();
     const a1 = await person([A]);
     const jobB = await jobOf(B), tripB = await tripOf(B), unitB = await unitOf(B);
     const [stop] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO tripStops (tripId, stopType, sequence) VALUES (?, 'unload', 1)", [tripB]);
     const before = vi.mocked(invokeLLM).mock.calls.length;
-    await expect(draft(a1, { jobId: jobB })).rejects.toMatchObject({ code: "NOT_FOUND", message: `Job ${jobB} not found` });
-    await expect(draft(a1, { tripId: tripB })).rejects.toMatchObject({ code: "NOT_FOUND", message: `Trip ${tripB} not found` });
-    await expect(draft(a1, { unitId: unitB })).rejects.toMatchObject({ code: "NOT_FOUND", message: `Unit ${unitB} not found` });
+    await expect(draft(a1, { jobId: jobB })).rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
+    await expect(draft(a1, { tripId: tripB })).rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
+    await expect(draft(a1, { unitId: unitB })).rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
     await expect(callerFor(a1).fieldRoute.assistant.draft({ formKey: "unload_stop", targetRef: "stop", transcript: "arrived ten", targetRecordId: stop.insertId } as never))
-      .rejects.toMatchObject({ code: "NOT_FOUND", message: `Trip stop ${stop.insertId} not found` });
+      .rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
     // A financial entity is the target of an expense or fuel receipt: B's is not found.
     const [entB] = await pool.execute<mysql.ResultSetHeader>(
       "INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, ownerUserId, orgRef) VALUES (?, 'B Ltd', 'corporation', 'CA-AB', 1, ?)", [`ENT-${rnd()}`, B],
     );
     await expect(callerFor(a1).fieldRoute.assistant.draft({ formKey: "expense_receipt", targetRef: "ENT", transcript: "receipt", targetRecordId: entB.insertId } as never))
-      .rejects.toMatchObject({ code: "NOT_FOUND", message: `Financial entity ${entB.insertId} not found` });
+      .rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
     // A's own trip stop, but on a different trip of A's than the one the draft names: not found either.
     const tripA1 = await tripOf(A), tripA2 = await tripOf(A);
     const [stopA1] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO tripStops (tripId, stopType, sequence) VALUES (?, 'unload', 1)", [tripA1]);
     await expect(callerFor(a1).fieldRoute.assistant.draft({ formKey: "unload_stop", targetRef: "stop", transcript: "arrived ten", tripId: tripA2, targetRecordId: stopA1.insertId } as never))
-      .rejects.toMatchObject({ code: "NOT_FOUND", message: `Trip stop ${stopA1.insertId} not found` });
+      .rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
     // Mixing an own anchor with a foreign one is refused too: every anchor is checked, not the first.
     const jobA = await jobOf(A);
-    await expect(draft(a1, { jobId: jobA, tripId: tripB })).rejects.toMatchObject({ code: "NOT_FOUND", message: `Trip ${tripB} not found` });
+    await expect(draft(a1, { jobId: jobA, tripId: tripB })).rejects.toMatchObject({ code: "NOT_FOUND", message: NOT_FOUND_EITHER });
     expect(vi.mocked(invokeLLM).mock.calls.length).toBe(before);
   });
 });
 
-d("the 0210 backfill assigns nobody by guesswork", () => {
+d("the 0245 backfill assigns nobody by guesswork", () => {
   it("stamps 'default' only when no membership has ever existed, and leaves everything else unresolved", () => {
-    const sql = readFileSync("drizzle/0210_assistant_proposal_tenancy.sql", "utf8").replace(/^--.*$/gm, "");
+    const sql = readFileSync("drizzle/0245_assistant_proposal_tenancy.sql", "utf8").replace(/^--.*$/gm, "");
     const updates = sql.match(/UPDATE[\s\S]*?;/g) ?? [];
     expect(updates).toHaveLength(1);
     expect(updates[0]).toContain("SET `tenantId` = 'default', `tenantDerivedFrom` = 'backfill_single_tenant_deployment'");

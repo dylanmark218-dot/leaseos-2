@@ -3,7 +3,7 @@
  *
  * An organization's terminology, shorthand, SOP knowledge, facility and customer conventions,
  * approved preferences, known gaps and verified corrections are `organizationKnowledgeEntries`
- * rows (0214). Rules (pure) are in `_core/companyKnowledge.ts`; this router owns everything that
+ * rows (0246). Rules (pure) are in `_core/companyKnowledge.ts`; this router owns everything that
  * needs the database:
  *
  *   OWNERSHIP   The organization is the session's acting scope, never input. Every read and write
@@ -62,7 +62,7 @@ async function provenanceRefusal(d: Db, scope: { tenantId: string }, e: { source
     return p ? null : "Company document not found";
   }
   if (e.sourceKind === "verified_correction") {
-    // The receipt's proposal must be this organization's by its proved owner (0210), and the sealed
+    // The receipt's proposal must be this organization's by its proved owner (0245), and the sealed
     // manifest must hold the named field as corrected by a person.
     const r = (await d.select({ formKey: assistantCommitReceipts.formKey, manifest: assistantCommitReceipts.fieldManifest })
       .from(assistantCommitReceipts).innerJoin(assistantProposals, eq(assistantProposals.proposalId, assistantCommitReceipts.proposalId))

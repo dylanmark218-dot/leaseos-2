@@ -16,6 +16,7 @@ import mysql from "mysql2/promise";
 import { sql } from "drizzle-orm";
 import { appRouter } from "./routers";
 import { actingScopeFor, getDb } from "./db";
+import { entityIdsInScope } from "./_core/entityScope";
 import { loadExceptionSources } from "./surfacesService";
 import { ownerOf } from "./exceptionScope";
 import type { ExceptionSources } from "./_core/exceptionCentre";
@@ -148,7 +149,9 @@ const make = {
   async softClose(entityId: number) { await pool.execute("INSERT INTO periodCloses (financialEntityId, period, action, reason, byUserId, at) VALUES (?,'2026-08','soft_close','fixture',1,NOW())", [entityId]); return `${entityId}:2026-08`; },
 };
 
-const sourcesFor = async (userId: number) => loadExceptionSources(new Date(), await actingScopeFor(userId));
+// The Exception Centre takes the caller's finance scope (SEC-1, main): the organization plus its books.
+const books = async (tenantId: string) => ({ tenantId, entityIds: await entityIdsInScope((await getDb())! as never, { tenantId }) });
+const sourcesFor = async (userId: number) => loadExceptionSources(await books((await actingScopeFor(userId)).tenantId), new Date());
 const SINGLE = { tenantId: "default" };
 
 d("TEN-EXC-1: every Exception Centre source is its organization's", () => {
@@ -199,7 +202,7 @@ d("TEN-EXC-1: every Exception Centre source is its organization's", () => {
   }, 120_000);
 
   it("covers every source the Exception Centre reads (a new source must get a rule and a case)", async () => {
-    const all = await loadExceptionSources(new Date(), SINGLE);
+    const all = await loadExceptionSources(await books(SINGLE.tenantId), new Date());
     const arrays = Object.keys(all).filter(k => Array.isArray((all as Record<string, unknown>)[k]));
     expect(arrays.sort()).toEqual(Object.keys(KEYS).sort());
   });
@@ -207,7 +210,7 @@ d("TEN-EXC-1: every Exception Centre source is its organization's", () => {
   for (const source of Object.keys(KEYS) as Source[]) {
     it(`${source}: A's to A, B's to B, unresolved or mixed-organization records to nobody`, async () => {
       const c = cases[source];
-      const [sa, sa2, sb, sd] = await Promise.all([sourcesFor(a1), sourcesFor(a2), sourcesFor(b1), loadExceptionSources(new Date(), SINGLE)]);
+      const [sa, sa2, sb, sd] = await Promise.all([sourcesFor(a1), sourcesFor(a2), sourcesFor(b1), loadExceptionSources(await books(SINGLE.tenantId), new Date())]);
       const [ka, ka2, kb, kd] = [sa, sa2, sb, sd].map(s => KEYS[source]!(s));
       expect(ka).toContain(c.a);
       expect(ka2).toContain(c.a);   // a colleague in the same organization sees the same record

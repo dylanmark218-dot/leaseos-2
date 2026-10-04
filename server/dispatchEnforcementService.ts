@@ -3,9 +3,9 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { ownedBy, ownerOf } from "./exceptionScope";
-import { actingScopeFor, getDb, jobInScope, ownershipScopeWhere, unitInScope, type TenantScope } from "./db";
+import { actingScopeFor, getDb, jobInScope, jobScopeSubquery, ownershipScopeWhere, unitInScope, type TenantScope } from "./db";
 import { dispatchEligibilityChecks, dispatchEnforcementSettings, dispatchOverrides, jobUnits, operators, type InsertJobUnit } from "../drizzle/schema";
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { currentMode, decideLegacyAssignment, type EnforcementMode } from "./_core/dispatchEnforcement";

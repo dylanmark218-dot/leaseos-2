@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NEEDS_A_RENDERER, VIEWPORTS, describeRun, runAxe, setViewport } from "./axeHarness";
 import { DisposalFinderView, type DisposalFinderViewProps } from "../pages/DisposalFinderView";
 import { CommercialOfficeView, type CommercialOfficeViewProps } from "../pages/CommercialOfficeView";
+import { MarketplaceView, type MarketplaceViewProps } from "../pages/MarketplaceView";
 import { DispatchReadinessView, type DispatchReadinessViewProps } from "../dispatch/DispatchReadinessView";
 import { DispatchJobDetailView, type DispatchJobDetailViewProps } from "../dispatch/DispatchJobDetailView";
 import { SourcedPanel } from "../showcase/SourcedPanel";
@@ -22,6 +23,36 @@ import { SignInView } from "../session/SignInView";
 import { WorkspaceChooserView } from "../session/WorkspaceChooserView";
 import { AccessDeniedView } from "../session/AccessDeniedView";
 import { PeopleAccessView, type PeopleAccessViewProps } from "../people/PeopleAccessView";
+import { CustomersView, type CustomerProfile, type CustomersViewProps } from "../pages/CustomersView";
+import { ContractView, type ContractDetail, type ContractViewProps } from "../pages/ContractView";
+import { RateSheetView, type RateSheetDetail, type RateSheetViewProps } from "../pages/RateSheetView";
+import { FileManagerView } from "../records/FileManagerView";
+import { counts as fileCounts, detail as fileDetail, fileManagerProps } from "../test/fileManagerFixtures";
+import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/BoardPanelView";
+import { presentOpenWork } from "../portal/boardModel";
+
+/** 0205/0206 — the Board, read in a cab: conversations with a queued message, and an open-work card. */
+function board(o: Partial<BoardPanelViewProps> = {}): BoardPanelViewProps {
+  const at = new Date("2026-10-20T14:00:00Z");
+  const channels = [{ channelRef: "CH-D", type: "dispatch", name: "Dispatch — North", unacknowledged: 0 }, { channelRef: "CH-S", type: "safety", name: "Safety", unacknowledged: 1 }];
+  return {
+    online: false, durableQueue: false, tab: "dispatch", onTab: () => {},
+    channels: { kind: "loaded", value: channels }, visibleChannels: channels.slice(0, 1), selectedChannel: "CH-D", onSelectChannel: () => {},
+    messages: { kind: "loaded", value: [{ messageRef: "MSG-1", authorLabel: "User 7", mine: false, priority: "urgent", body: "Road closed at KM 42", deviceCreatedAt: at, serverReceivedAt: at, requiresAcknowledgement: true, acknowledgedByMe: false, pendingAcknowledgement: null }] },
+    pendingMessages: [{ localId: "L-1", body: "Leaving the lease now", state: "queued", lastError: null, capturedAt: at }],
+    onSend: () => {}, onAcknowledge: () => {},
+    work: { kind: "loaded", value: [{ postRef: "OS-1", title: "Hydrovac operator", requiredRole: "driver", startsAt: new Date("2026-10-21T06:00:00Z"), place: "Hinton area", overtime: true, myResponse: "interested" }] },
+    selectedPost: null, onSelectPost: () => {}, card: { kind: "none" }, myResponse: null, pendingResponse: null, onRespond: () => {},
+    offerAnswer: { kind: "idle" }, onAnswerOffer: () => {}, queueSummary: { waiting: 1, refused: 0 }, onRetry: () => {},
+    ...o,
+  };
+}
+const boardCard = presentOpenWork(
+  { postRef: "OS-1", title: "Hydrovac operator", status: "open", requiredRole: "driver", requiredQualifications: ["H2S", "First Aid"], requiredEquipmentClass: "hydrovac",
+    location: "Hinton area", regionCode: "HINTON", startsAt: new Date("2026-10-21T06:00:00Z"), endsAt: new Date("2026-10-21T18:00:00Z"), estimatedHours: 12, overtime: true, priority: "callout" },
+  { verdict: "unknown", reasons: [{ code: "qualification_unknown", detail: "No First Aid on record — unknown is not satisfied" }], availability: "available", interestExpressed: true, readinessNotEvaluated: ["route restrictions"] },
+  { offerRef: "OFF-1", status: "offered", expiresAt: null },
+);
 
 afterEach(cleanup);
 
@@ -163,7 +194,92 @@ const peopleProps = (over: Partial<PeopleAccessViewProps> = {}): PeopleAccessVie
   ...over,
 });
 
+/* v23.31 — the commercial screens: customers, one contract, one rate sheet, in the states a person meets. */
+const a11yHistory = [{ id: 1, eventType: "customer_created", fromStatus: null, toStatus: "active", reason: null, actorUserId: 3, actorRole: "office", occurredAt: "2026-06-01T12:00:00Z", changesJson: '{"name":{"from":null,"to":"Bighorn Energy"}}' }];
+const a11yProfile = (o: Partial<CustomerProfile> = {}): CustomerProfile => ({
+  accountRef: "CUST-1", customerNumber: "CN-2026-000007", name: "Bighorn Energy", legalName: "Bighorn Energy Ltd.", tradeName: null, customerType: "producer_operator", status: "active", holdReason: null, province: "AB", archivedAt: null, paymentTermsDays: 45,
+  taxStatus: "taxable", gstNumber: "123456789RT0001", defaultCurrency: "CAD", creditLimitCents: 25_000_000, requiresPurchaseOrder: true, requiresAfe: false, requiredReferenceKinds: ["cost_centre"], billingFrequency: "per_job", notes: null,
+  billingAddress: { line1: "1 Main St", city: "Calgary", province: "AB", postalCode: "T2P 1A1" }, physicalAddress: null, country: "CA", rowVersion: 2, archiveReason: null, createdAt: "2026-06-01", updatedAt: "2026-06-02",
+  contacts: [{ contactRef: "CT-1", displayName: "Kyle", title: "Company man", company: "Consultants Inc", phone: "403-555-0100", mobile: null, email: null, status: "active", roles: [{ roleKey: "site_contact", isPrimary: true, status: "active" }] }],
+  contracts: [{ contractRef: "CTR-1", contractNumber: "MSA-2026-014", title: "Master service agreement", status: "active", effectiveFrom: "2026-06-01", effectiveTo: null, version: 1 }],
+  rateSheets: [{ rateSheetRef: "RSH-1", name: "2026 hydrovac", sheetNumber: "RSHT-2026-000001", status: "active", currentVersion: { versionRef: "RSV-1", version: 1, effectiveFrom: "2026-06-01", effectiveTo: null }, pending: 0 }],
+  purchaseOrders: [{ poRef: "PO-1", poNumber: "PO-4471", afeNumber: null, authorizedCents: 5_000_000, validFrom: "2026-06-01", validTo: null, status: "open" }],
+  jobs: [{ snapshotRef: "JCS-1", jobId: 42, capturedAt: "2026-06-15", contractRef: "CTR-1", rateSheetVersionRef: "RSV-1", poNumber: "PO-4471", job: { jobCode: "JOB-2026-000042", status: "dispatched", type: "Hydrovac", location: "LSD 4-12" } }],
+  ...o,
+});
+const customers = (o: Partial<CustomersViewProps> = {}): CustomersViewProps => ({
+  offline: false, filter: { q: "", status: "", customerType: "", includeArchived: false }, onFilter: () => {},
+  list: { kind: "loaded", data: [{ accountRef: "CUST-1", customerNumber: "CN-2026-000007", name: "Bighorn Energy", legalName: null, customerType: "producer_operator", status: "active", holdReason: null, province: "AB", archivedAt: null, paymentTermsDays: 45 }] },
+  selected: "CUST-1", onSelect: () => {}, profile: { kind: "loaded", data: a11yProfile() }, tab: "overview", onTab: () => {},
+  history: { kind: "loaded", data: a11yHistory }, documents: { kind: "loaded", data: [] }, canWrite: true, canArchive: true,
+  onCreate: () => {}, creating: false, financialEntityId: "12", onFinancialEntityId: () => {}, onHold: () => {}, onArchive: () => {}, onReactivate: () => {}, onContactCreate: () => {},
+  onOpenContract: () => {}, onOpenRateSheet: () => {}, onOpenJob: () => {}, ...o,
+});
+const a11yContract = (o: Partial<ContractDetail> = {}): ContractDetail => ({
+  contractRef: "CTR-1", contractNumber: "MSA-2026-014", title: "Master service agreement", contractType: "msa", status: "active", version: 1, effectiveFrom: "2026-06-01", effectiveTo: "2027-05-31", poRequirement: "required", requiredReferenceKinds: [], customerReferences: { msa: "MSA-2026-014" },
+  paymentTermsDays: 30, billingInstructions: "Attach the signed ticket", notes: null, renewalKind: "manual", renewalNoticeDays: 60, usedOperationallyAt: "2026-06-15", rowVersion: 3,
+  submittedByUserId: 3, submittedAt: "2026-06-01", approvedByUserId: 4, approvedAt: "2026-06-02", approvalNote: "signed copy in the vault", suspensionReason: null, terminationReason: null,
+  customer: { accountRef: "CUST-1", name: "Bighorn Energy", customerNumber: "CN-2026-000007" }, terms: null,
+  rateSheets: [{ rateSheetRef: "RSH-1", name: "2026 hydrovac", sheetNumber: "RSHT-2026-000001", status: "active" }], documents: [{ documentRef: "DOC-1", documentType: "msa", title: "Signed MSA", version: 1, status: "current", registeredAt: "2026-06-01" }],
+  jobs: [{ snapshotRef: "JCS-1", jobId: 42, status: "current", capturedAt: "2026-06-15", job: { jobCode: "JOB-2026-000042", status: "dispatched" } }], lineage: [], history: a11yHistory, renewal: { state: "in_term", daysRemaining: 240, noticeDue: "2027-04-01" }, ...o,
+});
+const contractProps = (o: Partial<ContractViewProps> = {}): ContractViewProps => ({ offline: false, contract: { kind: "loaded", data: a11yContract() }, canWrite: true, canApprove: true, canGovern: true, busy: false, onSubmit: () => {}, onDecide: () => {}, onStatus: () => {}, onSupersede: () => {}, onOpenCustomer: () => {}, onOpenRateSheet: () => {}, onOpenContract: () => {}, onOpenJob: () => {}, ...o });
+const a11ySheet = (o: Partial<RateSheetDetail> = {}): RateSheetDetail => ({
+  rateSheetRef: "RSH-1", name: "2026 hydrovac", sheetNumber: "RSHT-2026-000001", currency: "CAD", status: "active", notes: null, confidential: true, currentVersion: "RSV-1",
+  customer: { accountRef: "CUST-1", name: "Bighorn Energy", customerNumber: "CN-2026-000007" }, contract: { contractRef: "CTR-1", contractNumber: "MSA-2026-014", title: "MSA", status: "active" },
+  versions: [
+    { versionRef: "RSV-2", version: 2, status: "draft", effectiveFrom: "2026-07-01", effectiveTo: null, contentHash: null, notes: null, submittedByUserId: null, approvedByUserId: null, approvedAt: null, rejectionReason: null, usedOperationallyAt: null, rowVersion: 1, jobs: [], lines: [{ definitionRef: "CHG-3", lineNo: 1, serviceCode: "hydrovac_hour", lineKind: "hourly_equipment", label: "Hydrovac truck", pricingMethod: "per_unit", unit: "hour", measurementBasis: "any", conditionKey: null, applicability: [], approvalStatus: "proposed", version: 1, sourceClause: null, effectiveFrom: "2026-07-01", effectiveTo: null, rateMillis: 215_000, flatCents: null, basisPoints: null, multiplierMillis: null, minimumQuantityMillis: 4000, minimumChargeCents: null, billingIncrementMillis: 250, roundingMode: "nearest", currency: "CAD" }] },
+    { versionRef: "RSV-1", version: 1, status: "approved", effectiveFrom: "2026-06-01", effectiveTo: null, contentHash: "a".repeat(64), notes: null, submittedByUserId: 3, approvedByUserId: 4, approvedAt: "2026-06-02", rejectionReason: null, usedOperationallyAt: "2026-06-15", rowVersion: 3, jobs: [{ snapshotRef: "JCS-1", jobId: 42, status: "current", capturedAt: "2026-06-15", job: { jobCode: "JOB-2026-000042" } }], lines: [
+      { definitionRef: "CHG-1", lineNo: 1, serviceCode: "hydrovac_hour", lineKind: "hourly_equipment", label: "Hydrovac truck", pricingMethod: "per_unit", unit: "hour", measurementBasis: "any", conditionKey: null, applicability: [], approvalStatus: "approved", version: 1, sourceClause: "§4.1", effectiveFrom: "2026-06-01", effectiveTo: null, rateMillis: 185_000, flatCents: null, basisPoints: null, multiplierMillis: null, minimumQuantityMillis: 4000, minimumChargeCents: null, billingIncrementMillis: 250, roundingMode: "nearest", currency: "CAD" },
+      { definitionRef: "CHG-2", lineNo: 2, serviceCode: "hydrovac_hour", lineKind: "night_shift", label: "Night shift", pricingMethod: "per_unit", unit: "hour", measurementBasis: "any", conditionKey: null, applicability: [{ kind: "shift", op: "eq", value: "night" }], approvalStatus: "approved", version: 1, sourceClause: null, effectiveFrom: "2026-06-01", effectiveTo: null, rateMillis: 215_000, flatCents: null, basisPoints: null, multiplierMillis: null, minimumQuantityMillis: null, minimumChargeCents: null, billingIncrementMillis: null, roundingMode: "nearest", currency: "CAD" },
+    ] },
+  ],
+  documents: [], history: a11yHistory, ...o,
+});
+const withheld = (): RateSheetDetail => { const s = a11ySheet({ confidential: false }); return { ...s, versions: s.versions.map(v => ({ ...v, lines: v.lines.map(({ rateMillis: _r, flatCents: _f, basisPoints: _b, multiplierMillis: _m, minimumQuantityMillis: _q, minimumChargeCents: _c, billingIncrementMillis: _i, roundingMode: _o, currency: _cu, ...rest }) => rest) })) }; };
+const sheetProps = (o: Partial<RateSheetViewProps> = {}): RateSheetViewProps => ({ offline: false, sheet: { kind: "loaded", data: a11ySheet() }, selectedVersion: null, onSelectVersion: () => {}, canPropose: true, canApprove: true, busy: false, onVersionCreate: () => {}, onLineAdd: () => {}, onLineRemove: () => {}, onSubmit: () => {}, onDecide: () => {}, onOpenCustomer: () => {}, onOpenContract: () => {}, onOpenJob: () => {}, ...o });
+
+/** P10.5 — the Marketplace at every tab, as a bidder and as the client. */
+const marketplace = (tab: MarketplaceViewProps["tab"], role: "bidder" | "client" = "bidder"): MarketplaceViewProps => {
+  const posting = { postingRef: "MKT-1", title: "Produced water haul", workType: "FLUID_HAULING", operatingArea: "Fox Creek", pickupLocation: "Fox Creek, AB", destination: "Disposal XYZ", unitsRequired: 4, equipmentType: "Tri-drive vac", requestedStart: "2026-10-24T07:00:00Z", biddingClosesAt: "2026-10-22T18:00:00Z", state: (role === "client" ? "bidding_closed" : "bidding") as "bidding" | "bidding_closed", visibility: "sealed" as const, distribution: "invite_only" as const, biddingWindow: { open: true as const, closesAt: "2026-10-22T18:00:00Z", remainingMs: 3_600_000 }, isClient: role === "client", version: 1, clientOrgRef: "ORG-CLIENT" };
+  const readiness = { verdict: "blocked" as const, dependencyFingerprint: "MR-" + "a".repeat(64), checks: [{ check: "organization", result: "PASS" as const, blocking: false, detail: "Active." }, { check: "insurance", result: "BLOCK" as const, blocking: true, detail: "Policy limit below the minimum." }, { check: "equipment", result: "WARN" as const, blocking: false, detail: "3 of 4." }, { check: "worker_qualifications", result: "UNKNOWN" as const, blocking: true, detail: "No linked worker." }], notEvaluated: [{ capability: "hos", decidedBy: "dispatch gate at assignment" }] };
+  const myBid = { bidRef: "BID-1", posting: { postingRef: "MKT-1", title: "Produced water haul", state: "bidding" as const }, state: "draft" as const, version: 1, revisions: [{ revisionNumber: 1, submittedAt: "2026-10-01T12:00:00Z", summary: "CA$21,000.00 fixed", comparableTotalCents: 2_100_000, readinessVerdict: "submittable" }], currentReadiness: readiness, readinessChangedSinceSubmission: true };
+  return {
+    tab, onTab: () => {}, busy: false,
+    postings: [posting, { ...posting, postingRef: "MKT-2", title: "Gravel haul", state: "awarded" as const, isClient: true }], selectedRef: "MKT-1", onSelect: () => {},
+    detail: { ...posting, description: "600 m³ produced water.", requirements: { workerQualificationCodes: ["H2S_ALIVE", "TDG_ROAD"], organizationDocTypes: ["wcb_clearance"], tdgRequired: true, insurance: { coverageType: "general_liability", minimumLimitCents: 500_000_000, additionalInsuredRequired: false }, equipmentClasses: ["TRI_DRIVE_VAC"], jurisdiction: "CA-AB", clientSpecific: ["Site orientation"] }, liveBidCount: 2, openBidRange: null, award: role === "client" ? { awardRef: "AWD-1", contractorOrgRef: "ORG-PRAIRIE", state: "awarded", comparableTotalCents: 1_940_000, currency: "CAD", rationale: "Four units on the date." } : null, invitations: [] },
+    clarifications: [{ clarificationRef: "CLQ-1", kind: "question" as const, status: (role === "client" ? "open" : "published") as "open" | "published", askerOrgRef: role === "client" ? "ORG-PRAIRIE" : null, question: "Is disposal included?", answer: role === "client" ? null : "Billed separately.", mine: false }, { clarificationRef: "CLQ-2", kind: "question" as const, status: "answered" as const, askerOrgRef: "ORG-ABC", question: "Tri-drive mandatory?", answer: "Yes.", mine: false }],
+    onAsk: () => {}, onAnswer: () => {}, onPublishClarification: () => {}, onNotice: () => {},
+    onPublish: () => {}, onOpenBidding: () => {}, onCloseBidding: () => {}, onCancel: () => {},
+    clientBids: role === "client" ? [{ bidRef: "BID-A", bidderOrgRef: "ORG-PRAIRIE", state: "submitted" as const, revisionCount: 2, pricing: { visible: true as const, summary: "CA$19,400.00 fixed", comparableTotalCents: 1_940_000 }, submissionReadiness: { eligibility: "eligible" as const, checks: [{ check: "insurance", result: "PASS" as const }], blockerCount: 0, warningCount: 0 }, currentReadiness: { eligibility: "not_currently_eligible" as const, checks: [{ check: "insurance", result: "BLOCK" as const }], blockerCount: 1, warningCount: 0 }, readinessChangedSinceSubmission: true, unitsOffered: 4 }, { bidRef: "BID-B", bidderOrgRef: "ORG-ABC", state: "shortlisted" as const, revisionCount: 1, pricing: { visible: false as const, reason: "sealed" }, submissionReadiness: null, currentReadiness: { eligibility: "eligible_with_warnings" as const, checks: [{ check: "equipment", result: "WARN" as const }], blockerCount: 0, warningCount: 1 }, readinessChangedSinceSubmission: false, unitsOffered: 3 }] : [],
+    onShortlist: () => {}, onAward: () => {}, onIssueContract: () => {}, onNewPosting: () => {},
+    readiness: role === "bidder" ? readiness : null, myBidOnSelected: role === "bidder" ? myBid : null, onSaveDraft: () => {}, onSubmit: () => {}, onWithdraw: () => {},
+    myBids: [myBid, { ...myBid, bidRef: "BID-9", state: "rejected" as const }],
+    contracts: [{ contractRef: "CON-1", postingTitle: null, clientOrgRef: "ORG-CLIENT", contractorOrgRef: "ORG-ME", isClient: role === "client", isContractor: role === "bidder", state: "issued" as const, jobCode: "JOB-X", chainNumber: "JOB-X-C01", dispatchPostingNumber: null }, { contractRef: "CON-2", postingTitle: null, clientOrgRef: "ORG-CLIENT", contractorOrgRef: "ORG-ME", isClient: false, isContractor: true, state: "dispatched" as const, jobCode: "JOB-Y", chainNumber: "JOB-Y-C01", dispatchPostingNumber: "POST-1" }],
+    onDispatch: () => {},
+  };
+};
+
 const surfaces = [
+  { name: "customers — overview", render: () => render(<CustomersView {...customers()} />) },
+  { name: "customers — contacts, with the add form", render: () => render(<CustomersView {...customers({ tab: "contacts" })} />) },
+  { name: "customers — contracts and rate sheets", render: () => render(<CustomersView {...customers({ tab: "rate_sheets" })} />) },
+  { name: "customers — jobs", render: () => render(<CustomersView {...customers({ tab: "jobs" })} />) },
+  { name: "customers — billing settings and governance", render: () => render(<CustomersView {...customers({ tab: "billing" })} />) },
+  { name: "customers — audit history", render: () => render(<CustomersView {...customers({ tab: "history" })} />) },
+  { name: "customers — on hold, offline", render: () => render(<CustomersView {...customers({ offline: true, profile: { kind: "loaded", data: a11yProfile({ status: "on_hold", holdReason: "90 days overdue" }) } })} />) },
+  { name: "customers — archived", render: () => render(<CustomersView {...customers({ tab: "billing", profile: { kind: "loaded", data: a11yProfile({ status: "inactive", archivedAt: "2026-08-01", archiveReason: "ceased trading" }) } })} />) },
+  { name: "customers — empty list, nothing selected", render: () => render(<CustomersView {...customers({ selected: null, list: { kind: "empty", note: "No customer matches." } })} />) },
+  { name: "customers — read refused", render: () => render(<CustomersView {...customers({ list: { kind: "unauthorized" }, profile: { kind: "unauthorized" } })} />) },
+  { name: "customers — read failed", render: () => render(<CustomersView {...customers({ list: { kind: "failed", message: "Database unavailable" }, profile: { kind: "loading" } })} />) },
+  { name: "contract — active, frozen by a job", render: () => render(<ContractView {...contractProps()} />) },
+  { name: "contract — awaiting approval", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "pending_approval", usedOperationallyAt: null, approvedAt: null, approvedByUserId: null, documents: [], jobs: [], rateSheets: [] }) } })} />) },
+  { name: "contract — suspended", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "suspended", suspensionReason: "insurance lapsed" }) } })} />) },
+  { name: "contract — read failed", render: () => render(<ContractView {...contractProps({ contract: { kind: "failed", message: "Database unavailable" } })} />) },
+  { name: "rate sheet — a draft version with the line form", render: () => render(<RateSheetView {...sheetProps({ selectedVersion: "RSV-2" })} />) },
+  { name: "rate sheet — the approved version, frozen by a job", render: () => render(<RateSheetView {...sheetProps({ selectedVersion: "RSV-1" })} />) },
+  { name: "rate sheet — prices withheld", render: () => render(<RateSheetView {...sheetProps({ sheet: { kind: "loaded", data: withheld() }, canPropose: false, canApprove: false })} />) },
+  { name: "rate sheet — loading, offline", render: () => render(<RateSheetView {...sheetProps({ offline: true, sheet: { kind: "loading" } })} />) },
   { name: "disposal finder", render: () => render(<DisposalFinderView {...finder()} />) },
   { name: "dispatch readiness — blocked", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked)} />) },
   { name: "dispatch readiness — query failed", render: () => render(<DispatchReadinessView {...readinessPanel({ kind: "failed", message: "Database unavailable" })} />) },
@@ -179,13 +295,20 @@ const surfaces = [
   { name: "commercial office — documents", render: () => render(<CommercialOfficeView {...office("documents")} />) },
   { name: "commercial office — disposal", render: () => render(<CommercialOfficeView {...office("disposal")} />) },
   { name: "commercial office — month close", render: () => render(<CommercialOfficeView {...office("month_close")} />) },
+  { name: "marketplace — board as a bidder", render: () => render(<MarketplaceView {...marketplace("board")} />) },
+  { name: "marketplace — board as the client", render: () => render(<MarketplaceView {...marketplace("board", "client")} />) },
+  { name: "marketplace — my bids", render: () => render(<MarketplaceView {...marketplace("bids")} />) },
+  { name: "marketplace — invitations", render: () => render(<MarketplaceView {...marketplace("invitations")} />) },
+  { name: "marketplace — awards", render: () => render(<MarketplaceView {...marketplace("awards")} />) },
+  { name: "marketplace — contracts", render: () => render(<MarketplaceView {...marketplace("contracts")} />) },
+  { name: "marketplace — completed", render: () => render(<MarketplaceView {...marketplace("completed")} />) },
   { name: "showcase panel — records", render: () => render(<SourcedPanel title="Saved decisions" source={fromQuery("x.list", [{ id: 1 }])}><p>body</p></SourcedPanel>) },
   { name: "widget board", render: () => render(<WidgetBoard name="Yard mornings" seeded={false} deviceClass="desktop" tiles={a11yTiles} />) },
   { name: "widget tile — blocked", render: () => render(<WidgetTileShell title="Unit Readiness" variant="status" payload={blocked([{ code: "A", detail: "Annual inspection expired" }])} />) },
   { name: "widget tile — unknown", render: () => render(<WidgetTileShell title="Hours Remaining" variant="kpi" payload={unknown("no verified duty record loaded")} />) },
   { name: "add-widget picker", render: () => render(<AddWidgetPicker offers={listOfferable(A11Y_DRIVER)} alreadyAdded={[]} onAdd={() => {}} />) },
   { name: "showcase panel — demonstration", render: () => render(<SourcedPanel title="Route alternatives" source={demonstration("no routing engine result is read on this page")}><p>body</p></SourcedPanel>) },
-  // v23.26 — the screens a person meets before anything else. A driver signs in
+  // v23.31 — the screens a person meets before anything else. A driver signs in
   // on a phone in a cab and a mechanic on a shop tablet with wet hands, so these
   // are the last surfaces in the product that may fail a contrast or a name-role
   // rule.
@@ -205,6 +328,17 @@ const surfaces = [
   { name: "people & access — former", render: () => render(<PeopleAccessView {...peopleProps({ section: "former" })} />) },
   { name: "people & access — person detail", render: () => render(<PeopleAccessView {...peopleProps({ selected: { person: PERSON, workspaceOptions: [{ key: "field_workforce", label: "Field Workforce" }] } })} />) },
   { name: "people & access — refusal", render: () => render(<PeopleAccessView {...peopleProps({ error: "This is the last management access in ABC Transport." })} />) },
+
+  // 0205/0206 — the Board, read in a cab: three states, the alert regions included.
+  { name: "board — offline conversation with a queued message and a bulletin to acknowledge", render: () => render(<BoardPanelView {...board()} />) },
+  { name: "board — a write the device refused and conversations that failed to load", render: () => render(<BoardPanelView {...board({ online: true, writeNotice: "Not signed in to an organization on this device — nothing was kept", channels: { kind: "failed", message: "Network down" }, visibleChannels: [] })} />) },
+  { name: "board — open-work card with an offer", render: () => render(<BoardPanelView {...board({ online: true, tab: "open_work", selectedPost: "OS-1", card: { kind: "loaded", value: boardCard }, pendingResponse: { response: "interested", state: "queued", lastError: null } })} />) },
+  // The Records & File Manager: folders, list and inspector together, then the states that only
+  // exist when something is refused or missing — an alert must be reachable in each.
+  { name: "records — list and inspector", render: () => render(<FileManagerView {...fileManagerProps()} />) },
+  { name: "records — nothing selected, empty folder", render: () => render(<FileManagerView {...fileManagerProps({ folder: "billing", selectedId: null, detail: { kind: "none" }, list: { kind: "loaded", rows: [], counts: fileCounts, truncated: true, reach: { categories: [], own: true, canVerify: false } } })} />) },
+  { name: "records — integrity failure and withheld history", render: () => render(<FileManagerView {...fileManagerProps({ notice: { tone: "error", text: "File storage is not reachable from this server" }, detail: { kind: "loaded", detail: fileDetail({ lifecycle: "integrity_failed", accessHistory: null, legalHold: { active: true, holds: [{ holdNumber: "LH-2201", matterRef: "MAT-221", status: "active", placedAt: new Date("2026-09-12T00:00:00Z"), releasedAt: null }] } }) } })} />) },
+  { name: "records — list failed, record refused", render: () => render(<FileManagerView {...fileManagerProps({ list: { kind: "failed", message: "Database unavailable" }, detail: { kind: "failed", message: "Record 1 not found" } })} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {

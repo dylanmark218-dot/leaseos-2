@@ -87,7 +87,7 @@ and each layer is tested on its own.
 
 Unknown is not approved. A row that can't establish tenant, approval or provenance is simply absent,
 and "absent", "foreign", "not permitted" and "not approved" look alike. There are no legacy-unowned
-entries: `tenantId` is NOT NULL (0214).
+entries: `tenantId` is NOT NULL (0246).
 
 ## 5. Relevance and limits
 

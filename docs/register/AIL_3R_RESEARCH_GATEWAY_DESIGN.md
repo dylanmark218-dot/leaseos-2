@@ -216,11 +216,12 @@ exist yet rather than as capped"). Do not invent a target to make the pipeline l
 A research gateway fetches URLs the model chose, from the server. That is a **server-side request
 forgery** surface: internal addresses, cloud metadata endpoints, localhost services.
 
-**Pre-existing, found here, not fixed:** `facilityDirectory.arcgisInspect`,
-`arcgisImportFeatures` and `arcgisImportFromLayer` (`server/facilityDirectoryRouter.ts`) fetch a
-**caller-supplied URL** server-side with no host allowlist and no private-address check. They are
-gated by `facility.directory.review`, so only an authenticated reviewer can reach them, but the
-pattern must not be copied.
+**Found here; since fixed on `main`:** `facilityDirectory.arcgisInspect`, `arcgisImportFeatures` and
+`arcgisImportFromLayer` (`server/facilityDirectoryRouter.ts`) fetched a caller-supplied URL server-side
+with no private-address check when this was written (2026-09-24). They now fetch through
+`server/_core/egressGuard.ts` (#23), and webhook delivery does too (#66). The guard is the lower-level
+boundary the gateway rules below build on; a host allowlist above it remains a separate decision. The
+research gateway itself, and the owner's SEC-OUTBOUND-1 checkpoint for it, are not affected by this note.
 
 **Gateway egress rules (proposed):**
 - `https` only;

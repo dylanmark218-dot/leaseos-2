@@ -9,8 +9,10 @@
 
 import { and, desc, eq, gte, inArray, isNotNull, isNull, like, lte, or, sql } from "drizzle-orm";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
-import { anchoredScope, getDb, jobInScope, orgScopeWhere, ownershipScopeWhere, tripInScope, unitInScope, type TenantScope } from "./db";
-import { bookOrgWhere, ownedEntityWhere, type FinanceScope } from "./_core/entityScope";
+import { anchoredScope, complianceDocumentScopeWhere, getDb, jobInScope, jobScopeSubquery, orgScopeWhere, ownershipScopeWhere, tripInScope, tripScopeSubquery, unitInScope, type TenantScope } from "./db";
+import { projectComplianceDocument } from "./_core/complianceProjection";
+import { bookOrgWhere, entityIdsInScope, ownedEntityWhere, type FinanceScope } from "./_core/entityScope";
+import { jobKeyedWhere, unitKeyedWhere, userKeyedWhere } from "./financeScope";
 import { credentialOwner, ownedBy, ownerOf } from "./exceptionScope";
 import {
   assistantCommitReceipts, assistantProposals, assistantQuestions, calibrationEvents, carrierProfileReviews,
@@ -22,6 +24,7 @@ import type { ExceptionSources } from "./_core/exceptionCentre";
 import { complianceRequirementValidity } from "./_core/complianceDocumentValidity";
 import { loadUngatedAssignments } from "./dispatchEnforcementService";
 import { loadFuelLineFindings } from "./periodCloseService";
+import { loadIntegrationHubExceptions } from "./integrationHubService";
 
 const DAY = 86_400_000;
 
@@ -52,7 +55,7 @@ export const purchaseRequestInScope = (scope: TenantScope) => ownedBy(scope, [ow
   [purchaseAuthorizations.unitId, ownerOf.unit(purchaseAuthorizations.unitId)],
   [purchaseAuthorizations.jobId, ownerOf.job(purchaseAuthorizations.jobId)],
 ]);
-/** A pending question is its proposal's (0210 proved owner). A question on an unresolved proposal is nobody's. */
+/** A pending question is its proposal's (0245 proved owner). A question on an unresolved proposal is nobody's. */
 export const questionInScope = (scope: TenantScope) => ownedBy(scope, [ownerOf.proposal(assistantQuestions.proposalId)]);
 /**
  * A sync conflict is the device's that uploaded it (stamped at enrolment); the package it came in, if
@@ -105,15 +108,16 @@ async function loadFacilityDirectoryExceptions(db: Awaited<ReturnType<typeof get
 }
 
 /**
- * TEN-EXC-1 — every source is read inside the caller's organization, in the query itself.
+ * Every source the Exception Centre reads, inside the caller's organization, in the query itself.
  *
- * `scope` is required: there is no unscoped Exception Centre. Each source's owner comes from its own
- * links (`exceptionScope.ts`); a row whose owner cannot be resolved, or whose links name two
- * organizations, is shown to nobody. The ownership rule per source is recorded in
- * docs/register/TEN_EXC_1_EXCEPTION_CENTRE_TENANCY.md. Which of these a person may act on is still
- * decided afterwards by `visibleTo` — scope says whose record it is, authorization says who may see it.
+ * SEC-1 (main) made the scope required and gave each source its chain; TEN-EXC-1 (this branch, owner-approved)
+ * fixed each source's ownership rule: every link a row carries must agree, and a row whose owner cannot be
+ * resolved (dangling link, unstamped device, unresolved proposal, person in two organizations) is shown to
+ * nobody. The rules are in `exceptionScope.ts` and docs/register/TEN_EXC_1_EXCEPTION_CENTRE_TENANCY.md. Which
+ * of these a person may act on is still decided afterwards by `visibleTo`.
  */
-export async function loadExceptionSources(now: Date, scope: TenantScope): Promise<ExceptionSources> {
+export async function loadExceptionSources(fs: FinanceScope, now = new Date()): Promise<ExceptionSources> {
+  const scope: TenantScope = fs;
   const db = await getDb();
   const empty: ExceptionSources = {
     now, criticalDefects: [], roadsideOpen: [], vendorBills: [], purchaseRequests: [], credentialsAwaitingVerification: [], credentialVerdicts: [], aiProposals: [], aiQuestions: [],
@@ -133,12 +137,14 @@ export async function loadExceptionSources(now: Date, scope: TenantScope): Promi
       .from(vendorBills).leftJoin(vendors, eq(vendors.id, vendorBills.vendorId))
       .where(and(inArray(vendorBills.status, ["needs_coding", "needs_approval", "missing_receipt", "mismatch", "duplicate_suspected"]), vendorBillInScope(scope))).limit(500),
     db.select().from(purchaseAuthorizations).where(and(eq(purchaseAuthorizations.status, "requested"), purchaseRequestInScope(scope))).limit(500),
-    db.select({ id: complianceDocuments.id, ownerType: complianceDocuments.ownerType, ownerId: complianceDocuments.ownerId, docType: complianceDocuments.docType, title: complianceDocuments.title, expiresAt: complianceDocuments.expiresAt, verificationStatus: complianceDocuments.verificationStatus, pendingReview: sql<boolean>`${complianceDocuments.verificationStatus} = 'needs_review'`.mapWith(Boolean) })
+    db.select({ id: complianceDocuments.id, ownerType: complianceDocuments.ownerType, ownerId: complianceDocuments.ownerId, docType: complianceDocuments.docType, title: complianceDocuments.title, privateDetail: complianceDocuments.privateDetail, expiresAt: complianceDocuments.expiresAt, pendingReview: sql<boolean>`${complianceDocuments.verificationStatus} = 'needs_review'`.mapWith(Boolean) })
       .from(complianceDocuments)
       .where(and(
         or(eq(complianceDocuments.verificationStatus, "needs_review"), and(lte(complianceDocuments.expiresAt, horizon), eq(complianceDocuments.verificationStatus, "verified"))),
         ownedBy(scope, [credentialOwner(complianceDocuments.ownerType, complianceDocuments.ownerId, now)]),
-      )).limit(2000),
+      )).limit(2000)
+      // A credential awaiting review is listed by title; a private one's title is its content (complianceProjection.ts).
+      .then(rows => rows.map(projectComplianceDocument)),
     db.select({ proposalId: assistantProposals.proposalId, formKey: assistantProposals.formKey, title: assistantProposals.title, createdAt: assistantProposals.createdAt, commitState: assistantProposals.commitState })
       .from(assistantProposals).where(and(eq(assistantProposals.commitState, "awaiting_readback"), eq(assistantProposals.tenantId, scope.tenantId))).limit(500),
     db.select({ askedToUserId: assistantQuestions.askedToUserId, count: sql<number>`count(*)`, oldest: sql<Date | null>`min(${assistantQuestions.createdAt})` })
@@ -178,7 +184,8 @@ export async function loadExceptionSources(now: Date, scope: TenantScope): Promi
   const history: (typeof complianceDocuments.$inferSelect)[] = [];
   for (let i = 0; i < owners.length; i += 200) {
     const chunk = owners.slice(i, i + 200);
-    history.push(...await db.select().from(complianceDocuments).where(or(...chunk.map(o => and(eq(complianceDocuments.ownerType, o.ownerType as never), eq(complianceDocuments.ownerId, o.ownerId))))));
+    // SEC-1: projected before the verdict is built — the verdict names its document, and the exception centre returns that name.
+    history.push(...(await db.select().from(complianceDocuments).where(or(...chunk.map(o => and(eq(complianceDocuments.ownerType, o.ownerType as never), eq(complianceDocuments.ownerId, o.ownerId)))))).map(projectComplianceDocument));
   }
   const credentialVerdicts = Array.from(flagged.values()).map(f => {
     const rows = history.filter(h => h.ownerType === f.ownerType && h.ownerId === f.ownerId && h.docType === f.docType);
@@ -214,6 +221,7 @@ export async function loadExceptionSources(now: Date, scope: TenantScope): Promi
     inspectorRequests: inspector.map(r => ({ requestRef: r.requestRef, issuingAuthority: r.issuingAuthority, dueAt: r.dueAt, state: r.state, irrecoverable: !!r.irrecoverable })),
     securityIncidents: await loadOpenSecurityIncidents(db, scope),
     facilityDirectory: await loadFacilityDirectoryExceptions(db),
+    integrationHub: await loadIntegrationHubExceptions(db, { now }),
     criticalDefects: defects.map(d => ({ id: d.id, unitId: d.unitId, unitNumber: d.unitNumber ?? null, title: d.title, reportedAt: d.reportedAt, status: d.status })),
     roadsideOpen: roadside.map(r => ({ id: r.id, eventRef: r.eventRef, unitNumber: r.unitNumber ?? null, eventType: r.eventType, occurredAt: r.occurredAt, vendorAssigned: r.assignedVendorId != null })),
     vendorBills: bills.map(b => ({ id: b.id, billRef: b.billRef, vendorName: b.vendorName ?? null, total: b.totalCents / 100, status: b.status, matchOutcome: b.matchOutcome, receivedAt: b.receivedAt, dueAt: b.dueAt })),

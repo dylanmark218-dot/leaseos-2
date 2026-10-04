@@ -1,9 +1,9 @@
--- 0214 — AIL-1B: company intelligence as governed organization records.
+-- 0246 — AIL-1B: company intelligence as governed organization records.
 --
--- Slot: on 2026-10-01 the remote branches hold every number from 0180 to 0213 except 0190 and 0204.
--- Those two are gaps inside another branch's own run (0189→0191, 0203→0205), so they are treated as
--- held. 0214 is the first number past every claim. docs/architecture/MIGRATION_COLLISION_REGISTER.md
--- records it.
+-- Slot: written as 0214 on 2026-10-01; renumbered to 0246 on merging main on 2026-10-04, when main held
+-- 0214 (Sign & Attest) and the remotes claimed through 0244. It follows this branch's 0245 and is the
+-- first number free after it on main and on every remote branch.
+-- docs/architecture/MIGRATION_COLLISION_REGISTER.md records it. The SQL below is unchanged.
 --
 -- What a company "knows" (its terminology and shorthand, SOP knowledge, facility and customer
 -- conventions, approved preferences, known gaps and verified corrections) is a record here, never
