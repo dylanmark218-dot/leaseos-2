@@ -6,8 +6,8 @@
  * number back with it, and a void stays on the ledger. Uniqueness is per number scope (the organization), so two
  * organizations may both issue INV-2026-000001.
  *
- * Records numbered before 0233 came from the shared 'default' series. A freshly minted organization number that a
- * pre-0233 record in the same organization's books already carries is VOIDED on the ledger (duplicate_issue, with
+ * Records numbered before 0245 came from the shared 'default' series. A freshly minted organization number that a
+ * pre-0245 record in the same organization's books already carries is VOIDED on the ledger (duplicate_issue, with
  * the reason) and the next one taken — within one organization a number always names one record.
  */
 import { TRPCError } from "@trpc/server";
@@ -59,7 +59,7 @@ export async function voidBoundNumber(tx: Tx, args: { numberScope: string; alloc
 
 /**
  * The approval ledger (commercialApprovals) is keyed globally on (subjectType, subjectRef). A per-organization
- * number is therefore qualified by its scope there; a pre-0233 ('default') number keeps its bare ref, so the
+ * number is therefore qualified by its scope there; a pre-0245 ('default') number keeps its bare ref, so the
  * ledger rows already written for it still match.
  */
 export function ledgerSubjectRef(ref: string, numberScope: string): string {

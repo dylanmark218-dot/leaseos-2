@@ -27,6 +27,7 @@ import CommercialOffice from "./pages/CommercialOffice";
 import Customers from "./pages/Customers";
 import Contract from "./pages/Contract";
 import RateSheet from "./pages/RateSheet";
+import Marketplace from "./pages/Marketplace";
 import BillingDashboard from "./pages/BillingDashboard";
 import BillingJob from "./pages/BillingJob";
 import Invoice from "./pages/Invoice";
@@ -128,6 +129,7 @@ function Router() {
       <Route path="/customers/:accountRef">{(p: { accountRef: string }) => <DashboardRoute><Customers accountRef={p.accountRef} /></DashboardRoute>}</Route>
       <Route path="/contracts/:contractRef">{(p: { contractRef: string }) => <DashboardRoute><Contract contractRef={p.contractRef} /></DashboardRoute>}</Route>
       <Route path="/rate-sheets/:rateSheetRef">{(p: { rateSheetRef: string }) => <DashboardRoute><RateSheet rateSheetRef={p.rateSheetRef} /></DashboardRoute>}</Route>
+      <Route path="/marketplace" component={() => <DashboardRoute><Marketplace /></DashboardRoute>} />
       {/* v23.32 — billing, invoicing and receivables */}
       <Route path="/billing" component={() => <DashboardRoute><BillingDashboard /></DashboardRoute>} />
       <Route path="/billing/jobs/:jobId">{(p: { jobId: string }) => <DashboardRoute><BillingJob jobId={Number(p.jobId)} /></DashboardRoute>}</Route>

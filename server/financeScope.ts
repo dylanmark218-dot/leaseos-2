@@ -44,9 +44,9 @@ export { requireOwnedEntity };
 
 // ── AR ────────────────────────────────────────────────────────────────────────────────────────────
 /**
- * 0233 — invoice and credit numbers are unique per ORGANIZATION (each mints its own series), so a number is looked
+ * 0245 — invoice and credit numbers are unique per ORGANIZATION (each mints its own series), so a number is looked
  * up among the caller's books, never globally: another organization's INV-2026-000001 is not found, and a number
- * that names two records in the caller's own books (only possible for pre-0233 data) is refused, not guessed.
+ * that names two records in the caller's own books (only possible for pre-0245 data) is refused, not guessed.
  */
 async function oneInBooks<T extends { financialEntityId: number | null }>(rows: T[], fs: FinanceScope, what: string): Promise<T> {
   const mine = rows.filter(r => ownsEntity(fs, r.financialEntityId));
@@ -79,7 +79,7 @@ export async function disputeCaseInScope(db: Db, fs: FinanceScope, caseNumber: s
   const c = (await db.select().from(disputeCases).where(eq(disputeCases.caseNumber, caseNumber)).limit(1))[0];
   if (!c) throw notFound("Dispute case");
   // A case that names no invoice has no book to prove; it is nobody's through this path.
-  // 0233 — a case names its invoice by id and carries its book; an older case is proved through its number, in the caller's books.
+  // 0245 — a case names its invoice by id and carries its book; an older case is proved through its number, in the caller's books.
   if (c.financialEntityId != null || c.invoiceId != null) {
     const inv = c.invoiceId != null ? (await db.select({ financialEntityId: invoices.financialEntityId }).from(invoices).where(eq(invoices.id, c.invoiceId)).limit(1))[0] : undefined;
     if (!ownsEntity(fs, c.financialEntityId ?? inv?.financialEntityId)) throw notFound("Dispute case");

@@ -152,7 +152,7 @@ export const arRouter = router({
         const p = (await tx.select().from(customerPayments).where(eq(customerPayments.paymentRef, input.paymentRef)).for("update").limit(1))[0];
         if (!p || !ownsEntity(ctx.money, p.financialEntityId)) throw new TRPCError({ code: "NOT_FOUND", message: "Payment not found" });
         if (p.status === "reversed") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Payment was reversed" });
-        // v23.32 — numbers are per organization (0233): the invoice is looked up among the caller's books only.
+        // v23.32 — numbers are per organization (0245): the invoice is looked up among the caller's books only.
         const i = ctx.money.entityIds.length ? (await tx.select().from(invoices).where(and(eq(invoices.invoiceNumber, input.invoiceNumber), inArray(invoices.financialEntityId, ctx.money.entityIds))).for("update").limit(1))[0] : undefined;
         if (!i || !ownsEntity(ctx.money, i.financialEntityId)) throw new TRPCError({ code: "NOT_FOUND", message: "Invoice not found" });
         // An invoice that predates customer accounts takes the payment's account on first application — same entity, same name — and keeps it.

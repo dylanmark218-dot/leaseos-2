@@ -4,7 +4,7 @@
 |---|---|---|
 | Dependency SHA | — | **`9895188`** (current `main`: #132, two test-isolation fixes, over `9ec123a`, #99, which carries the commercial checkpoint #98 `b35bac4`) |
 | Release | v23.31 | **v23.32** — `LEASEOS_RELEASE` read `v23.31` at the dependency SHA (set by the previous numbered checkpoint, B23.3); this checkpoint increments it by one. Payroll P1/P2 and the Safety Program Builder did not move it. |
-| Migration | head `0228` | **`0233_billing_invoicing_ar.sql`** (first slot free on main and all 133 refs; see the register) |
+| Migration | head `0241` | **`0245_billing_invoicing_ar.sql`** (first slot free on main and all 151 refs; see the register) |
 | Tables | 479 | **484** (+5: `billingWorkspaces`, `billableCharges`, `invoiceJobLinks`, `invoiceAdjustments`, `accountingSyncRecords`) |
 | `billing.*` procedures | 0 | **38**, every one `moneyScoped(roleProcedure(…))` |
 | Migrations applied | 205 | **206** |
@@ -44,9 +44,11 @@ table is created (`billingBoundary.test.ts` reads the migration and fails if one
 ## 3. Collision scan
 
 Before the commit, `origin/main` and all 133 remote refs were scanned (`docs/architecture/MIGRATION_COLLISION_REGISTER.md`,
-"Claim: 0233"). `0228` was drafted when it was free everywhere; before commit `main` took `0228` (#99), payroll P3 also
-holds `0228`, the integration hub holds `0229–0232`. **0233** is the first number free everywhere. `migrationSlots.test.ts`
-pins the head at `0233`. No file of another branch was touched.
+"Claim: 0245"). Drafted as `0228`, committed as `0233`; before it merged, `main` took `0228` (safety builder),
+`0229–0232` (integration hub), `0233` (external source registry) and `0236–0241`, and open branches hold `0234–0235`
+(payroll P4) and `0242–0244` (fleet portfolio, document-control disposal). It moved, unchanged apart from its header,
+to **0245**, the first number free on `main` and all 151 refs; it was never applied to a shared environment, so the
+migration ledger has no checksum for the old name. `migrationSlots.test.ts` pins the head at `0245`. No file of another branch was touched.
 
 ## 4. Survey findings (what existed, and the conflicts)
 
@@ -94,7 +96,7 @@ Domain operations named in the spec → procedures: prepareBilling → `billing.
 createCredit → `billing.creditCreate`; approveCredit → `billing.creditDecide`; openDispute → `billing.disputeOpen`;
 resolveDispute → `billing.disputeResolve`.
 
-## 6. Schema and migration `0233`
+## 6. Schema and migration `0245`
 
 New: `billingWorkspaces` (one per job, modeled state, readiness kept, hold, review SoD CHECK), `billableCharges`
 (provenance columns, consumption, override, generated `liveSourceKey` UNIQUE, eight CHECKs), `invoiceJobLinks`,
@@ -266,7 +268,7 @@ dispute opened/resolved, export marked.
 | `server/billing.db.test.ts` | 12 | ticket-to-cash end to end; fail-closed pricing and overrides; DB-held double-billing defence; partial and multi-job; five races; cross-tenant; ended membership; roles; tax; void; hold; disputes, credits, adjustments, overdue |
 | `server/billingBoundary.test.ts` | 7 | no AR on field devices; no field role holds billing; every procedure money-scoped; snapshot-only pricing; integer money; no deletes / FKs; one ledger, one outbox, one register |
 | `client/src/a11y/a11y.dom.test.tsx` | +36 | 12 billing states × 3 widths |
-| updated guards | — | census 896, paths 974, money procedures 182, head slot 0233, tracking-number coverage recognizes the organization series |
+| updated guards | — | census 896, paths 974, money procedures 182, head slot 0245 (merged tree: census 978, paths 1056), tracking-number coverage recognizes the organization series |
 | adjusted existing tests | — | `invoicing.test`, `commercialOffice.db.test`, `tenantScopeFinance.db.test`: raw lookups by a minted number now name the book or scope (numbers are per organization); the revoked-management case uses an invoice large enough for the credit it approves (over-crediting is now refused) |
 
 Concurrency (each "exactly one"): two drafts of one job; six drafts → six consecutive numbers, six ledger rows; two
@@ -328,7 +330,7 @@ pushed; no pull request opened.
 - **Document registration** at issue runs after the issuing transaction; a failure is returned in the result
   (`document.registered = false` with the error) and the invoice stays issued with its stored PDF.
 - **No accounting connector**: the export queue and the mark protocol exist; nothing pushes to QuickBooks or Sage.
-- Pre-0233 invoices and credits keep their `default` scope; a number that names two records in one organization's
+- Pre-0245 invoices and credits keep their `default` scope; a number that names two records in one organization's
   books (possible only for such data) is refused rather than guessed.
 - The billing workspace is created on first touch of a job (prepare, refresh, review) — jobs never touched by billing
   do not appear on the dashboard.

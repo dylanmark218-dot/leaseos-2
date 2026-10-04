@@ -10,7 +10,7 @@
  *     job's frozen snapshot. No customer, contract or rate logic is restated here, and no rate is ever substituted.
  *   - A record outside the caller's books is NOT FOUND, never FORBIDDEN.
  *   - An issued invoice is never rewritten: corrections are credit notes, adjustments, allocation reversals or voids.
- *   - Separation of duties is checked here AND held by CHECK constraints (0233).
+ *   - Separation of duties is checked here AND held by CHECK constraints (0245).
  */
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gt, inArray, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
@@ -70,8 +70,8 @@ async function jobFor(s: BillingScope, jobId: number) {
 }
 
 /**
- * An invoice by number in the caller's books. Numbers are unique per organization (0233); a number that names two
- * records in one organization's books (possible only for pre-0233 data) is refused rather than guessed.
+ * An invoice by number in the caller's books. Numbers are unique per organization (0245); a number that names two
+ * records in one organization's books (possible only for pre-0245 data) is refused rather than guessed.
  */
 export async function invoiceByNumber(s: BillingScope, invoiceNumber: string, d: DbOrTx = s.db, lock = false): Promise<InvoiceRow> {
   const q = d.select().from(invoices).where(and(eq(invoices.invoiceNumber, invoiceNumber), inArray(invoices.financialEntityId, books(s)))).limit(2);

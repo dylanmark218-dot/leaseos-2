@@ -107,7 +107,7 @@ export const invoicingRouter = router({
     await assertPeriodOpen(inv.financialEntityId!, inv.issuedAt ?? inv.createdAt, `Void of invoice ${inv.invoiceNumber}`);
     const voidedAt = new Date();
     await d.update(invoices).set({ status: "void", voidedAt, voidedByUserId: ctx.user.id, voidReason: input.reason }).where(eq(invoices.id, inv.id));
-    // v23.32 — the lines are released (the row stays): a released ticket line may be drafted again (0233's live-line UNIQUE).
+    // v23.32 — the lines are released (the row stays): a released ticket line may be drafted again (0245's live-line UNIQUE).
     await d.update(invoiceLines).set({ releasedAt: voidedAt }).where(eq(invoiceLines.invoiceId, inv.id));
     const lineIds = (await d.select({ fieldTicketLineId: invoiceLines.fieldTicketLineId }).from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id))).map(l => l.fieldTicketLineId).filter((x): x is number => x != null);
     if (lineIds.length) await d.update(billingBookEntries).set({ billingStatus: "ready", holdReason: `Released: invoice ${inv.invoiceNumber} voided — ${input.reason}`.slice(0, 300) }).where(and(eq(billingBookEntries.billingBookId, inv.billingBookId), inArray(billingBookEntries.fieldTicketLineId, lineIds)));
@@ -185,7 +185,7 @@ export const invoicingRouter = router({
       }
       // v23.32 — the organization's INV series on the Document Control ledger, minted in the same transaction as the
       // invoice and its lines, with the ticket locked: a rolled-back draft rolls its number back, and a ticket line on
-      // two live invoices is refused by 0233's live-line UNIQUE even if two drafts race.
+      // two live invoices is refused by 0245's live-line UNIQUE even if two drafts race.
       await prepareSeries(d, ctx.money.tenantId, "INV");
       const { invoiceNumber } = await d.transaction(async tx => {
         await tx.select({ id: fieldTickets.id }).from(fieldTickets).where(eq(fieldTickets.id, x.t.id)).for("update");

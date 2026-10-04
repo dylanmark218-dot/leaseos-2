@@ -289,7 +289,7 @@ export function receivable(i: ReceivableInput): Receivable {
 }
 /**
  * Whether an invoice is issued. A billing invoice is issued by `issue` (status sent and after); a field-ticket
- * invoice (pre-0233) was issued by finalize, which set `issuedAt` with status approved.
+ * invoice (pre-0245) was issued by finalize, which set `issuedAt` with status approved.
  */
 export function isIssued(i: { origin: string; status: string; issuedAt: Date | null }): boolean {
   if (i.status === "void" || i.status === "draft" || i.status === "in_review") return false;

@@ -1,10 +1,11 @@
--- 0233 — Billing, Invoicing, Accounts Receivable and Financial Reconciliation (v23.32).
+-- 0245 — Billing, Invoicing, Accounts Receivable and Financial Reconciliation (v23.32).
 -- Design: LEASEOS_B23_4_BILLING_INVOICING_AR.md.
 --
--- Numbered 0233: drafted as 0228 when that was the first number free everywhere; before this commit `main` took 0228
--- (Safety Program Builder, #99, 9ec123a), `claude/payroll-p3-time-candidates` also holds 0228 and
--- `claude/integration-hub-subsystem-6nzrkw` holds 0229–0232. 0233 is the first number free on `main` (head 0228) and on
--- all 133 remote refs at the scan of 2026-10-03. docs/architecture/MIGRATION_COLLISION_REGISTER.md carries the claim.
+-- Numbered 0245: drafted as 0228, committed as 0233; before it merged, `main` took 0228 (Safety Program Builder),
+-- 0229–0232 (integration hub), 0233 (external source registry), 0236–0241 (compliance recorder, marketplace, safety
+-- event chain), and open branches hold 0234–0235 and 0242–0244. 0245 is the first number free on `main` (head 0241)
+-- and on all 151 remote refs at the scan of 2026-10-04. The migration is unchanged apart from this header.
+-- docs/architecture/MIGRATION_COLLISION_REGISTER.md carries the claim.
 --
 -- Conventions: the book (financialEntityId) is the money boundary; money is integer cents with a currency;
 -- quantities are integer thousandths (millis); refs unique; no foreign keys; explicit indexes. Every rule the

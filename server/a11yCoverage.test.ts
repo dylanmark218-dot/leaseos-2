@@ -40,6 +40,8 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/pages/Invoice.tsx": "one invoice's container: a live tRPC caller that reads the invoice and drives its workflow and its receivable corrections; InvoiceView is the surface",
   "client/src/pages/Receivables.tsx": "the receivables container: a live tRPC caller for aging, unapplied cash, payments, allocations and a customer's balance; ReceivablesView is the surface",
   "client/src/portal/panels/BoardPanel.tsx": "the Board's container: a live tRPC caller that reads conversations and open work and writes through the device's board queue; the panel it renders, BoardPanelView, is a surface in the suite in two states",
+  "client/src/pages/Login.tsx": "a live router and session caller; LoginView is the surface, and all four of its states are run through the axe rules",
+  "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
 };
 
 describe("the accessibility suite keeps up with the screens", () => {

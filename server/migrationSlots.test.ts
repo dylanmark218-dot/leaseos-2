@@ -73,11 +73,41 @@ describe("the real tree", () => {
     // the first slot free on main and on all 131 remote branches at the scan.
     expect(files).toContain("0228_safety_program_builder.sql");
     expect(files.filter(f => f.startsWith("0182_"))).toEqual([]);
-    // v23.32 Billing, Invoicing & AR took 0233. Drafted as 0228 when that was free everywhere; before commit main
-    // took 0228 (the Safety Program Builder, #99), payroll P3 also holds 0228 and the integration hub holds 0229–0232,
-    // so it moved to 0233, the first slot free on main (9ec123a) and on all 133 remote refs at the scan.
-    expect(files).toContain("0233_billing_invoicing_ar.sql");
-    expect(headSlot(files)).toBe("0233");
+    // The Integration Hub took 0220–0223 (connectors/contracts, sync, dead letters, conflicts + the nullable
+    // connector links); renumbered 2026-10-03 to 0229–0232 when main took 0221/0222 and 0226/0227 and other
+    // branches held 0220 and 0228 (0228 is now #99's, on main).
+    expect(files).toContain("0232_integration_hub_conflicts_and_links.sql");
+    // The approved external source registry took 0233. Drafted as 0228 when that was free, it moved before any
+    // environment applied it when the pre-commit scan found 0228 claimed by payroll P3 and 0229–0232 by the
+    // integration hub; main has since taken 0228 itself (the program builder, #99). 0233 was still free on main
+    // and on all 133 remote branches at the rescan before rebasing onto it, and stays below main's 0236,
+    // whose author counted it among the claimed slots; the ledger applies by name.
+    expect(files).toContain("0233_external_source_registry.sql");
+    // Driver Portfolio security hardening took 0236 (compliance document recorder). Drafted as 0229; on
+    // merging main, 0229 was claimed by the integration hub and 0230–0235 by other open branches, so it
+    // moved to 0236, the first slot free on main and on all 144 remote branches at the scan.
+    expect(files).toContain("0236_compliance_document_recorder.sql");
+    // The marketplace (#109) took 0237–0240. Drafted as 0189–0192; main took 0189, 0191 and 0192 first, so it
+    // moved to 0233–0236; main then took 0236 (above) with 0233–0235 claimed by other open branches, so it
+    // moved again, unchanged, to 0237–0240, the first contiguous slots free on main and every remote ref.
+    expect(files.filter(f => f.includes("_marketplace_"))).toEqual([
+      "0237_marketplace_bid_award.sql", "0238_marketplace_contracts.sql", "0239_marketplace_social_layer.sql", "0240_marketplace_verified_readiness.sql",
+    ]);
+    // The Safety Program Builder's follow-up, the event-chain uniqueness guard, took 0241. Drafted as 0233, then 0236, then 0237;
+    // other branches claimed each before it merged (0233: the external source registry above, which merged it, and
+    // billing-invoicing-ar; 0234–0235: payroll P4; 0236: marketplace-main-reconcile and the driver portfolio hardening
+    // above, which merged it; 0237–0240: fleet-equipment-portfolio-design and the marketplace branches), so it
+    // moved above them. It is a new file because the ledger refuses an edited 0228.
+    expect(files).toContain("0241_safety_program_event_chain_unique.sql");
+    expect(files).not.toContain("0233_safety_program_event_chain_unique.sql");
+    expect(files).not.toContain("0236_safety_program_event_chain_unique.sql");
+    expect(files).not.toContain("0237_safety_program_event_chain_unique.sql");
+    // v23.32 Billing, Invoicing & AR took 0245. Drafted as 0228, committed as 0233; main then took 0233 (the
+    // external source registry above) and 0236–0241, and open branches hold 0234–0235 and 0242–0244, so on merging
+    // main it moved, unchanged, to 0245, the first slot free on main and on all 151 remote refs at the scan.
+    expect(files).toContain("0245_billing_invoicing_ar.sql");
+    expect(files).not.toContain("0233_billing_invoicing_ar.sql");
+    expect(headSlot(files)).toBe("0245");
   });
 
   it("keeps the reserved slots empty", () => {
