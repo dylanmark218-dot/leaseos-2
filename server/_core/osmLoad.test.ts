@@ -206,6 +206,18 @@ describe("the header says what the extract is of, completely (from osmLoadPlan)"
     }
   });
 
+  it("refuses a publish date that is present but is not a date — a build must be datable, not merely dated", () => {
+    for (const bad of ["unknown", "tbd", "2026-13-45", "10/09/2026"]) {
+      const plan = planLoad([hdr({ extractPublishedAt: bad }), rec(1, { highway: "track" }, [1, 2])], OPTS);
+      expect(plan.header, bad).toBeNull();
+      expect(plan.refusals[0], bad).toMatchObject({ line: 1, reason: "bad_header" });
+      expect(plan.refusals[0]!.detail, bad).toMatch(/extractPublishedAt is not a date/);
+    }
+    for (const good of ["2026-09-10", "2026-09-10T00:00:00Z", "2026-09-10T00:00:00-06:00"]) {
+      expect(planLoad([hdr({ extractPublishedAt: good }), rec(1, { highway: "track" }, [1, 2])], OPTS).header, good).not.toBeNull();
+    }
+  });
+
   it("refuses a version it does not read, and the plan is not loadable", () => {
     // osmLoadPlan: "refuses a version it does not read, rather than reading it leniently"
     const plan = planLoad([hdr({ version: OSM_EXTRACT_FORMAT_VERSION + 1 }), rec(1, { highway: "track" }, [1, 2])], OPTS);
@@ -296,7 +308,8 @@ describe("one loader", () => {
       d.name === "node_modules" ? [] : d.isDirectory() ? walk(`${dir}/${d.name}`) : [`${dir}/${d.name}`]);
     const offenders = [...walk("server"), ...walk("scripts"), ...walk("tools")]
       .filter(f => /\.(ts|py|sh)$/.test(f) && !f.endsWith("osmLoad.test.ts"))
-      .filter(f => /osmLoadPlan/.test(readFileSync(f, "utf8")));
+      // An import or dynamic import of the module, not a comment that remembers it existed.
+      .filter(f => /(from\s+|import\(\s*|require\(\s*)["'][^"']*osmLoadPlan["']/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
   });
 
@@ -306,6 +319,8 @@ describe("one loader", () => {
     expect(py).toMatch(/"version":1/);
     expect(py).not.toMatch(/else "geofabrik_osm_ab"/);
     expect(py).not.toMatch(/extractPublishedAt":\s*sys\.argv\[8\] if len\(sys\.argv\)>8 else ""/);
+    // ...and the date it writes is checked to be one before any of the extract is read.
+    expect(py).toMatch(/PUBLISHED_AT must be an ISO date/);
   });
 });
 
