@@ -1,7 +1,10 @@
 # RI-P2 — one OSM loader, and ice roads kept seasonal
 
-**Reconciled onto:** `origin/main` `a46078a` (v23.31, 212 migrations, 490 tables), on branch
-`claude/ri-p2-osm-loader-current-main`.
+**Reconciled onto:** `origin/main` `251f758` (v23.31, 217 migrations, 503 tables), on branch
+`claude/ri-p2-osm-loader-current-main`. The branch was built on `a46078a`. Before it was pushed, it
+was rebased twice: onto `6e03ee9` when PR #115 (Intelligence Engine) merged, then onto `251f758`
+when PR #109 (Marketplace) merged. Neither PR touches an OSM file. Their only overlap was the
+engine census pin, which is now 79 → 78.
 
 **Historical sources (inspected, not merged):**
 - RI-P2: `claude/ri-p2-osmload-fold`, head `3aa0716`, base `6f52b57`. Commits `117462a` (tests),
@@ -16,7 +19,7 @@ census had moved.
 
 ## Part A — A1, ice roads
 
-**Before:** on `a46078a`, `highway=track` + `ice_road=yes` imported as `dry_weather`, the same as
+**Before:** on `a46078a` and every later main up to `251f758`, `highway=track` + `ice_road=yes` imported as `dry_weather`, the same as
 a plain track, with no seasonal advisory. `surfaceFor` knew `winter_road=yes` and `seasonal=winter`
 but not `ice_road`, so through `roadAsSegment` an ice road reached the evaluator as an ordinary
 dry-weather track.
@@ -97,7 +100,7 @@ extractor writes exactly this, and the loader reads exactly this. Further checks
 - the three protections are pinned on `osmLoad`;
 - nothing imported `osmLoadPlan` (it could not read a real extract: it expected `nodeIds` and a
   header the extractor never wrote);
-- the engine census drops it from `DECLARED_UNWIRED` (pin 73 → 72).
+- the engine census drops it from `DECLARED_UNWIRED` (pin 79 → 78 on `251f758`; 73 → 72 on `a46078a`).
 
 A guard in `osmLoad.test.ts` fails on any real `import`, dynamic `import()` or `require` of
 `osmLoadPlan` under `server/`, `scripts/` or `tools/`. Comments and documents may still name it. The
@@ -138,3 +141,42 @@ It may not establish, and nothing here claims:
 Every planned edge keeps every legal check silent. Tagged limits arrive only as advisories that say
 they are unverified. A test asserts both, and that no edge field could be read as a limit, permit,
 opening or authorization.
+
+## Verification
+
+All runs used the pinned Node 22.23.3 and MariaDB 10.11. The gate rebuilds its database fresh.
+
+- **Focused tests:** the OSM loader, importer, topology and engine census pass 73/73. The 14 files
+  touching OSM, `legalLand`, `roadGraph` and `routingCompiler` pass 218/218, run three times.
+- **Typecheck:** 0 source errors, 0 test-file errors.
+- **`scripts/ci-gate.sh` on the final base `251f758`.** Main is its GitHub CI run 37167564543; this
+  branch was run locally. Both PASS:
+
+| | Main `251f758` | This branch |
+|---|---|---|
+| Test-file type errors | 0 | 0 |
+| Test files | 525 passed | 524 passed |
+| Tests | 8052 passed, 3 skipped | 8070 passed, 3 skipped |
+| Fixture isolation | 67/67 | 67/67 |
+| Build, production boot, gates 7b/7c | pass | pass |
+| Gate 8 document | current | current |
+| Metrics (`testFiles` / `testCases`) | 525 / 7143 | 524 / 7161 |
+
+  The one fewer file is `osmLoadPlan.test.ts`, deleted after its cases moved into `osmLoad.test.ts`.
+  The 18 more cases match the metrics' `it(` delta exactly. The same −1 / +18 held on both earlier
+  bases, each compared locally against untouched main with the full gate and both PASS:
+  - `a46078a`: 513 / 7795 against 512 / 7813;
+  - `6e03ee9`: 517 / 7937 against 516 / 7955.
+- **Failures introduced: 0.**
+- **Pre-existing, order-dependent: 2.** The first gate run on `251f758` failed two tests outside
+  this change. The rerun passed both. Each is reproduced on untouched main `251f758` and recorded,
+  not fixed here:
+  - `integrationGateway.test.ts`, the webhook case. Its `test.*` subscription also delivers other
+    undelivered `test.*` outbox rows. Those come from `webhookSecretMigration.db.test` and
+    `webhookCutoverPreflight.db.test`, or from its own earlier run. `seen[seen.length - 1]` then
+    picks the wrong event. On main it passes on a fresh database and fails once those suites have
+    run.
+  - `auditPackage.test.ts`, the job-package case. `commercialOffice.db.test.ts:362` inserts a
+    ticket document for the hardcoded `fieldTicketId = 1`. When the audit suite's ticket is the
+    database's first, the package gains a `ticket_document`. On main, running
+    `commercialOffice.db.test` first and then `auditPackage` fails the same way.
