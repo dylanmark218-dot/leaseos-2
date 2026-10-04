@@ -33,7 +33,7 @@
  * it — Geofabrik reuses names every day.
  */
 
-import { importOsmWay, type ImportRefusal } from "./osmImport";
+import { importOsmWay, type ImportedEdge, type ImportRefusal } from "./osmImport";
 import { buildTopology, type TopologyEdge, type WayForTopology } from "./osmTopology";
 import { standingFor } from "./legalLand";
 
@@ -85,6 +85,18 @@ export type LineRefusal = {
   detail: string;
 };
 
+/**
+ * A built edge with what the importer decided about its road.
+ *
+ * Topology knows where roads meet; the importer knows what each road is — its surface, the advisories
+ * OSM states, and every legal check OSM cannot answer. Before RI-P2 on current main the plan kept only
+ * the first, so an ice road (A1) left the loader as the same kind of edge as an ordinary track. Every
+ * piece of a cut way carries its parent road's characteristics. None of these is an answer to a legal
+ * check: `silentChecks` is all of them, always, and `advisories` say what OSM states without clearing
+ * anything — OSM topology is not route authorization.
+ */
+export type PlannedEdge = TopologyEdge & Pick<ImportedEdge, "surfaceKind" | "advisories" | "silentChecks">;
+
 export type LoadPlan = {
   buildRef: string;
   /**
@@ -95,7 +107,7 @@ export type LoadPlan = {
   sourceKey: string;
   /** SHA-256 of the extract file. The answer to "which file was this built from". */
   extractSha256: string;
-  edges: readonly TopologyEdge[];
+  edges: readonly PlannedEdge[];
   junctionCount: number;
   isolatedWays: number;
   /** Every line that did not become a road, with the line number and the reason. */
@@ -166,6 +178,8 @@ export function planLoad(
 
   const refusals: LineRefusal[] = [];
   const ways: WayForTopology[] = [];
+  /** What the importer decided about each road, by segment, for the edges cut from it. */
+  const roadOf = new Map<string, Pick<ImportedEdge, "surfaceKind" | "advisories" | "silentChecks">>();
 
   /*
    * The header is read first and a bad one stops the read. Judging thousands of following lines
@@ -229,6 +243,7 @@ export function planLoad(
       refusals.push({ line: i + 1, reason: imported.reason, detail: imported.detail });
       return;
     }
+    roadOf.set(imported.segmentId, { surfaceKind: imported.surfaceKind, advisories: imported.advisories, silentChecks: imported.silentChecks });
     ways.push({
       segmentId: imported.segmentId,
       label: imported.label,
@@ -244,7 +259,7 @@ export function planLoad(
     header,
     sourceKey: opts.sourceKey,
     extractSha256: opts.extractSha256,
-    edges: topo.edges,
+    edges: topo.edges.map(e => ({ ...e, ...roadOf.get(e.segmentId)! })),
     junctionCount: topo.junctionCount,
     isolatedWays: topo.isolatedWays,
     refusals,
