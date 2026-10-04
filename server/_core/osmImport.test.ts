@@ -6,7 +6,8 @@
  * state a weight, and BC's fords.
  */
 import { describe, expect, it } from "vitest";
-import { LEGAL_CHECKS, importOsmWay, surfaceFor, type OsmWay } from "./osmImport";
+import { LEGAL_CHECKS, importOsmWay, isSeasonalCrossing, surfaceFor, type OsmWay } from "./osmImport";
+import { roadAsSegment } from "./legalLand";
 
 const AB = { sourceKey: "geofabrik_osm_ab", idPrefix: "OSM-AB-" };
 const line = [[-114.1, 53.4], [-114.0, 53.5]] as const;
@@ -144,5 +145,69 @@ describe("identity and direction", () => {
     expect(dir("1")).toBe("forward");
     expect(dir("-1")).toBe("backward");
     expect(dir()).toBe("both");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* A1 — a road that is only there when the ground is frozen (RI-P2)     */
+/* ------------------------------------------------------------------ */
+
+describe("A1: an ice road is a seasonal crossing, never an ordinary road", () => {
+  const imp = (tags: Record<string, string>) => {
+    const r = importOsmWay(way(tags), AB);
+    if (!r.imported) throw new Error(`expected an import, got ${r.reason}`);
+    return r;
+  };
+  /** The edge as evaluator input, the way every imported road reaches route evaluation. */
+  const asSegment = (tags: Record<string, string>) => {
+    const r = imp(tags);
+    return roadAsSegment({
+      objectId: 1, name: null, highwayNumber: null, roadClass: tags.highway ?? null, featureTypeLabel: null,
+      surfaceKind: r.surfaceKind, lanes: null, lengthMetres: 1000, path: [...r.geometry] as never,
+      sourceKey: AB.sourceKey, sourceLayer: "osm", retrievedAt: new Date("2026-09-10T00:00:00Z"),
+      geometrySource: null, sourceFeatureId: r.sourceFeatureId,
+    });
+  };
+
+  it("A1-1: ice_road=yes is recorded as a seasonal crossing, as winter_road and seasonal=winter already were", () => {
+    for (const tags of [{ ice_road: "yes" }, { winter_road: "yes" }, { seasonal: "winter" }]) {
+      expect(imp({ highway: "track", ...tags }).surfaceKind, JSON.stringify(tags)).toBe("winter");
+    }
+    expect(isSeasonalCrossing({ highway: "track", ice_road: "yes" })).toBe(true);
+    expect(isSeasonalCrossing({ highway: "track" })).toBe(false);
+  });
+
+  it("A1-2: an ice-road track and an ordinary track are not the same operational record", () => {
+    const plain = imp({ highway: "track" });
+    const ice = imp({ highway: "track", ice_road: "yes" });
+    expect(plain.surfaceKind).toBe("dry_weather");
+    expect(ice.surfaceKind).not.toBe(plain.surfaceKind);
+    expect(ice.advisories.some(a => a.startsWith("seasonal_road_ban:"))).toBe(true);
+    expect(plain.advisories.some(a => a.startsWith("seasonal_road_ban"))).toBe(false);
+  });
+
+  it("A1-3: the tag earns no year-round pass — the surface reads winter_road at OSM's unverified standing, and season checks stay silent", () => {
+    const seg = asSegment({ highway: "track", ice_road: "yes" });
+    const surface = seg.attributes.find(a => a.check === "surface_condition")!;
+    expect(surface.textValue).toBe("winter_road");
+    expect(asSegment({ highway: "track" }).attributes.find(a => a.check === "surface_condition")!.textValue).toBe("dry_weather");
+    expect(surface.confidence).toBe("unverified");
+    // Nothing in the import answers whether the road is open: those checks reach the evaluator as UNKNOWN.
+    expect(seg.silentChecks).toEqual(expect.arrayContaining(["seasonal_closure", "road_ban_level"]));
+  });
+
+  it("A1-4: being an ice road and being open now are separate facts — the import states the first and leaves the second silent", () => {
+    const ice = imp({ highway: "track", ice_road: "yes" });
+    // The seasonal check is answered only by verified restriction evidence (routingCompiler's
+    // seasonal_closure / road_ban_level), never by a tag. Identifying the road does not answer it.
+    expect(ice.silentChecks).toContain("seasonal_road_ban");
+    expect(Object.keys(ice).filter(k => /open|close|season|window|valid/i.test(k))).toEqual([]);
+  });
+
+  it("A1-5: no opening or closing date is invented from OSM tagging", () => {
+    const ice = imp({ highway: "track", ice_road: "yes", name: "Wapasu ice crossing" });
+    const advisory = ice.advisories.find(a => a.startsWith("seasonal_road_ban"))!;
+    expect(advisory).toMatch(/no opening or closing date is stated/);
+    for (const a of ice.advisories) expect(a).not.toMatch(/\b\d{4}-\d{2}-\d{2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i);
   });
 });
