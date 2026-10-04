@@ -208,7 +208,7 @@ gate (`server/spineItem3Structure.test.ts`); SA2's `AttestSigning` built one wit
 (`NotOnDeviceError`), tested.
 
 **Final gate, `463c1d3`** (`bash scripts/ci-gate.sh`, 2026-10-04): version truth Node 22.23.3 / pnpm
-10.4.1; reserved slots 0016/0017; 490 migrations from an empty database, table parity OK, 0170 backfill
+10.4.1; reserved slots 0016/0017; 212 migrations from an empty database, table parity OK (490 tables), 0170 backfill
 verified; `tsc` clean, test-file type errors 0 (ceiling 0); procedure census clean (926 role, 40
 external, 2 integration, 4 session); test suite 513 files (512 passed, 1 failed), 7800 tests (7796
 passed, 1 failed, 3 skipped). Steps 6b–8 run by hand on the same tree: fixture isolation verified,
@@ -340,3 +340,17 @@ progressive greyscale or RGB JPEGs are embedded (CMYK and other frame types refu
 instruction); text uses the standard Helvetica font, and any character outside printable ASCII is drawn
 as "?" (the stored mark keeps the exact text, and the certificate's payload hash binds it); layouts are not yet bound to a real template table, so two
 spellings of one template ref are two templates.
+
+**Gate, `b2aca98`** (`bash scripts/ci-gate.sh`, 2026-10-04, run whole — every step, no manual
+continuation): **PASS, exit 0.** Version truth Node 22.23.3 / pnpm 10.4.1; reserved slots 0016/0017
+untouched; 214 migrations from an empty database, table parity OK (491 tables), 0170 backfill verified;
+`tsc` clean, test-file type errors 0 (ceiling 0); procedure census clean (933 role, 40 external, 2
+integration, 4 session; bare `protectedProcedure` 0, 13 ungated sites pinned); test suite 516 files
+(516 passed), 7836 tests (7833 passed, 0 failed, 3 skipped); fixture isolation verified (4 files, 67
+tests); production build; production-only boot (`/healthz`, `/readyz`, SPA, tRPC, clean SIGTERM for
+server and worker); 40 portal and 2 machine procedures pinned; current-state current. No failure to
+compare against `main`: the order-dependent `integrationGateway` case recorded at SA2's closure passed
+in this run's file order, and remains main's to fix as proposed there.
+
+*Correction to the SA2 closure above:* its final gate line first said "490 migrations"; 490 was the
+table count, and 212 migrations applied.
