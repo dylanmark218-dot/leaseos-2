@@ -1,5 +1,5 @@
 /**
- * 0175 CP5 — the open-ticket billing lifecycle, stored.
+ * 0245 CP5 — the open-ticket billing lifecycle, stored.
  *
  * One ticket walks the whole life through the real routers: opened, lines accrue (priced through the
  * rate engine), presented, accepted by signature, finalized behind a hash, amended beside the frozen
@@ -60,7 +60,7 @@ d("the open-ticket billing lifecycle", () => {
   it("accrues, presents, is accepted by signature, finalizes behind a hash, amends beside the frozen revision, and invoices — every step audited", async () => {
     const A = await org(); const B = await org();
     const office = await member(A, "office"); const controller = await member(A, "controller"); const officeB = await member(B, "office");
-    const jobA = await job(A); const acct = await account(A); const u = await unit(A);
+    const jobA = await job(A); const acct = await account(A); const u = await unit(A); const uB = await unit(B);
     await rate(office, controller, acct.entityId, acct.accountRef);
     const c = caller(office).closeout;
     const cs = caller(office).clientServices;
@@ -74,6 +74,9 @@ d("the open-ticket billing lifecycle", () => {
     // Lines accrue and are priced as recorded; the version moves with each; internal-only lines stay internal.
     const l1 = await c.lineAdd({ ticketNumber: t.ticketNumber, lineKind: "service", serviceCode: "VAC-HR", description: "Truck service", quantity: 4.5, quantityUnit: "hour", measurementMethod: "system_timed" });
     expect(l1).toMatchObject({ billingVersion: 2, billingState: "OPEN", pricing: { outcome: "priced", amountCents: 83_250 } });
+    // CP1.5 — a line naming another organization's unit is refused as not found, by lineAdd and by lineUpdate.
+    await expect(c.lineAdd({ ticketNumber: t.ticketNumber, lineKind: "other", description: "cross-tenant unit", unitId: uB, expectedVersion: 2 })).rejects.toThrow(/Unit \d+ not found/);
+    await expect(cs.lineUpdate({ ticketNumber: t.ticketNumber, lineId: l1.lineId, expectedVersion: 2, unitId: uB })).rejects.toThrow(/Unit \d+ not found/);
     const l2 = await c.lineAdd({ ticketNumber: t.ticketNumber, lineKind: "other", description: "Internal fuel basis — cost 41.10/h", quantity: 1, quantityUnit: "each", customerVisible: false, expectedVersion: 2 });
     expect(l2.billingVersion).toBe(3);
     // A stale version is refused; nothing is written.

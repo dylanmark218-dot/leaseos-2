@@ -1,5 +1,5 @@
 /**
- * 0175 — Serving a released document to a customer.
+ * 0245 — Serving a released document to a customer.
  *
  * A release is a pointer into one of three catalogues. The bytes are read from the storage key the
  * catalogue row carries, hashed, and served only when the hash still matches the record; a release

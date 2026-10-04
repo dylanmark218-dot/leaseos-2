@@ -1,5 +1,5 @@
 /**
- * 0175 — The customer's view of a job: an explicit projection, never a serialized row.
+ * 0245 — The customer's view of a job: an explicit projection, never a serialized row.
  *
  * Every function here takes typed picks of canonical records and returns a DTO whose fields are
  * enumerated in this file. What is not named here does not cross: internal notes, event detail,

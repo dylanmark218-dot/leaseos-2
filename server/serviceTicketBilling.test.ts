@@ -1,5 +1,5 @@
 /**
- * 0175 CP5 — the open-ticket billing lifecycle: pure decisions.
+ * 0245 CP5 — the open-ticket billing lifecycle: pure decisions.
  */
 import { describe, expect, it } from "vitest";
 import { BILLING_STATES, type BillingState } from "../drizzle/schema";

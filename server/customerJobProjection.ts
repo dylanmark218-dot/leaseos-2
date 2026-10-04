@@ -1,5 +1,5 @@
 /**
- * 0175 — Loads the canonical records a customer projection is built from, and builds it.
+ * 0245 — Loads the canonical records a customer projection is built from, and builds it.
  *
  * Shared by the one-time tracking router and the authenticated client portal so the two ways a
  * customer reaches a job read the same records through the same projection. Nothing is cached and
@@ -18,6 +18,7 @@ const EVENT_TYPES = Object.keys(EVENT_CLOCK) as EventType[];
 import { projectCustomerJob, projectLoads, projectOpenTicket, type CustomerJobView, type CustomerOpenTicket, type Fix, type StatusEvent } from "./_core/customerJobView";
 import type { LocationMode } from "./_core/trackingLinks";
 import { loadTicket, snapshotFor } from "./closeoutRouter";
+import { fieldTicketSignatureVerdict } from "./_core/fieldTicketSignature";
 
 export type Visibility = { locationMode: LocationMode; live: boolean; unit: boolean; operator: boolean };
 
@@ -29,20 +30,30 @@ export async function jobRowOrGone(db: Db, jobId: number) {
   return job;
 }
 
-/** The tickets on a job with their events and signatures, oldest first. */
+/** The tickets on a job with their events and signatures, oldest first. `signedAt` asks the one
+ * signature verdict (SPINE item 2, `fieldTicketSignatureVerdict`) rather than judging a signature
+ * row's result itself — a row is evidence, never the verdict. */
 async function ticketsFor(db: Db, jobId: number) {
   const ts = await db.select().from(fieldTickets).where(eq(fieldTickets.jobId, jobId)).orderBy(asc(fieldTickets.id));
   if (!ts.length) return [];
   const ids = ts.map(t => t.id);
-  const [events, sigs] = await Promise.all([
+  const [events, sigs, revs] = await Promise.all([
     db.select().from(fieldTicketEvents).where(inArray(fieldTicketEvents.fieldTicketId, ids)).orderBy(asc(fieldTicketEvents.occurredAt)),
-    db.select({ fieldTicketId: fieldTicketSignatures.fieldTicketId, capturedAt: fieldTicketSignatures.capturedAt, result: fieldTicketSignatures.result }).from(fieldTicketSignatures).where(inArray(fieldTicketSignatures.fieldTicketId, ids)),
+    db.select({ fieldTicketId: fieldTicketSignatures.fieldTicketId, revision: fieldTicketSignatures.revision, result: fieldTicketSignatures.result, payloadHash: fieldTicketSignatures.payloadHash, capturedAt: fieldTicketSignatures.capturedAt, signerName: fieldTicketSignatures.signerName }).from(fieldTicketSignatures).where(inArray(fieldTicketSignatures.fieldTicketId, ids)),
+    db.select({ fieldTicketId: fieldTicketRevisions.fieldTicketId, revision: fieldTicketRevisions.revision, kind: fieldTicketRevisions.kind, snapshotHash: fieldTicketRevisions.snapshotHash }).from(fieldTicketRevisions).where(inArray(fieldTicketRevisions.fieldTicketId, ids)),
   ]);
-  return ts.map(t => ({
-    row: t,
-    events: events.filter(e => e.fieldTicketId === t.id).map((e): StatusEvent => ({ eventType: asEventType(e.eventType), occurredAt: e.occurredAt, endedAt: e.endedAt })),
-    signedAt: sigs.filter(s => s.fieldTicketId === t.id && (s.result === "accepted" || s.result === "partially_accepted")).map(s => s.capturedAt).sort((a, b) => b.getTime() - a.getTime())[0] ?? null,
-  }));
+  return ts.map(t => {
+    const verdict = fieldTicketSignatureVerdict({
+      ticket: { status: t.status, signatureStatus: t.signatureStatus },
+      signatures: sigs.filter(s => s.fieldTicketId === t.id),
+      revisions: revs.filter(r => r.fieldTicketId === t.id),
+    });
+    return {
+      row: t,
+      events: events.filter(e => e.fieldTicketId === t.id).map((e): StatusEvent => ({ eventType: asEventType(e.eventType), occurredAt: e.occurredAt, endedAt: e.endedAt })),
+      signedAt: verdict.satisfied ? verdict.signature?.capturedAt ?? null : null,
+    };
+  });
 }
 
 async function facilityNames(db: Db, ids: number[]) {

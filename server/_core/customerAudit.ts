@@ -1,5 +1,5 @@
 /**
- * 0175 — The customer audit ledger.
+ * 0245 — The customer audit ledger.
  *
  * Append-only and hash-chained per organization, in the `academyAuditEvents` shape: each row
  * carries the hash of the previous row and its own hash over its content. Unlike the academy's

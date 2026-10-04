@@ -1,5 +1,5 @@
 /**
- * 0175 — The open-ticket billing lifecycle: pure decisions.
+ * 0245 — The open-ticket billing lifecycle: pure decisions.
  *
  * A field ticket accumulates lines and events while work happens; this module decides what its
  * commercial state may become and what may still be written to it. The router stores, locks and

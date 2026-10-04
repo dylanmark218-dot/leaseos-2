@@ -1,5 +1,5 @@
 /**
- * 0175 — The client services portal, the container. Authenticates with the same portal token as the
+ * 0245 — The client services portal, the container. Authenticates with the same portal token as the
  * customer shell (held in memory, sent as `x-portal-token`), reads `/client/:section`, and calls only
  * the `portal.client*` procedures. The server scopes everything to the identity's account; this
  * composes calls and hands results to `ClientPortalView`.

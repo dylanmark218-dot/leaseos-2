@@ -1,5 +1,5 @@
 /**
- * 0175 — The client portal's view-models: pure, tested in Node. The shell renders these and decides
+ * 0245 — The client portal's view-models: pure, tested in Node. The shell renders these and decides
  * nothing about permission; every list arrives already scoped by the server.
  */
 import { money } from "../../tracking/trackingViewModels";

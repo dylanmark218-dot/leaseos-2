@@ -29,7 +29,13 @@ type Finding = { code: string; label: string; severity: string; overridable: boo
  * warning-grade only, so an award is possible after acknowledgement — which is the baseline each
  * test then disturbs.
  */
-async function establishedSubject() {
+/**
+ * RI-0.6 — an established subject's transport job carries a verified, non-dangerous load
+ * classification. Without one the job's dangerous-goods state is UNKNOWN and dispatch is refused,
+ * which is the rule, not the baseline. Tests about the missing-classification case ask for
+ * `{ classifiedLoad: false }` explicitly.
+ */
+async function establishedSubject(opts: { classifiedLoad?: boolean } = {}) {
   const dispatcher = await withRole("dispatcher");
   const manager = await withRole("management");
   const driverUser = await withRole("driver");
@@ -41,6 +47,9 @@ async function establishedSubject() {
     await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('unit', ?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 300 DAY), 'verified')", [unitId, t, t]);
   }
   await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('operator', ?, 'medical_fitness', 'Medical', NOW(), DATE_ADD(NOW(), INTERVAL 300 DAY), 'verified')", [operatorId]);
+  // Established means verified: since SPINE item 2 the legacy licenseExpiresAt date alone is an
+  // unverified licence (operator_licence_unknown), so the licence is on file and checked.
+  await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('operator', ?, 'driver_licence', 'Class 1', NOW(), DATE_ADD(NOW(), INTERVAL 400 DAY), 'verified')", [operatorId]);
   const [insr] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO insuranceProviders (providerRef, name, role, status) VALUES (?, ?, 'insurer', 'active')", [key("PRV").slice(0, 40), key("Ins").slice(0, 60)]);
   const [pol] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO insurancePolicies (policyRef, financialEntityId, insurerId, policyType, policyNumber, effectiveAt, expiresAt, status, coverageVerificationStatus) VALUES (?, 1, ?, 'commercial_auto', ?, DATE_SUB(NOW(), INTERVAL 60 DAY), DATE_ADD(NOW(), INTERVAL 300 DAY), 'active', 'coverage_verified')", [key("POL").slice(0, 40), Number(insr.insertId), key("PN").slice(0, 40)]);
   const policyId = Number(pol.insertId);
@@ -49,6 +58,9 @@ async function establishedSubject() {
   const customer = key("Cust").slice(0, 40);
   const [j] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO jobs (jobCode, type, mode, customer, location, status, progress) VALUES (?, 'water_haul', 'transport', ?, 'LSD 04-12-052-09W5', 'dispatched', 0)", [key("JOB").slice(0, 40), customer]);
   const jobId = Number(j.insertId);
+  if (opts.classifiedLoad !== false) {
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, classificationStatus, verifiedAt) VALUES (?, 'Produced water', 'verified', NOW())", [jobId]);
+  }
   const [p] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO dispatchPostings (postingNumber, jobId, distribution, planningState, planningBlocker, priority, crewSize, rateVisible, createdByUserId) VALUES (?, ?, 'direct_assignment', 'direct', 'none', 'normal', 1, 0, ?)", [key("POST").slice(0, 40), jobId, dispatcher]);
   const postingId = Number(p.insertId);
   const approvalRef = key("RA").slice(0, 60);
@@ -81,6 +93,24 @@ async function approvedOosPolicy(branch: string) {
   const p = await caller(proposer).comms.oosPolicyPropose({ label: `c1a policy ${rnd()}`, scopeType: "branch", scopeRef: branch, allowedFindingRoles: ROLES, effectiveFrom: new Date("2020-01-01") });
   await caller(approver).comms.oosPolicyApprove({ policyRef: p.policyRef, decision: "approve" });
 }
+
+d("the award judges the driver's mandatory credentials through the end of the work it awards", () => {
+  it("refuses an award that outlasts a required ticket, and awards the same check for work that ends before it", async () => {
+    const s = await establishedSubject();
+    // A customer requirement (single tenant, as the job is) for a ticket that lapses in 90 minutes.
+    await pool.execute("INSERT INTO driverRequirementBindings (bindingRef, orgRef, subjectType, subjectCode, requirementKind, requirementCode, enforcement, active, createdByUserId, createdAt) VALUES (?, NULL, 'customer', ?, 'credential', 'h2s_alive', 'mandatory', true, 1, NOW())", [key("DRB").slice(0, 60), s.customer]);
+    await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('operator', ?, 'h2s_alive', 'H2S', DATE_SUB(NOW(), INTERVAL 30 DAY), DATE_ADD(NOW(), INTERVAL 90 MINUTE), 'verified')", [s.operatorId]);
+    const c = await caller(s.dispatcher).dispatch.evaluate({ ...s.subject, postingId: s.postingId });
+    const blockers = c.blockers as Finding[];
+    // Today it holds: nothing about the ticket blocks the check itself.
+    expect(blockers.filter(b => b.dispatchEffect === "BLOCK").map(b => b.code)).toEqual([]);
+    await acknowledgeWarnings(s, c.checkId, blockers);
+    const late = await caller(s.dispatcher).dispatch.award({ checkId: c.checkId, startsAt: new Date(Date.now() + 30 * 60_000), endsAt: new Date(Date.now() + 3 * 3_600_000) });
+    expect(late).toMatchObject({ ok: false, refusals: ["driver_credential_h2s_alive_expires_during_job"] });
+    const early = await caller(s.dispatcher).dispatch.award({ checkId: c.checkId, startsAt: new Date(Date.now() + 10 * 60_000), endsAt: new Date(Date.now() + 60 * 60_000) });
+    expect(early.ok, (early as { refusals?: string[] }).refusals?.join(" | ")).toBe(true);
+  });
+});
 
 d("C1a baseline — an established subject is awardable once its warnings are acknowledged", () => {
   it("has no BLOCK finding, only WARNING_ONLY ones, and awards", async () => {
@@ -325,7 +355,7 @@ d("review fix: time itself stales a check — an expiry passing between check an
 
 d("C1a-7: the composer reads dangerous goods from verified load classification, never from the job's wording", () => {
   it("10–11. a job typed 'hazard …' with no loads is UNKNOWN; a verified UN load under 'water_haul' requires TDG", async () => {
-    const s = await establishedSubject();
+    const s = await establishedSubject({ classifiedLoad: false });
     await pool.execute("UPDATE jobs SET type = 'hazard_tree_removal' WHERE id = ?", [s.jobId]);
     const r1 = await caller(s.dispatcher).dispatch.readiness(s.subject);
     expect((r1.blockers as Finding[]).find(b => b.code === "dg_classification_missing")).toMatchObject({ result: "UNKNOWN", dispatchEffect: "BLOCK" });
@@ -340,7 +370,7 @@ d("C1a-7: the composer reads dangerous goods from verified load classification, 
   });
 
   it("free text never clears: 'hazard' in the job over a verified non-DG load is not DG, and an unverified load is UNKNOWN", async () => {
-    const s = await establishedSubject();
+    const s = await establishedSubject({ classifiedLoad: false });
     await pool.execute("UPDATE jobs SET type = 'hazard_tree_removal' WHERE id = ?", [s.jobId]);
     const [lp] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loadProfiles (jobId, material, classificationStatus, verifiedAt) VALUES (?, 'Wood chips', 'verified', NOW())", [s.jobId]);
     const r1 = await caller(s.dispatcher).dispatch.readiness(s.subject);
@@ -348,6 +378,88 @@ d("C1a-7: the composer reads dangerous goods from verified load classification, 
     await pool.execute("UPDATE loadProfiles SET classificationStatus = 'needs_verification' WHERE id = ?", [Number(lp.insertId)]);
     const r2 = await caller(s.dispatcher).dispatch.readiness(s.subject);
     expect((r2.blockers as Finding[]).find(b => b.code === "dg_classification_unverified")).toMatchObject({ result: "UNKNOWN", dispatchEffect: "BLOCK" });
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* RI-0.6 — structured dangerous-goods readiness, in the composer      */
+/* ------------------------------------------------------------------ */
+
+d("RI-0.6: readiness reads dangerous goods from structured loads only, and says why when it cannot", () => {
+  const dgCodes = (r: { blockers: readonly { code: string }[] }) => r.blockers.map(b => b.code).filter(c => c.startsWith("dg_") || c.startsWith("tdg_") || c.includes("tdg_certificate"));
+
+  it("D. a job with no load record is UNKNOWN with the reason on the record, however innocent its wording — and the established baseline is a classified load, not the absence of one", async () => {
+    const s = await establishedSubject({ classifiedLoad: false });
+    await pool.execute("UPDATE jobs SET type = 'water_haul' WHERE id = ?", [s.jobId]);
+    const r = await caller(s.dispatcher).dispatch.readiness(s.subject);
+    expect((r.blockers as Finding[]).find(b => b.code === "dg_classification_missing")).toMatchObject({ result: "UNKNOWN", dispatchEffect: "BLOCK" });
+    expect(r.verdict).not.toBe("eligible");
+    const dg = r.contributions.find(c => c.engine === "dangerous_goods");
+    expect(dg?.finding).toMatch(/^unknown \(no_load\)/);
+    // The same job with its load classified and non-DG raises nothing.
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, classificationStatus, verifiedAt) VALUES (?, 'Produced water', 'verified', NOW())", [s.jobId]);
+    expect(dgCodes(await caller(s.dispatcher).dispatch.readiness(s.subject))).toEqual([]);
+  });
+
+  it("E. one verified dangerous-goods load beside an unverified one: TDG requirements apply, and the unverified load is still on the record", async () => {
+    const s = await establishedSubject();
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, unNumber, dgClass, classificationStatus, verifiedAt) VALUES (?, 'Gasoline', 'UN1203', '3', 'verified', NOW())", [s.jobId]);
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, classificationStatus) VALUES (?, 'Unknown drums', 'needs_verification')", [s.jobId]);
+    const r = await caller(s.dispatcher).dispatch.readiness(s.subject);
+    const codes = dgCodes(r);
+    expect(codes).toContain("operator_tdg_certificate_missing");
+    expect(codes).toContain("tdg_document_unknown");
+    expect(codes).toContain("dg_classification_unverified");
+    expect(r.contributions.find(c => c.engine === "dangerous_goods")?.finding).toMatch(/^dg \(verified_dg\)/);
+  });
+
+  it("A/B. the job's wording moves nothing: 'hazmat cleanup' over a verified non-DG load is not DG, and 'water_haul' over a verified UN load is", async () => {
+    const s = await establishedSubject();
+    await pool.execute("UPDATE jobs SET type = 'hazmat cleanup' WHERE id = ?", [s.jobId]);
+    expect(dgCodes(await caller(s.dispatcher).dispatch.readiness(s.subject))).toEqual([]);
+    await pool.execute("UPDATE jobs SET type = 'water_haul' WHERE id = ?", [s.jobId]);
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, unNumber, dgClass, classificationStatus, verifiedAt) VALUES (?, 'Gasoline', 'UN1203', '3', 'verified', NOW())", [s.jobId]);
+    expect(dgCodes(await caller(s.dispatcher).dispatch.readiness(s.subject))).toContain("operator_tdg_certificate_missing");
+  });
+
+  it("FALSE + UNKNOWN and UNKNOWN + UNKNOWN: UNKNOWN, dispatch refused, and the shipping document and emergency plan are not taken as prepared", async () => {
+    // Established subject: one verified non-DG load. Add an unverified neighbour — the verified one cannot vouch for it.
+    const s = await establishedSubject();
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, classificationStatus) VALUES (?, 'Unlabelled tote', 'needs_verification')", [s.jobId]);
+    const r = await caller(s.dispatcher).dispatch.readiness(s.subject);
+    expect(r.contributions.find(c => c.engine === "dangerous_goods")?.finding).toMatch(/^unknown \(classification_unverified\)/);
+    expect((r.blockers as Finding[]).map(b => b.code)).toContain("dg_classification_unverified");
+    expect((r.blockers as Finding[]).map(b => b.code)).not.toContain("operator_tdg_certificate_missing");
+    expect(r.verdict).not.toBe("eligible");
+    // Two unverified loads and no verified one: the same answer.
+    const t = await establishedSubject({ classifiedLoad: false });
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, classificationStatus) VALUES (?, 'Drum A', 'needs_verification'), (?, 'Drum B', 'needs_verification')", [t.jobId, t.jobId]);
+    const u = await caller(t.dispatcher).dispatch.readiness(t.subject);
+    expect(u.contributions.find(c => c.engine === "dangerous_goods")?.finding).toMatch(/^unknown \(classification_unverified\): 2 load classification\(s\) not verified/);
+    expect(u.verdict).not.toBe("eligible");
+  });
+
+  it("legacy job: an old job with no structured load and an ordinary description is UNKNOWN — the missing keyword is not a not-DG answer", async () => {
+    const s = await establishedSubject({ classifiedLoad: false });
+    // The kind of free text historical jobs carry: plainly worded, no TDG vocabulary at all.
+    await pool.execute("UPDATE jobs SET type = 'Vacuum truck service - pad clean up' WHERE id = ?", [s.jobId]);
+    const r = await caller(s.dispatcher).dispatch.readiness(s.subject);
+    expect(r.contributions.find(c => c.engine === "dangerous_goods")?.finding).toMatch(/^unknown \(no_load\)/);
+    expect((r.blockers as Finding[]).map(b => b.code)).toContain("dg_classification_missing");
+    expect(r.verdict).not.toBe("eligible");
+  });
+
+  it("the dangerous-goods fact in the eligibility fingerprint moves with a load's classification, and not with the job's wording", async () => {
+    const s = await establishedSubject();
+    const read = async () => { const r = await composeReadiness(s.subject); return { fingerprint: r.fingerprint, material: r.facts.materialClassificationVersion }; };
+    const before = await read();
+    // Renaming the job may move the fingerprint through the job's own classification fact; it cannot move the dangerous-goods fact.
+    await pool.execute("UPDATE jobs SET type = 'hazardous waste run' WHERE id = ?", [s.jobId]);
+    expect((await read()).material).toBe(before.material);
+    await pool.execute("UPDATE loadProfiles SET classificationStatus = 'needs_verification', verifiedAt = NULL WHERE jobId = ?", [s.jobId]);
+    const after = await read();
+    expect(after.material).not.toBe(before.material);
+    expect(after.fingerprint).not.toBe(before.fingerprint);
   });
 });
 
@@ -414,5 +526,65 @@ d("18. tenant-crossing attempts are refused, and the caller cannot supply a tena
     // 4. The legacy path refuses another tenant's check as "not found", before comparing its job or unit.
     await expect(caller(outsider).fieldRoute.identity.jobUnits.create({ jobId: ownJob, unitId: ownSubject.unitId, operatorId: ownSubject.operatorId, role: "operator", joinedAt: new Date(), eligibilityCheckId: c.checkId }))
       .rejects.toThrow(/Eligibility check not found/);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* SPINE item 2 — the award's resource-conflict refusal is the only one */
+/* ------------------------------------------------------------------ */
+
+/*
+ * `dispatchMatching.detectBookingConflicts` was a second, unwired answer to "is this resource already
+ * booked?" (docs/register/SPINE_ITEM2_DUPLICATIONS.md). The live answer is `awardAssignment`'s own
+ * overlap query feeding `decideAward`: keyed by resource type and ref, only tentative or confirmed
+ * bookings count, and bookings on the same posting are skipped. These pin it through the real
+ * `dispatch.award` before the unwired copy is deleted. "Another organization cannot award" is pinned
+ * above, in the tenant-scope block.
+ */
+d("SPINE item 2 — a resource booked on another posting refuses the award", () => {
+  async function secondPosting(s: Subject) {
+    const [p] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO dispatchPostings (postingNumber, jobId, distribution, planningState, planningBlocker, priority, crewSize, rateVisible, createdByUserId) VALUES (?, ?, 'direct_assignment', 'direct', 'none', 'normal', 1, 0, ?)", [key("POST").slice(0, 40), s.jobId, s.dispatcher]);
+    return Number(p.insertId);
+  }
+  async function awardOn(s: Subject, postingId: number, at: { startsAt: Date; endsAt: Date }) {
+    const c = await caller(s.dispatcher).dispatch.evaluate({ ...s.subject, postingId });
+    await acknowledgeWarnings(s, c.checkId, c.blockers as Finding[]);
+    return caller(s.dispatcher).dispatch.award({ checkId: c.checkId, ...at }) as Promise<{ ok: boolean; refusals?: string[] }>;
+  }
+  const bookingsOn = async (postingId: number) => {
+    const [r] = await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM resourceBookings WHERE postingId = ?", [postingId]);
+    return Number(r[0].n);
+  };
+
+  it("refuses an overlapping award of the same unit and operator on a second posting — even of the same job", async () => {
+    const s = await establishedSubject();
+    const w = window();
+    const first = await awardOn(s, s.postingId, w);
+    expect(first.ok, first.refusals?.join(" | ")).toBe(true);
+    const p2 = await secondPosting(s);
+    const second = await awardOn(s, p2, { startsAt: new Date(w.startsAt.getTime() + 600_000), endsAt: new Date(w.endsAt.getTime() + 600_000) });
+    expect(second.ok).toBe(false);
+    expect(second.refusals?.some(r => /^Resource conflict — unit /.test(r))).toBe(true);
+    expect(second.refusals?.some(r => /^Resource conflict — operator /.test(r))).toBe(true);
+    expect(await bookingsOn(p2)).toBe(0);
+  });
+
+  it("allows back-to-back bookings: the intervals are half-open", async () => {
+    const s = await establishedSubject();
+    const w = window();
+    expect((await awardOn(s, s.postingId, w)).ok).toBe(true);
+    const p2 = await secondPosting(s);
+    const next = await awardOn(s, p2, { startsAt: w.endsAt, endsAt: new Date(w.endsAt.getTime() + 3_600_000) });
+    expect(next.ok, next.refusals?.join(" | ")).toBe(true);
+  });
+
+  it("does not count a released booking", async () => {
+    const s = await establishedSubject();
+    const w = window();
+    expect((await awardOn(s, s.postingId, w)).ok).toBe(true);
+    await pool.execute("UPDATE resourceBookings SET bookingState = 'released' WHERE postingId = ?", [s.postingId]);
+    const p2 = await secondPosting(s);
+    const again = await awardOn(s, p2, w);
+    expect(again.ok, again.refusals?.join(" | ")).toBe(true);
   });
 });

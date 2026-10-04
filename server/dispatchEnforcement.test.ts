@@ -129,7 +129,7 @@ describe("who may change enforcement", () => {
 const URL = process.env.DATABASE_URL;
 const d = URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let userSeq = 760000 + Math.floor(Math.random() * 50000);
+let userSeq = 405_000_000 + Math.floor(Math.random() * 50000);
 const nextUser = () => userSeq++;
 const key = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
 beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, connectionLimit: 6 }); });
@@ -140,13 +140,21 @@ d("jobUnits.create under off, advisory and enforced", () => {
   it("walks the setting up and the legacy path behaves accordingly, leaving the history behind", async () => {
     const dispatcher = await withRole("dispatcher");
     const manager = await withRole("management");
+    // F1.3 — the global mode is the fallback for every organization: changing it takes platform authority,
+    // proven by the users row (a session's claim is not enough). This manager is also the platform administrator.
+    await pool.execute("INSERT INTO users (id, openId, role) VALUES (?, ?, 'admin')", [manager, key("platform-admin").slice(0, 60)]);
     const driverUser = await withRole("driver");
     const [u] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO units (unitNumber, vehicleType, company, maintenanceStatus) VALUES (?, 'vacuum_truck', 'ABC', 'clear')", [key("211").slice(0, 30)]);
     const unitId = Number(u.insertId);
     const [op] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (userId, name, licenseExpiresAt) VALUES (?, 'T. Nguyen', DATE_ADD(NOW(), INTERVAL 400 DAY))", [driverUser]);
     const operatorId = Number(op.insertId);
+    // Established means verified: since SPINE item 2 the legacy licenseExpiresAt date alone is an
+    // unverified licence (operator_licence_unknown), so the licence is on file and checked.
+    await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('operator', ?, 'driver_licence', 'Class 1', NOW(), DATE_ADD(NOW(), INTERVAL 400 DAY), 'verified')", [operatorId]);
     const [j] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO jobs (jobCode, type, mode, customer, location, status, progress) VALUES (?, 'water_haul', 'transport', 'Acme', 'LSD 12-01-050-08W5', 'dispatched', 0)", [key("JOB").slice(0, 40)]);
     const jobId = Number(j.insertId);
+    // RI-0.6: a job with no load classification is UNKNOWN for dangerous goods; the established fixture classifies its load.
+    await pool.execute("INSERT INTO loadProfiles (jobId, material, classificationStatus, verifiedAt) VALUES (?, 'Produced water', 'verified', NOW())", [jobId]);
     // Insured, inspected, registered — so only the unknowns remain.
     for (const [t, title] of [["cvip_certificate", "CVIP"], ["vehicle_registration", "Registration"], ["insurance_proof", "Pink card"]]) await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('unit', ?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 300 DAY), 'verified')", [unitId, t, title]);
     const [insr] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO insuranceProviders (providerRef, name, role, status) VALUES (?, ?, 'insurer', 'active')", [key("PRV").slice(0, 40), key("Ins").slice(0, 60)]);
@@ -157,7 +165,7 @@ d("jobUnits.create under off, advisory and enforced", () => {
 
     // OFF: the setting is global and persists across runs, so establish it rather than assume it.
     await callerFor(manager).dispatch.enforcementSet({ mode: "off", reason: "Test start — establish the default explicitly" });
-    expect((await callerFor(dispatcher).dispatch.enforcementGet()).mode).toBe("off");
+    expect((await callerFor(manager).dispatch.enforcementGet()).mode).toBe("off");
     // Assigns as it always has, and records that it did so under "off".
     const id1 = await identity(dispatcher).create({ jobId, unitId, operatorId, role: "operator", joinedAt: new Date() });
     const [r1] = await pool.execute<mysql.RowDataPacket[]>("SELECT enforcementModeAtCreate, eligibilityCheckId FROM jobUnits WHERE id = ?", [id1]);
@@ -225,7 +233,7 @@ d("jobUnits.create under off, advisory and enforced", () => {
 
     // Back to off, so other suites' legacy assignments are unaffected.
     await callerFor(manager).dispatch.enforcementSet({ mode: "off", reason: "Test teardown — restore default" });
-    expect((await callerFor(dispatcher).dispatch.enforcementGet()).mode).toBe("off");
+    expect((await callerFor(manager).dispatch.enforcementGet()).mode).toBe("off");
   });
 });
 

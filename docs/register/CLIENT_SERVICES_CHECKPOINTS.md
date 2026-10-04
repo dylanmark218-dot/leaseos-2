@@ -10,7 +10,7 @@ Files: `docs/register/CLIENT_SERVICES_PORTAL_PLAN.md`. No code. Commit `c4aa8c4`
 
 ## CP2 — data model, tracking-token gate, tenant isolation
 
-**Migration:** `drizzle/0175_client_services_portal.sql` (next free number on `main` and on every open branch;
+**Migration:** `drizzle/0245_client_services_portal.sql` (next free number on `main` and on every open branch;
 registered in `docs/architecture/MIGRATION_COLLISION_REGISTER.md`). Additive only.
 
 **Columns added to existing tables:** `jobs.customerAccountId`; `customerAccounts.locationSharing`;
@@ -308,7 +308,7 @@ re-send harmless once `send` becomes transactional.
 ## CP9 — full gate
 
 **Command:** `DATABASE_URL=… bash scripts/ci-gate.sh` (drops and recreates the database, applies every migration
-including `0175_client_services_portal.sql`, then parity, typecheck, the test-file type pin, the bare-procedure
+including `0245_client_services_portal.sql`, then parity, typecheck, the test-file type pin, the bare-procedure
 check, the full vitest run, the production build, the three procedure gates, and the current-state check).
 
 **Result: PASS.**

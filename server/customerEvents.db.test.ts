@@ -1,5 +1,5 @@
 /**
- * 0175 CP8 — every customer-facing moment lands on the outbox, once, beside the in-app alert.
+ * 0245 CP8 — every customer-facing moment lands on the outbox, once, beside the in-app alert.
  *
  * The delivery channel is whatever subscribes to `domainEventOutbox` (the production worker, the
  * workflow rules, a webhook subscription, later an email or SMS channel); nothing here delivers.

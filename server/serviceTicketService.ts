@@ -1,5 +1,5 @@
 /**
- * 0175 — The open-ticket billing lifecycle, stored.
+ * 0245 — The open-ticket billing lifecycle, stored.
  *
  * One place that moves `fieldTickets.billingState`, bumps `billingVersion` and writes the audit row,
  * always under a row lock inside a transaction, so two writers on one ticket are serialized and a

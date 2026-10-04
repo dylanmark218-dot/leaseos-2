@@ -1,5 +1,5 @@
 /**
- * 0175 — Client services, the office side: one-time tracking links, the job's customer account,
+ * 0245 — Client services, the office side: one-time tracking links, the job's customer account,
  * customer document releases, the open-ticket billing lifecycle, and the customer audit ledger.
  *
  * Every procedure is a `roleProcedure`. Scope is the caller's acting organization, resolved on the
@@ -12,6 +12,7 @@ import { z } from "zod";
 import { and, desc, eq } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { actingScopeFor, getDb, jobInScope } from "./db";
+import { requireCallerUnits } from "./unitScope";
 import { CUSTOMER_DOCUMENT_KINDS, DOCUMENT_SOURCE_TYPES, customerAccounts, customerAuditEvents, customerDocumentReleases, jobTrackingLinks, jobs, externalIdentities, LIVE_UNTIL_RULES, LOCATION_MODES, TRACKING_LINK_CONTACT_KINDS } from "../drizzle/schema";
 import { resolveCatalogueDocument } from "./customerDocuments";
 import { fieldTicketInScope } from "./db";
@@ -414,6 +415,8 @@ export const clientServicesRouter = router({
     .input(z.object({ ticketNumber: z.string().min(1).max(64), lineId: z.number().int().positive(), expectedVersion: z.number().int().positive().nullable().optional(), description: z.string().min(1).max(220).optional(), quantity: z.number().nullable().optional(), quantityUnit: z.string().max(30).nullable().optional(), customerVisible: z.boolean().optional(), loadId: z.number().int().positive().nullable().optional(), disposalTicketId: z.number().int().positive().nullable().optional(), unitId: z.number().int().positive().nullable().optional(), periodStartAt: z.coerce.date().nullable().optional(), periodEndAt: z.coerce.date().nullable().optional(), reason: z.string().max(300).optional() }))
     .mutation(async ({ ctx, input }) => {
       const t = await ownTicket(input.ticketNumber, ctx.user.id);
+      // CP1.5 — a corrected unit is named by the caller; it must be the caller's organization's, or not found.
+      await requireCallerUnits(ctx.user.id, { unitId: input.unitId ?? null });
       const x = await loadTicket(input.ticketNumber);
       const d = await db();
       return d.transaction(async tx => {

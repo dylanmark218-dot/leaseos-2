@@ -1,5 +1,5 @@
 /**
- * 0175 CP6 — what a customer does through a tracking link is a record, never a page visit.
+ * 0245 CP6 — what a customer does through a tracking link is a record, never a page visit.
  *
  * Acknowledge, approve (by hash), dispute (with a statement), comment and sign, through the gate,
  * against the database. Each lands as an append-only action row and a ledger entry that carries the

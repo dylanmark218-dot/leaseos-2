@@ -1,5 +1,5 @@
 /**
- * 0175 — Customer-facing domain events on the existing outbox.
+ * 0245 — Customer-facing domain events on the existing outbox.
  *
  * Delivery is never in the transaction. What the transaction does is append one `domainEventOutbox`
  * row beside the domain write (the `enqueueEnforcementEvent` pattern); the production worker drains

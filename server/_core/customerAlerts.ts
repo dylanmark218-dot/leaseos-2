@@ -27,7 +27,7 @@ export function alertText(kind: AlertKind, ctx: { ticketNumber: string; jobCode?
     dispute_update: ["Dispute update", `Your dispute on ${where} has been updated${ctx.detail ? `: ${ctx.detail}` : ""}.`],
     billing_update: ["Billing update", `Billing on ${where} changed${ctx.detail ? `: ${ctx.detail}` : ""}.`],
     job_complete: ["Job complete", `${where} is complete and financially ready.`],
-    // 0175 — the tracking and open-ticket chain. Templates only; nothing private has a kind.
+    // 0245 — the tracking and open-ticket chain. Templates only; nothing private has a kind.
     tracking_link_created: ["Tracking link ready", `A tracking link for ${where} was issued${ctx.detail ? ` to ${ctx.detail}` : ""}.`],
     dispatched: ["Unit dispatched", `A unit has been dispatched to ${where}.`],
     en_route: ["Unit en route", `The unit for ${where} is en route.`],

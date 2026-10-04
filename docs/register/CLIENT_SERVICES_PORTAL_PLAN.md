@@ -65,7 +65,7 @@ only the customer-authorized projection.
 
 ## 3. What is added
 
-**Migration `0175_client_services_portal.sql`** (next free number on `main` and every open branch; register row added):
+**Migration `0245_client_services_portal.sql`** (next free number on `main` and every open branch; register row added):
 - `jobs.customerAccountId`, `customerAccounts.locationSharing`, `fieldTickets.{billingState, billingVersion, customerPoNumber,
   finalizedAt, finalizedByUserId, finalRevisionId, voidedAt, voidedByUserId, voidReason}`, `fieldTicketLines.{customerVisible,
   loadId, disposalTicketId, unitId, periodStartAt, periodEndAt, addedByUserId, amendsLineId}`, alert-kind enum extension.
