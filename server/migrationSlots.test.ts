@@ -94,6 +94,12 @@ describe("the real tree", () => {
     // merging main, 0229 was claimed by the integration hub and 0230–0235 by other open branches, so it
     // moved to 0236, the first slot free on main and on all 144 remote branches at the scan.
     expect(files).toContain("0236_compliance_document_recorder.sql");
+    // The marketplace (#109) took 0237–0240. Drafted as 0189–0192; main took 0189, 0191 and 0192 first, so it
+    // moved to 0233–0236; main then took 0236 (above) with 0233–0235 claimed by other open branches, so it
+    // moved again, unchanged, to 0237–0240, the first contiguous slots free on main and every remote ref.
+    expect(files.filter(f => f.includes("_marketplace_"))).toEqual([
+      "0237_marketplace_bid_award.sql", "0238_marketplace_contracts.sql", "0239_marketplace_social_layer.sql", "0240_marketplace_verified_readiness.sql",
+    ]);
     // The Safety Program Builder's follow-up, the event-chain uniqueness guard, took 0241. Drafted as 0233, then 0236, then 0237;
     // other branches claimed each before it merged (0233: the external source registry above, which merged it, and
     // billing-invoicing-ar; 0234–0235: payroll P4; 0236: marketplace-main-reconcile and the driver portfolio hardening
