@@ -9,9 +9,22 @@
  * B1 is the one that would be embarrassing to get wrong, so it does not trust the schema — it
  * reads every column of the stored row back as text and searches all of them for the plaintext.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import mysql from "mysql2/promise";
 import { readFileSync } from "node:fs";
+
+/**
+ * The store's randomness, made suppliable for one test (B2b). A 24-byte draw takes the next queued
+ * buffer when one is queued and is real randomness otherwise, so every other test here runs on the
+ * real generator. The ref is the only 24-byte draw `createSecret` makes (the envelope's IV is 12).
+ */
+const supplied = vi.hoisted(() => ({ refBytes: [] as Buffer[] }));
+vi.mock("node:crypto", async importOriginal => {
+  const real = await importOriginal<typeof import("node:crypto")>();
+  const randomBytes = ((size: number, ...rest: never[]) =>
+    size === 24 && supplied.refBytes.length ? supplied.refBytes.shift()! : (real.randomBytes as (...a: unknown[]) => Buffer)(size, ...rest)) as typeof real.randomBytes;
+  return { ...real, randomBytes, default: { ...real, randomBytes } };
+});
 import {
   createSecret,
   describeSecret,
@@ -86,10 +99,41 @@ d("B1/B2 — the plaintext is not there, and the reference does not encode it", 
     expect((await rawRow(a.secretRef)).envelope).not.toBe((await rawRow(b.secretRef)).envelope);
   });
 
-  it("refs are opaque and do not leak the purpose or the value", async () => {
-    const { secretRef } = await createSecret({ purpose: "MFA_SECRET", plaintext: "JBSWY3DPEHPK3PXP", keys });
-    expect(secretRef).toMatch(/^sec_[A-Za-z0-9_-]{32}$/);
-    expect(secretRef.toLowerCase()).not.toContain("mfa");
+  it("B2b. a ref is 24 random bytes and nothing else — not the purpose, not the plaintext", async () => {
+    /*
+     * Opaque, as the store defines it: random, never derived from the value, carrying nothing about
+     * it. Asserted exactly rather than by searching the ref for words. The bytes the store draws are
+     * supplied, so the ref it must return is known in advance; a ref that mixed in the purpose or the
+     * plaintext — a prefix, a hash, a counter — differs from it.
+     *
+     * The first supplied ref spells "mfa" and "MFA_SECRET" on purpose. Random bytes spell words; the
+     * test this replaced searched for "mfa" and failed about once in 1,100 runs on a correct store.
+     */
+    const asBytes = (s: string) => Buffer.from(s, "base64url");
+    // Fresh each run (the column is unique), but known before the store draws them.
+    const { randomBytes: realRandomBytes } = await vi.importActual<typeof import("node:crypto")>("node:crypto");
+    const spellsThePurpose = asBytes(`mfa_MFA_SECRET_${realRandomBytes(24).toString("base64url").slice(0, 17)}`);   // 32 chars = 24 bytes
+    const another = realRandomBytes(24);
+    supplied.refBytes.push(spellsThePurpose, another);
+
+    const a = await createSecret({ purpose: "MFA_SECRET", plaintext: "JBSWY3DPEHPK3PXP", keys });
+    const b = await createSecret({ purpose: "PROVIDER_CREDENTIAL", plaintext: "a-different-value-entirely", keys });
+
+    expect(supplied.refBytes, "each ref came from one 24-byte draw").toEqual([]);
+    expect(a.secretRef).toBe(`sec_${spellsThePurpose.toString("base64url")}`);
+    expect(a.secretRef.startsWith("sec_mfa_MFA_SECRET_")).toBe(true);   // spells the purpose, and is still a valid ref
+    expect(b.secretRef).toBe(`sec_${another.toString("base64url")}`);
+    // What callers hold is what the row is keyed by.
+    expect((await rawRow(a.secretRef)).purpose).toBe("MFA_SECRET");
+    expect((await rawRow(b.secretRef)).purpose).toBe("PROVIDER_CREDENTIAL");
+
+    // And on the real generator: the format, exactly 24 bytes behind it, and canonical encoding.
+    const real = await createSecret({ purpose: "MFA_SECRET", plaintext: "JBSWY3DPEHPK3PXP", keys });
+    expect(real.secretRef).toMatch(/^sec_[A-Za-z0-9_-]{32}$/);
+    const body = real.secretRef.slice("sec_".length);
+    expect(asBytes(body)).toHaveLength(24);
+    expect(asBytes(body).toString("base64url")).toBe(body);
+    expect(real.secretRef).not.toBe(a.secretRef);
   });
 });
 
