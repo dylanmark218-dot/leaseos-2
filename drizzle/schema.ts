@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, date, decimal, double, index, int, json, mysqlEnum, mysqlTable, text, timestamp, tinyint, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { bigint, boolean, date, decimal, double, index, int, json, mysqlEnum, mysqlTable, smallint, text, timestamp, tinyint, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
@@ -19,6 +19,8 @@ export const jobs = mysqlTable("jobs", {
   orgRef: varchar("orgRef", { length: 64 }),
   /** 0134 — the client organization a person linked; `customer` stays as the captured text. */
   customerOrgRef: varchar("customerOrgRef", { length: 64 }),
+  /** 0245 — the customer account this job is for, when a person assigned one; the portal lists a job by it. */
+  customerAccountId: int("customerAccountId"),
   jobCode: varchar("jobCode", { length: 32 }).notNull().unique(),
   type: varchar("type", { length: 120 }).notNull(),
   mode: mysqlEnum("mode", ["general", "hydrovac", "recovery", "transport"])
@@ -1180,6 +1182,10 @@ export const dailyLogs = mysqlTable("dailyLogs", {
 // This table records WHAT HAPPENED. It deliberately carries no rates or
 // amounts — "45 minutes standby" is a fact; whether that becomes money is the
 // rate engine's decision. Keeps accounting logic out of field evidence.
+/** 0245 — the open-ticket billing lifecycle. Explicit; every transition is audited. */
+export const BILLING_STATES = ["DRAFT", "OPEN", "AWAITING_CUSTOMER_REVIEW", "CUSTOMER_ACCEPTED", "DISPUTED", "FINALIZED", "INVOICED", "VOID"] as const;
+export type BillingState = (typeof BILLING_STATES)[number];
+
 export const fieldTickets = mysqlTable("fieldTickets", {
   id: int("id").autoincrement().primaryKey(),
   ticketNumber: varchar("ticketNumber", { length: 64 }).notNull().unique(),
@@ -1218,6 +1224,17 @@ export const fieldTickets = mysqlTable("fieldTickets", {
   ])
     .default("unsigned")
     .notNull(),
+  // 0245 — the open-ticket billing lifecycle, stored rather than only derived. `billingVersion` moves
+  // under a row lock on every line write; FINALIZED freezes the lines behind a `final` revision.
+  billingState: mysqlEnum("billingState", [...BILLING_STATES]).default("DRAFT").notNull(),
+  billingVersion: int("billingVersion").default(1).notNull(),
+  customerPoNumber: varchar("customerPoNumber", { length: 80 }),
+  finalizedAt: timestamp("finalizedAt"),
+  finalizedByUserId: int("finalizedByUserId"),
+  finalRevisionId: int("finalRevisionId"),
+  voidedAt: timestamp("voidedAt"),
+  voidedByUserId: int("voidedByUserId"),
+  voidReason: varchar("voidReason", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -1268,6 +1285,16 @@ export const fieldTicketLines = mysqlTable("fieldTicketLines", {
   // is operational data worth having, not something to overwrite.
   operatorStatement: varchar("operatorStatement", { length: 220 }),
   customerStatement: varchar("customerStatement", { length: 220 }),
+  // 0245 — internal-only lines never reach a customer projection; a line may name what it bills
+  // (a load, a disposal ticket, a unit, a period) and may amend a frozen line rather than edit it.
+  customerVisible: boolean("customerVisible").default(true).notNull(),
+  loadId: int("loadId"),
+  disposalTicketId: int("disposalTicketId"),
+  unitId: int("unitId"),
+  periodStartAt: timestamp("periodStartAt"),
+  periodEndAt: timestamp("periodEndAt"),
+  addedByUserId: int("addedByUserId"),
+  amendsLineId: int("amendsLineId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -4994,6 +5021,8 @@ export const customerAccounts = mysqlTable("customerAccounts", {
   // v21.11 — contract rules: which delays the customer pays for, and the post-site billing basis.
   delayBillingRulesJson: text("delayBillingRulesJson"),
   postSiteBillingRuleJson: text("postSiteBillingRuleJson"),
+  /** 0245 — what an authenticated portal identity may see of a unit's position. `none` until a person turns it on. */
+  locationSharing: mysqlEnum("locationSharing", ["none", "approximate", "live"]).default("none").notNull(),
   status: mysqlEnum("status", ["active", "on_hold", "inactive"]).default("active").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   // 0217 — the account profile: the canonical commercial party. Additive; NULL/defaulted for every prior row.
@@ -5303,7 +5332,7 @@ export type InsertExternalAccessLog = typeof externalAccessLog.$inferInsert;
  * v21.14 — Customer alert preferences
  * ================================================================== */
 
-export const CUSTOMER_ALERT_KINDS = ["arrival", "work_start", "delay", "breakdown", "incident_notice", "load_complete", "disposal_complete", "signoff_ready", "r1_available", "r2_available", "document_ready", "dispute_update", "billing_update", "job_complete"] as const;
+export const CUSTOMER_ALERT_KINDS = ["arrival", "work_start", "delay", "breakdown", "incident_notice", "load_complete", "disposal_complete", "signoff_ready", "r1_available", "r2_available", "document_ready", "dispute_update", "billing_update", "job_complete", "tracking_link_created", "dispatched", "en_route", "on_location", "ticket_ready_for_review", "invoice_issued"] as const;
 
 export const externalAlertPreferences = mysqlTable("externalAlertPreferences", {
   id: int("id").autoincrement().primaryKey(),
@@ -8400,6 +8429,24 @@ export const knowledgeSources = mysqlTable("knowledgeSources", {
   conditionsToUnblockJson: json("conditionsToUnblockJson"),
   officialSourcesJson: json("officialSourcesJson"),
 
+  /* 0197: the catalogue half — what the source is. Written by registerCatalogueEntry, which never touches the licence half. */
+  sourceKind: mysqlEnum("sourceKind", ["api", "html", "pdf", "xml", "json", "csv", "geojson", "warc", "rss", "sitemap"]),
+  authorityLevel: mysqlEnum("authorityLevel", [
+    "law", "official_guidance", "recognized_standard", "manufacturer",
+    "company_policy", "operational", "unverified",
+  ]).default("unverified").notNull(),
+  domainsJson: json("domainsJson"),
+  topicsJson: json("topicsJson"),
+  refreshIntervalHours: int("refreshIntervalHours"),
+  crawlPolicyJson: json("crawlPolicyJson"),
+  termsUrl: varchar("termsUrl", { length: 500 }),
+  accessControlled: boolean("accessControlled").default(false).notNull(),
+  robotsStatus: mysqlEnum("robotsStatus", ["unchecked", "fetched", "absent", "unreachable"]).default("unchecked").notNull(),
+  robotsCheckedAt: timestamp("robotsCheckedAt"),
+  licenceNotes: text("licenceNotes"),
+  active: boolean("active").default(true).notNull(),
+  deactivatedReason: varchar("deactivatedReason", { length: 300 }),
+
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -8476,9 +8523,56 @@ export const knowledgeChunks = mysqlTable("knowledgeChunks", {
   section: varchar("section", { length: 200 }),
   page: int("page"),
   authorizedByAssessmentId: varchar("authorizedByAssessmentId", { length: 64 }).notNull(),
+  /* 0197: which retrieval, what the text hashes to, what it is about. Null only on pre-0197 rows. */
+  snapshotRef: varchar("snapshotRef", { length: 64 }),
+  contentHash: varchar("contentHash", { length: 64 }),
+  topicsJson: json("topicsJson"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 export type KnowledgeChunkRow = typeof knowledgeChunks.$inferSelect;
+
+/**
+ * One row per retrieval attempt, failures included (0197).
+ *
+ * Append-only, enforced by triggers: no DELETE, and no UPDATE except recording
+ * the extraction outcome once. `contentSha256` is recomputed by LeaseOS from
+ * the bytes; the collector's claim is kept in `declaredSha256` for the record.
+ */
+export const knowledgeSnapshots = mysqlTable("knowledgeSnapshots", {
+  id: int("id").autoincrement().primaryKey(),
+  snapshotRef: varchar("snapshotRef", { length: 64 }).notNull().unique(),
+  sourceId: varchar("sourceId", { length: 64 }).notNull(),
+  documentRef: varchar("documentRef", { length: 64 }).notNull(),
+  url: varchar("url", { length: 1000 }).notNull(),
+  retrievedAt: timestamp("retrievedAt").notNull(),
+  collectorKind: mysqlEnum("collectorKind", ["api", "html", "pdf", "browser", "geodata", "sitemap", "rss", "common_crawl"]).notNull(),
+  collectorVersion: varchar("collectorVersion", { length: 40 }).notNull(),
+  outcome: mysqlEnum("outcome", ["first_seen", "unchanged", "changed", "unavailable", "hash_mismatch", "unparseable"]).notNull(),
+  outcomeReason: varchar("outcomeReason", { length: 500 }),
+  httpStatus: int("httpStatus"),
+  contentType: varchar("contentType", { length: 120 }),
+  etag: varchar("etag", { length: 200 }),
+  lastModified: varchar("lastModified", { length: 64 }),
+  byteLength: bigint("byteLength", { mode: "number" }),
+  contentSha256: varchar("contentSha256", { length: 64 }),
+  declaredSha256: varchar("declaredSha256", { length: 128 }),
+  rawObjectKey: varchar("rawObjectKey", { length: 300 }),
+  previousSnapshotRef: varchar("previousSnapshotRef", { length: 64 }),
+  versionRef: varchar("versionRef", { length: 64 }),
+  publishedAt: timestamp("publishedAt"),
+  effectiveFrom: timestamp("effectiveFrom"),
+  effectiveUntil: timestamp("effectiveUntil"),
+  parserVersion: varchar("parserVersion", { length: 40 }),
+  extractionStatus: mysqlEnum("extractionStatus", ["pending", "extracted", "failed", "not_applicable"]).default("pending").notNull(),
+  extractionError: varchar("extractionError", { length: 500 }),
+  provenanceJson: json("provenanceJson"),
+  recordedByUserId: int("recordedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  documentIdx: index("knowledgeSnapshots_document_idx").on(t.documentRef, t.retrievedAt),
+  sourceIdx: index("knowledgeSnapshots_source_idx").on(t.sourceId),
+}));
+export type KnowledgeSnapshotRow = typeof knowledgeSnapshots.$inferSelect;
 
 
 
@@ -9360,6 +9454,140 @@ export const calibrationSweepFindings = mysqlTable("calibrationSweepFindings", {
   determinationBasis: varchar("determinationBasis", { length: 500 }),
 });
 
+/* ==================================================================
+ * 0245 — Client services: tracking links, document releases, customer actions, customer audit ledger
+ * ================================================================== */
+
+export const TRACKING_LINK_CONTACT_KINDS = ["customer", "consultant", "lease_representative", "site_supervisor", "customer_contact", "other"] as const;
+export const LOCATION_MODES = ["none", "approximate", "live"] as const;
+export const LIVE_UNTIL_RULES = ["until_completion", "hours_after_completion", "custom", "manual"] as const;
+
+/** A one-time tracking link: a random token (stored only as its hash) that projects one job to one recipient. */
+export const jobTrackingLinks = mysqlTable("jobTrackingLinks", {
+  id: int("id").autoincrement().primaryKey(),
+  linkRef: varchar("linkRef", { length: 64 }).notNull().unique(),
+  /** The acting organization of the creator; the resolver re-checks the job against it on every request. */
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull(),
+  customerAccountId: int("customerAccountId"),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+  label: varchar("label", { length: 120 }),
+  contactKind: mysqlEnum("contactKind", [...TRACKING_LINK_CONTACT_KINDS]),
+  contactName: varchar("contactName", { length: 180 }),
+  contactEmail: varchar("contactEmail", { length: 220 }),
+  contactPhone: varchar("contactPhone", { length: 60 }),
+  externalIdentityId: int("externalIdentityId"),
+  scopeJson: text("scopeJson").notNull(),
+  locationMode: mysqlEnum("locationMode", [...LOCATION_MODES]).default("none").notNull(),
+  liveUntilRule: mysqlEnum("liveUntilRule", [...LIVE_UNTIL_RULES]).default("hours_after_completion").notNull(),
+  liveGraceHours: int("liveGraceHours"),
+  liveExpiresAt: timestamp("liveExpiresAt"),
+  expiresAt: timestamp("expiresAt"),
+  maxAccessCount: int("maxAccessCount"),
+  accessCount: int("accessCount").default(0).notNull(),
+  lastAccessedAt: timestamp("lastAccessedAt"),
+  status: mysqlEnum("status", ["active", "revoked", "disabled", "superseded"]).default("active").notNull(),
+  revokedAt: timestamp("revokedAt"),
+  revokedByUserId: int("revokedByUserId"),
+  revokedReason: varchar("revokedReason", { length: 300 }),
+  supersededByLinkId: int("supersededByLinkId"),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type JobTrackingLinkRow = typeof jobTrackingLinks.$inferSelect;
+export type InsertJobTrackingLink = typeof jobTrackingLinks.$inferInsert;
+
+/** Every use of a link, allowed or refused. The client address is stored only as a hash. */
+export const jobTrackingLinkAccess = mysqlTable("jobTrackingLinkAccess", {
+  id: int("id").autoincrement().primaryKey(),
+  linkId: int("linkId").notNull(),
+  action: varchar("action", { length: 40 }).notNull(),
+  outcome: mysqlEnum("outcome", ["allowed", "denied"]).notNull(),
+  detail: varchar("detail", { length: 300 }),
+  ipHash: varchar("ipHash", { length: 64 }),
+  userAgent: varchar("userAgent", { length: 200 }),
+  at: timestamp("at").notNull(),
+});
+
+export const CUSTOMER_DOCUMENT_KINDS = ["job_ticket", "load_ticket", "disposal_ticket", "scale_ticket", "signed_field_ticket", "work_order", "service_report", "proof_of_delivery", "final_invoice", "customer_receipt", "other"] as const;
+export const DOCUMENT_SOURCE_TYPES = ["fieldTicketDocument", "evidenceRecord", "commercialDocument"] as const;
+
+/** A release points into the catalogue the document already lives in, carrying that record's own number. */
+export const customerDocumentReleases = mysqlTable("customerDocumentReleases", {
+  id: int("id").autoincrement().primaryKey(),
+  releaseRef: varchar("releaseRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull(),
+  customerAccountId: int("customerAccountId"),
+  sourceType: mysqlEnum("sourceType", [...DOCUMENT_SOURCE_TYPES]).notNull(),
+  sourceId: int("sourceId").notNull(),
+  documentRef: varchar("documentRef", { length: 80 }).notNull(),
+  kind: mysqlEnum("kind", [...CUSTOMER_DOCUMENT_KINDS]).notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  contentHash: varchar("contentHash", { length: 64 }),
+  releasedByUserId: int("releasedByUserId").notNull(),
+  releasedAt: timestamp("releasedAt").notNull(),
+  expiresAt: timestamp("expiresAt"),
+  withdrawnAt: timestamp("withdrawnAt"),
+  withdrawnByUserId: int("withdrawnByUserId"),
+  withdrawReason: varchar("withdrawReason", { length: 300 }),
+  status: mysqlEnum("status", ["released", "withdrawn"]).default("released").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({ source: uniqueIndex("customerDocumentReleases_source_unique").on(t.sourceType, t.sourceId) }));
+export type CustomerDocumentReleaseRow = typeof customerDocumentReleases.$inferSelect;
+
+export const CUSTOMER_ACTION_KINDS = ["acknowledge", "approve", "dispute", "comment", "sign"] as const;
+
+/** What a customer did to a ticket. Append-only; a page visit is never an action. */
+export const customerTicketActions = mysqlTable("customerTicketActions", {
+  id: int("id").autoincrement().primaryKey(),
+  actionRef: varchar("actionRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull(),
+  fieldTicketId: int("fieldTicketId").notNull(),
+  customerAccountId: int("customerAccountId"),
+  kind: mysqlEnum("kind", [...CUSTOMER_ACTION_KINDS]).notNull(),
+  actorKind: mysqlEnum("actorKind", ["tracking_link", "portal_identity", "internal_user"]).notNull(),
+  trackingLinkId: int("trackingLinkId"),
+  externalIdentityId: int("externalIdentityId"),
+  userId: int("userId"),
+  representativeName: varchar("representativeName", { length: 180 }),
+  representativeTitle: varchar("representativeTitle", { length: 120 }),
+  customerPoNumber: varchar("customerPoNumber", { length: 80 }),
+  comment: text("comment"),
+  snapshotHash: varchar("snapshotHash", { length: 64 }),
+  revisionId: int("revisionId"),
+  signatureName: varchar("signatureName", { length: 180 }),
+  signaturePayloadHash: varchar("signaturePayloadHash", { length: 64 }),
+  ipHash: varchar("ipHash", { length: 64 }),
+  userAgent: varchar("userAgent", { length: 200 }),
+  at: timestamp("at").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CustomerTicketActionRow = typeof customerTicketActions.$inferSelect;
+
+/** The customer audit ledger: append-only, hash-chained per organization. */
+export const customerAuditEvents = mysqlTable("customerAuditEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  eventType: varchar("eventType", { length: 80 }).notNull(),
+  jobId: int("jobId"),
+  fieldTicketId: int("fieldTicketId"),
+  trackingLinkId: int("trackingLinkId"),
+  externalIdentityId: int("externalIdentityId"),
+  actorUserId: int("actorUserId"),
+  subjectType: varchar("subjectType", { length: 60 }).notNull(),
+  subjectRef: varchar("subjectRef", { length: 120 }).notNull(),
+  eventJson: text("eventJson").notNull(),
+  ipHash: varchar("ipHash", { length: 64 }),
+  previousHash: varchar("previousHash", { length: 64 }),
+  eventHash: varchar("eventHash", { length: 64 }).notNull(),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CustomerAuditEventRow = typeof customerAuditEvents.$inferSelect;
 /* ------------------------------------------------------------------ */
 /* 0199 — Fleet maintenance, checkpoint 1: who owns a work order        */
 /* ------------------------------------------------------------------ */
@@ -10467,6 +10695,131 @@ export const jobCommercialSnapshots = mysqlTable("jobCommercialSnapshots", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/* ==================================================================
+ * v23.26 — 0220: the canonical ELD event ledger
+ * ================================================================== */
+
+/**
+ * 0220 — exactly one canonical accepted ELD event per device-minted `eventRef` and per
+ * (enrolled device, device-local sequence). Append-only: BEFORE UPDATE and BEFORE DELETE triggers
+ * refuse every mutation, and a correction is a later row naming this one in `supersedesEventRef`.
+ *
+ * Nothing derived lives here — no hours remaining, no verdict, no review state. `orgRef` is the
+ * enrolled device's organization, never a client value. The two hashes are computable on the device
+ * from what the device knows (see `shared/eld/eldEvent.ts`), so a device can verify what the server
+ * holds. `previousEventHash` is the device's claim about its predecessor; the server compares it to
+ * the stored predecessor when one exists and reports the verdict rather than storing it.
+ */
+export const eldEvents = mysqlTable("eldEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  /** Null only for rows that did not come from an enrolled field device (integration, office, migration — none written yet). */
+  fieldDeviceId: int("fieldDeviceId"),
+  deviceSequence: bigint("deviceSequence", { mode: "number" }),
+  /** Resolved on the server from the enrolled device's user. Null = no operator identity (unidentified). */
+  operatorId: int("operatorId"),
+  unitId: int("unitId"),
+  eventType: varchar("eventType", { length: 40 }).notNull(),
+  eventCode: varchar("eventCode", { length: 40 }),
+  dutyStatus: mysqlEnum("dutyStatus", ["driving", "on_duty", "sleeper_berth", "off_duty"]),
+  recordOrigin: mysqlEnum("recordOrigin", ["automatic", "driver", "office_edit", "assumed_unidentified", "integration", "legacy"]).notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["field_device", "integration_client", "office", "migration"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  /** The device's clock, kept even when it is wrong. `receivedAt` is the server's. */
+  eventAt: timestamp("eventAt", { fsp: 3 }).notNull(),
+  eventUtcOffsetMinutes: smallint("eventUtcOffsetMinutes"),
+  receivedAt: timestamp("receivedAt", { fsp: 3 }).notNull(),
+  latitude: double("latitude"),
+  longitude: double("longitude"),
+  locationAccuracyM: double("locationAccuracyM"),
+  locationSource: mysqlEnum("locationSource", ["gps", "network", "manual", "ecm", "none"]),
+  jurisdiction: varchar("jurisdiction", { length: 8 }),
+  odometerKm: double("odometerKm"),
+  engineHours: double("engineHours"),
+  vehicleSpeedKph: double("vehicleSpeedKph"),
+  annotation: varchar("annotation", { length: 500 }),
+  supersedesEventRef: varchar("supersedesEventRef", { length: 64 }),
+  canonicalJson: text("canonicalJson").notNull(),
+  payloadHash: varchar("payloadHash", { length: 64 }).notNull(),
+  previousEventHash: varchar("previousEventHash", { length: 64 }),
+  eventHash: varchar("eventHash", { length: 64 }).notNull(),
+  hashVersion: varchar("hashVersion", { length: 16 }).default("eld-h1").notNull(),
+  submittedByUserId: int("submittedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  deviceSequenceUnique: uniqueIndex("eldEvents_device_sequence_unique").on(t.fieldDeviceId, t.deviceSequence),
+  operatorTime: index("eldEvents_operator_time").on(t.operatorId, t.eventAt),
+  unitTime: index("eldEvents_unit_time").on(t.unitId, t.eventAt),
+  orgTime: index("eldEvents_org_time").on(t.orgRef, t.eventAt),
+  supersedes: index("eldEvents_supersedes").on(t.supersedesEventRef),
+}));
+
+/**
+ * 0220 — an attempted event that collided with an existing `eventRef` or (device, sequence) while
+ * carrying different content. The canonical row is untouched; the attempt is kept whole. Immutable
+ * like the ledger itself. Unique per (canonical row, attempted hash) so re-sending the same
+ * conflicting copy is recorded once.
+ */
+export const eldEventIngestConflicts = mysqlTable("eldEventIngestConflicts", {
+  id: int("id").autoincrement().primaryKey(),
+  conflictRef: varchar("conflictRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  fieldDeviceId: int("fieldDeviceId"),
+  collisionKind: mysqlEnum("collisionKind", ["event_ref", "device_sequence"]).notNull(),
+  canonicalEventId: int("canonicalEventId").notNull(),
+  canonicalEventRef: varchar("canonicalEventRef", { length: 64 }).notNull(),
+  canonicalPayloadHash: varchar("canonicalPayloadHash", { length: 64 }).notNull(),
+  canonicalEventHash: varchar("canonicalEventHash", { length: 64 }).notNull(),
+  attemptedEventRef: varchar("attemptedEventRef", { length: 64 }).notNull(),
+  attemptedDeviceSequence: bigint("attemptedDeviceSequence", { mode: "number" }),
+  attemptedCanonicalJson: text("attemptedCanonicalJson").notNull(),
+  attemptedPayloadHash: varchar("attemptedPayloadHash", { length: 64 }).notNull(),
+  attemptedPreviousEventHash: varchar("attemptedPreviousEventHash", { length: 64 }),
+  attemptedEventHash: varchar("attemptedEventHash", { length: 64 }).notNull(),
+  hashVersion: varchar("hashVersion", { length: 16 }).default("eld-h1").notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["field_device", "integration_client", "office", "migration"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  submittedByUserId: int("submittedByUserId"),
+  receivedAt: timestamp("receivedAt", { fsp: 3 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  attemptUnique: uniqueIndex("eldEventIngestConflicts_attempt_unique").on(t.canonicalEventId, t.attemptedEventHash),
+  device: index("eldEventIngestConflicts_device").on(t.fieldDeviceId, t.receivedAt),
+  org: index("eldEventIngestConflicts_org").on(t.orgRef, t.receivedAt),
+}));
+
+export type EldEventRow = typeof eldEvents.$inferSelect;
+export type InsertEldEvent = typeof eldEvents.$inferInsert;
+export type EldEventIngestConflictRow = typeof eldEventIngestConflicts.$inferSelect;
+export type InsertEldEventIngestConflict = typeof eldEventIngestConflicts.$inferInsert;
+
+/**
+ * 0224 — where an operator's duty day begins: an IANA zone and a local start minute, in force from
+ * `effectiveFrom`. History, never edited (triggers refuse UPDATE and DELETE); a change is a new row.
+ * The one in force at an instant is the latest `effectiveFrom` at or before it. `dayStartMinutes`
+ * is held to 0–1439 by a CHECK in the migration. Recording one decides no limit.
+ */
+export const eldDutyDayDesignations = mysqlTable("eldDutyDayDesignations", {
+  id: int("id").autoincrement().primaryKey(),
+  designationRef: varchar("designationRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  operatorId: int("operatorId").notNull(),
+  timezone: varchar("timezone", { length: 64 }).notNull(),
+  dayStartMinutes: smallint("dayStartMinutes").notNull(),
+  effectiveFrom: timestamp("effectiveFrom", { fsp: 3 }).notNull(),
+  reason: varchar("reason", { length: 300 }).notNull(),
+  /** The IANA database version of the server that recorded it. */
+  tzVersion: varchar("tzVersion", { length: 16 }),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  recordedAt: timestamp("recordedAt", { fsp: 3 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  operatorEffective: index("eldDutyDayDesignations_operator_effective").on(t.orgRef, t.operatorId, t.effectiveFrom),
+}));
+
+export type EldDutyDayDesignationRow = typeof eldDutyDayDesignations.$inferSelect;
+export type InsertEldDutyDayDesignation = typeof eldDutyDayDesignations.$inferInsert;
 /* ------------------------------------------------------------------ */
 /* 0221 — Fleet maintenance, checkpoint 2: defect to return to service */
 /* ------------------------------------------------------------------ */
@@ -11060,9 +11413,332 @@ export const safetyProgramEvents = mysqlTable("safetyProgramEvents", {
   previousHash: varchar("previousHash", { length: 64 }),
   eventHash: varchar("eventHash", { length: 64 }).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-}, t => ({ subjectIdx: index("safetyProgramEvents_subject").on(t.subjectType, t.subjectRef) }));
+}, t => ({
+  subjectIdx: index("safetyProgramEvents_subject").on(t.subjectType, t.subjectRef),
+  /** One successor per event (0241): a concurrent writer extends the chain instead of forking it. */
+  previousHashUnique: uniqueIndex("safetyProgramEvents_previousHash_unique").on(t.previousHash),
+}));
 export type SafetyProgramEventRow = typeof safetyProgramEvents.$inferSelect;
 
+
+// ========================= MARKETPLACE (0237) =========================
+// The commercial layer between a CLIENT organization that needs work performed
+// and the CONTRACTOR organizations able to perform it. Distinct from the
+// dispatch posting/bid tables above, which record one company's own operators'
+// willingness to take a shift. Every row here carries the organization it
+// belongs to; a bid revision is write-once; an award binds to a content hash.
+// The rules live in server/_core/marketplace.ts (pure) and are applied by
+// server/_core/marketplaceService.ts.
+
+export const marketplacePostings = mysqlTable("marketplacePostings", {
+  id: int("id").autoincrement().primaryKey(),
+  postingRef: varchar("postingRef", { length: 64 }).notNull().unique(),
+  /** The organization posting the work. The only organization that may edit, close, award or cancel it. */
+  clientOrgRef: varchar("clientOrgRef", { length: 40 }).notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  workType: varchar("workType", { length: 60 }).notNull(),
+  description: text("description"),
+  pickupLocation: varchar("pickupLocation", { length: 220 }),
+  pickupLsd: varchar("pickupLsd", { length: 40 }),
+  destination: varchar("destination", { length: 220 }),
+  destinationLsd: varchar("destinationLsd", { length: 40 }),
+  pickupLat: double("pickupLat"),
+  pickupLng: double("pickupLng"),
+  /** Thousandths of `quantityUnit` — 600 m³ is 600000 with unit M3. */
+  estimatedQuantityMillis: int("estimatedQuantityMillis"),
+  quantityUnit: varchar("quantityUnit", { length: 20 }),
+  equipmentType: varchar("equipmentType", { length: 120 }),
+  unitsRequired: int("unitsRequired"),
+  estimatedDurationMinutes: int("estimatedDurationMinutes"),
+  estimatedDistanceKm: double("estimatedDistanceKm"),
+  requestedStart: timestamp("requestedStart"),
+  deadline: timestamp("deadline"),
+  /** Enforced server-side: a bid at or after this instant is refused whatever the state says. */
+  biddingClosesAt: timestamp("biddingClosesAt"),
+  /** The rate structure the client asks bids in; `any` accepts every pricing type. */
+  pricingBasis: mysqlEnum("pricingBasis", ["fixed_price", "unit_rate", "hourly", "combination", "any"]).default("any").notNull(),
+  /** `sealed`: the client cannot read bid pricing until bidding closes. Enforced in the read model. */
+  visibility: mysqlEnum("visibility", ["open", "sealed"]).default("sealed").notNull(),
+  distribution: mysqlEnum("distribution", ["public", "invite_only"]).default("public").notNull(),
+  operatingArea: varchar("operatingArea", { length: 120 }),
+  currency: varchar("currency", { length: 3 }).default("CAD").notNull(),
+  /** `PostingRequirements` — certifications, permits, dangerous goods, insurance minimum, equipment. */
+  requirementsJson: text("requirementsJson").notNull(),
+  /** Supporting documents as name + sha256 + size; the bytes live in the vault. */
+  documentsJson: text("documentsJson").notNull(),
+  state: mysqlEnum("state", ["draft", "published", "bidding", "bidding_closed", "awarded", "contracted", "dispatched", "active", "completed", "closed", "cancelled"]).default("draft").notNull(),
+  /** Optimistic concurrency on every state change; a stale writer is refused, not merged. */
+  version: int("version").default(1).notNull(),
+  publishedAt: timestamp("publishedAt"),
+  biddingOpenedAt: timestamp("biddingOpenedAt"),
+  biddingClosedAt: timestamp("biddingClosedAt"),
+  awardedAt: timestamp("awardedAt"),
+  cancelledAt: timestamp("cancelledAt"),
+  cancelReason: varchar("cancelReason", { length: 500 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({
+  clientIdx: index("marketplacePostings_client_idx").on(t.clientOrgRef, t.state),
+  stateIdx: index("marketplacePostings_state_idx").on(t.state, t.biddingClosesAt),
+}));
+
+export const marketplaceInvitations = mysqlTable("marketplaceInvitations", {
+  id: int("id").autoincrement().primaryKey(),
+  invitationRef: varchar("invitationRef", { length: 64 }).notNull().unique(),
+  postingId: int("postingId").notNull(),
+  invitedOrgRef: varchar("invitedOrgRef", { length: 40 }).notNull(),
+  status: mysqlEnum("status", ["sent", "declined", "withdrawn"]).default("sent").notNull(),
+  invitedByUserId: int("invitedByUserId").notNull(),
+  respondedAt: timestamp("respondedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  postingOrg: uniqueIndex("marketplaceInvitations_posting_org_unique").on(t.postingId, t.invitedOrgRef),
+  invitedIdx: index("marketplaceInvitations_invited_idx").on(t.invitedOrgRef, t.status),
+}));
+
+/**
+ * The bid HEAD: one per (posting, bidder). Its state moves; its content does
+ * not live here except as the working draft. Every submission is a revision.
+ */
+export const marketplaceBids = mysqlTable("marketplaceBids", {
+  id: int("id").autoincrement().primaryKey(),
+  bidRef: varchar("bidRef", { length: 64 }).notNull().unique(),
+  postingId: int("postingId").notNull(),
+  bidderOrgRef: varchar("bidderOrgRef", { length: 40 }).notNull(),
+  state: mysqlEnum("state", ["draft", "submitted", "withdrawn", "shortlisted", "accepted", "rejected"]).default("draft").notNull(),
+  /** The revision that currently stands; NULL while draft or withdrawn. */
+  currentRevisionId: int("currentRevisionId"),
+  revisionCount: int("revisionCount").default(0).notNull(),
+  /** The only mutable content: the bidder's working draft. Submission freezes it into a revision. */
+  draftContentJson: text("draftContentJson"),
+  version: int("version").default(1).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  submittedAt: timestamp("submittedAt"),
+  withdrawnAt: timestamp("withdrawnAt"),
+  decidedAt: timestamp("decidedAt"),
+  decidedByUserId: int("decidedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, t => ({
+  postingBidder: uniqueIndex("marketplaceBids_posting_bidder_unique").on(t.postingId, t.bidderOrgRef),
+  bidderIdx: index("marketplaceBids_bidder_idx").on(t.bidderOrgRef, t.state),
+}));
+
+/** Write-once. Nothing updates a row here; a changed bid is a new row with the next revision number. */
+export const marketplaceBidRevisions = mysqlTable("marketplaceBidRevisions", {
+  id: int("id").autoincrement().primaryKey(),
+  revisionRef: varchar("revisionRef", { length: 64 }).notNull().unique(),
+  bidId: int("bidId").notNull(),
+  postingId: int("postingId").notNull(),
+  bidderOrgRef: varchar("bidderOrgRef", { length: 40 }).notNull(),
+  revisionNumber: int("revisionNumber").notNull(),
+  /** `BidContent`, exactly as submitted. */
+  contentJson: text("contentJson").notNull(),
+  /** SHA-256 over the canonical serialization of `contentJson`. The award binds to this. */
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  pricingType: mysqlEnum("pricingType", ["fixed_price", "unit_rate", "hourly", "combination"]).notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  /** NULL = no comparable total exists (a rate without an estimated quantity); `comparableBasis` says why. */
+  comparableTotalCents: int("comparableTotalCents"),
+  comparableBasis: varchar("comparableBasis", { length: 200 }).notNull(),
+  /** The readiness picture at submission — rows and verdict — as the bidder and the client both saw it. */
+  readinessJson: text("readinessJson").notNull(),
+  readinessVerdict: varchar("readinessVerdict", { length: 24 }).notNull(),
+  /** 0240 — `MR-` + SHA-256 over the canonical facts the submission picture read. NULL = submitted before verified readiness existed. */
+  readinessFingerprint: varchar("readinessFingerprint", { length: 80 }),
+  submittedByUserId: int("submittedByUserId").notNull(),
+  submittedAt: timestamp("submittedAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  bidRevision: uniqueIndex("marketplaceBidRevisions_bid_revision_unique").on(t.bidId, t.revisionNumber),
+  postingIdx: index("marketplaceBidRevisions_posting_idx").on(t.postingId),
+}));
+
+/** One award per posting. Price is one consideration; the client's rationale is recorded with the decision. */
+export const marketplaceAwards = mysqlTable("marketplaceAwards", {
+  id: int("id").autoincrement().primaryKey(),
+  awardRef: varchar("awardRef", { length: 64 }).notNull().unique(),
+  postingId: int("postingId").notNull().unique(),
+  bidId: int("bidId").notNull(),
+  bidRevisionId: int("bidRevisionId").notNull(),
+  clientOrgRef: varchar("clientOrgRef", { length: 40 }).notNull(),
+  contractorOrgRef: varchar("contractorOrgRef", { length: 40 }).notNull(),
+  /** Copied from the revision at award time, so the award states what it bound to even if a row is later questioned. */
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  comparableTotalCents: int("comparableTotalCents"),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  rationale: text("rationale").notNull(),
+  readinessJson: text("readinessJson").notNull(),
+  state: mysqlEnum("state", ["awarded", "contracted", "cancelled"]).default("awarded").notNull(),
+  awardedByUserId: int("awardedByUserId").notNull(),
+  awardedAt: timestamp("awardedAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  contractorIdx: index("marketplaceAwards_contractor_idx").on(t.contractorOrgRef, t.state),
+}));
+
+/** Append-only tender audit trail: every transition, who, from what, to what. Mirrors `dispatchAuditEvents`. */
+export const marketplaceEvents = mysqlTable("marketplaceEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  postingId: int("postingId").notNull(),
+  bidId: int("bidId"),
+  bidRevisionId: int("bidRevisionId"),
+  awardId: int("awardId"),
+  eventType: varchar("eventType", { length: 60 }).notNull(),
+  actorUserId: int("actorUserId"),
+  actorOrgRef: varchar("actorOrgRef", { length: 40 }),
+  previousState: varchar("previousState", { length: 40 }),
+  newState: varchar("newState", { length: 40 }),
+  detailJson: text("detailJson"),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  postingIdx: index("marketplaceEvents_posting_idx").on(t.postingId, t.occurredAt),
+}));
+
+export type MarketplacePostingRow = typeof marketplacePostings.$inferSelect;
+export type MarketplaceBidRow = typeof marketplaceBids.$inferSelect;
+export type MarketplaceBidRevisionRow = typeof marketplaceBidRevisions.$inferSelect;
+export type MarketplaceAwardRow = typeof marketplaceAwards.$inferSelect;
+export type MarketplaceEventRow = typeof marketplaceEvents.$inferSelect;
+export type MarketplaceInvitationRow = typeof marketplaceInvitations.$inferSelect;
+
+/**
+ * 0238 — the award → dispatch bridge. One contract per award: the client issues it, which creates
+ * the job (owned by the CONTRACTOR organization, with the client as its customer) and the
+ * commercial chain; the contractor then dispatches it through the canonical dispatch posting
+ * door, and the posting it created is recorded here so the whole chain reads back:
+ * posting → bid → award → contract → job → dispatch posting → roles.
+ */
+export const marketplaceContracts = mysqlTable("marketplaceContracts", {
+  id: int("id").autoincrement().primaryKey(),
+  contractRef: varchar("contractRef", { length: 64 }).notNull().unique(),
+  awardId: int("awardId").notNull().unique(),
+  postingId: int("postingId").notNull().unique(),
+  clientOrgRef: varchar("clientOrgRef", { length: 40 }).notNull(),
+  contractorOrgRef: varchar("contractorOrgRef", { length: 40 }).notNull(),
+  /** Copied from the award: what the contract binds to. */
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull().unique(),
+  jobCode: varchar("jobCode", { length: 32 }).notNull(),
+  chainRef: varchar("chainRef", { length: 80 }).notNull(),
+  chainNumber: varchar("chainNumber", { length: 120 }).notNull(),
+  /** NULL until the contractor dispatches; then the canonical `dispatchPostings` row. */
+  dispatchPostingId: int("dispatchPostingId").unique(),
+  dispatchPostingNumber: varchar("dispatchPostingNumber", { length: 64 }),
+  state: mysqlEnum("state", ["issued", "dispatched", "cancelled"]).default("issued").notNull(),
+  issuedByUserId: int("issuedByUserId").notNull(),
+  issuedAt: timestamp("issuedAt").notNull(),
+  dispatchedByUserId: int("dispatchedByUserId"),
+  dispatchedAt: timestamp("dispatchedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  contractorIdx: index("marketplaceContracts_contractor_idx").on(t.contractorOrgRef, t.state),
+  clientIdx: index("marketplaceContracts_client_idx").on(t.clientOrgRef, t.state),
+}));
+export type MarketplaceContractRow = typeof marketplaceContracts.$inferSelect;
+
+/* ---- 0239: marketplace social layer — tender discussion, following, profiles, preferred contractors ---- */
+
+/**
+ * The tender discussion. A bidder's question is private to the asker and the client until the
+ * client PUBLISHES it, at which point question and answer become one clarification every bidder
+ * reads, with the asker's identity withheld — so no bidder is quietly handed information the
+ * others were not. A `notice` is the client's own clarification with no question behind it.
+ * Answers are write-once; a correction is a new notice, never an edit.
+ */
+export const marketplaceClarifications = mysqlTable("marketplaceClarifications", {
+  id: int("id").autoincrement().primaryKey(),
+  clarificationRef: varchar("clarificationRef", { length: 64 }).notNull().unique(),
+  postingId: int("postingId").notNull(),
+  kind: mysqlEnum("kind", ["question", "notice"]).default("question").notNull(),
+  askerOrgRef: varchar("askerOrgRef", { length: 40 }).notNull(),
+  askedByUserId: int("askedByUserId").notNull(),
+  question: varchar("question", { length: 2000 }).notNull(),
+  askedAt: timestamp("askedAt").notNull(),
+  answer: varchar("answer", { length: 4000 }),
+  answeredByUserId: int("answeredByUserId"),
+  answeredAt: timestamp("answeredAt"),
+  visibility: mysqlEnum("visibility", ["private", "public"]).default("private").notNull(),
+  publishedAt: timestamp("publishedAt"),
+  publishedByUserId: int("publishedByUserId"),
+  status: mysqlEnum("status", ["open", "answered", "published"]).default("open").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  postingIdx: index("marketplaceClarifications_posting_idx").on(t.postingId, t.status),
+}));
+
+/** What an organization wants to hear about: a work type, an operating area, either, or everything. */
+export const marketplaceFollows = mysqlTable("marketplaceFollows", {
+  id: int("id").autoincrement().primaryKey(),
+  followRef: varchar("followRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 40 }).notNull(),
+  workType: varchar("workType", { length: 60 }),
+  operatingArea: varchar("operatingArea", { length: 120 }),
+  /** `<workType|*>|<operatingArea|*>` — the uniqueness key, since a unique index over NULLs is no index. */
+  matchKey: varchar("matchKey", { length: 200 }).notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  orgKey: uniqueIndex("marketplaceFollows_org_key_unique").on(t.orgRef, t.matchKey),
+  workTypeIdx: index("marketplaceFollows_work_type_idx").on(t.workType),
+}));
+
+/** The public face of a company on the board. Declared by the company; verification stays in the registry. */
+export const marketplaceCompanyProfiles = mysqlTable("marketplaceCompanyProfiles", {
+  id: int("id").autoincrement().primaryKey(),
+  orgRef: varchar("orgRef", { length: 40 }).notNull().unique(),
+  displayName: varchar("displayName", { length: 220 }).notNull(),
+  description: text("description"),
+  workTypesJson: text("workTypesJson").notNull(),
+  operatingAreasJson: text("operatingAreasJson").notNull(),
+  equipmentTypesJson: text("equipmentTypesJson").notNull(),
+  updatedByUserId: int("updatedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** A client's preferred-contractor list; what an invite-only tender invites in one act. */
+export const marketplacePreferredContractors = mysqlTable("marketplacePreferredContractors", {
+  id: int("id").autoincrement().primaryKey(),
+  clientOrgRef: varchar("clientOrgRef", { length: 40 }).notNull(),
+  contractorOrgRef: varchar("contractorOrgRef", { length: 40 }).notNull(),
+  note: varchar("note", { length: 500 }),
+  addedByUserId: int("addedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  pair: uniqueIndex("marketplacePreferredContractors_pair_unique").on(t.clientOrgRef, t.contractorOrgRef),
+}));
+export type MarketplaceClarificationRow = typeof marketplaceClarifications.$inferSelect;
+export type MarketplaceFollowRow = typeof marketplaceFollows.$inferSelect;
+
+/**
+ * 0240 — every readiness evaluation that decided something: a submission, an award, a refusal.
+ * The revision carries the picture it was submitted on (immutable); this carries the pictures
+ * computed since, so "readiness at submission" and "readiness now" are two records, never one
+ * overwritten. Mirrors `dispatchEligibilityChecks`: verdict, fingerprint, the facts' picture.
+ */
+export const marketplaceReadinessEvaluations = mysqlTable("marketplaceReadinessEvaluations", {
+  id: int("id").autoincrement().primaryKey(),
+  evaluationRef: varchar("evaluationRef", { length: 64 }).notNull().unique(),
+  postingId: int("postingId").notNull(),
+  bidId: int("bidId"),
+  bidRevisionId: int("bidRevisionId"),
+  bidderOrgRef: varchar("bidderOrgRef", { length: 40 }).notNull(),
+  purpose: mysqlEnum("purpose", ["submission", "submission_refused", "award", "award_refused"]).notNull(),
+  verdict: mysqlEnum("verdict", ["submittable", "blocked"]).notNull(),
+  dependencyFingerprint: varchar("dependencyFingerprint", { length: 80 }).notNull(),
+  readinessJson: text("readinessJson").notNull(),
+  evaluatedByUserId: int("evaluatedByUserId").notNull(),
+  evaluatedAt: timestamp("evaluatedAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  bidIdx: index("marketplaceReadinessEvaluations_bid_idx").on(t.bidId, t.evaluatedAt),
+  postingIdx: index("marketplaceReadinessEvaluations_posting_idx").on(t.postingId, t.evaluatedAt),
+}));
+export type MarketplaceReadinessEvaluationRow = typeof marketplaceReadinessEvaluations.$inferSelect;
 /* ==================================================================
  * Integration Hub (0229–0232)
  *

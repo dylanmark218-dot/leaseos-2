@@ -152,10 +152,14 @@ import { decideComplianceCredential, recordCredentialEntry } from "./credentialV
 import { dbOrThrow } from "./driverPortfolioService";
 import { isMedicalDocType } from "./_core/compliancePassport";
 import { contractorOperationsRouter } from "./contractorOperationsRouter";
+import { marketplaceRouter } from "./marketplaceRouter";
 import { auditRouter } from "./auditRouter";
 import { spatialRouter } from "./spatialRouter";
 import { closeoutRouter } from "./closeoutRouter";
+import { clientServicesRouter } from "./clientServicesRouter";
+import { trackingRouter } from "./trackingRouter";
 import { insuranceRouter } from "./insuranceRouter";
+import { eldRouter } from "./eldRouter";
 import { publicProcedure, roleProcedure, router } from "./_core/trpc";
 import { storagePut } from "./storage";
 import {
@@ -385,6 +389,8 @@ export const appRouter = router({
   hos: hosRouter,
   // B23.2 — who belongs to this organization and what they may do here.
   people: peopleRouter,
+  // 0220 — the canonical ELD event ledger; a device appends, the office reads its chain.
+  eld: eldRouter,
   records: recordsRouter,
   payroll: payrollRouter,
   payrollCompensation: payrollCompensationRouter,
@@ -392,6 +398,7 @@ export const appRouter = router({
   sourceRegistry: sourceRegistryRouter,
   contractors: contractorRouter,
   contractorOperations: contractorOperationsRouter,
+  marketplace: marketplaceRouter,
   finance: financeRouter,
   portals: portalsRouter,
   funding: fundingRouter,
@@ -418,6 +425,10 @@ export const appRouter = router({
   invoicing: invoicingRouter,
   geo: geoRouter,
   closeout: closeoutRouter,
+  // 0245 — client services: tracking links, releases, open-ticket billing (roles) …
+  clientServices: clientServicesRouter,
+  // … and the one-time link gate (server/trackingRouter.ts): its own gate, never roles, never portal identities.
+  tracking: trackingRouter,
   // SA1 — Sign & Attest: the signing foundation (docs/sign-attest/SA1_OWNER_RULING.md).
   attest: attestRouter,
   portalAdmin: portalAdminRouter,
@@ -558,7 +569,9 @@ export const appRouter = router({
             category: z.string().min(1).max(80),
             fileName: z.string().min(1).max(220),
             mimeType: z.string().min(1).max(120),
-            dataBase64: z.string().min(1),
+            // 15 MiB of bytes is exactly this many base64 characters. Refusing
+            // here stops an oversized upload before it is decoded into memory.
+            dataBase64: z.string().min(1).max(20_971_520),
             latitude: z.number().optional(),
             longitude: z.number().optional(),
             notes: z.string().optional(),
