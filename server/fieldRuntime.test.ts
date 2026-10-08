@@ -345,3 +345,16 @@ d("a driver starts the day offline", () => {
     expect((await store.listCaptures()).length).toBe(2); // nothing deleted
   });
 });
+
+d("every desktop shell enrols as itself (HS5, 0249)", () => {
+  it("records a Mac as `macos`, and Windows and Linux as themselves, through the real procedure", async () => {
+    const driver = await withRole("driver");
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      const { clock, keystore, vault, store } = rig();
+      const engine = new SyncEngine({ store, vault, keystore, transport: transportFor(driver), connectivity: new FlagConnectivity(true), clock, platform });
+      const { deviceRef } = await engine.enroll(`${platform} desktop`);
+      const [rows] = await pool.execute<mysql.RowDataPacket[]>("SELECT platform FROM fieldDevices WHERE deviceRef = ?", [deviceRef]);
+      expect(rows[0]?.platform, platform).toBe(platform);
+    }
+  });
+});

@@ -660,3 +660,24 @@ At the 2026-10-08 scan of `main` and all 163 remote branches the highest slot he
 (`claude/relaxed-carson-qfcopf`, `claude/leaseos-sign-attest-design-5993ar`).
 
 **Next free number for new work: `0247`** (re-check with the scan before committing).
+
+## Claim: 0249 (HS5 — a Mac enrols as `macos`, 2026-10-08, `main` = `a16ff20b`)
+
+`0249_field_device_macos_platform.sql` appends `macos` to `fieldDevices.platform` (branch
+`claude/leaseos-platform-architecture-uyd8gs`). Scan over `origin/main` (head `0247`) and all 162 remote refs,
+after merging that `main` into the branch:
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0244, 0245, 0247 | (on `main`) | `main` | merged | main keeps them |
+| 0245 | `0245_assistant_proposal_tenancy.sql` | `claude/relaxed-carson-qfcopf` | open | with main; renumbers at its merge |
+| 0245 | `0245_sign_attest_layouts.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with main; renumbers at its merge |
+| 0246 | `0246_organization_knowledge_entries.sql` | `claude/relaxed-carson-qfcopf` | open | keeps it |
+| 0246 | `0246_sign_attest_layout_guards.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with relaxed-carson |
+| 0247 | `0247_governance_receipts.sql` | `claude/leaseos-trust-governance-fx7v2x` | open | with main; renumbers at its merge |
+| 0247 | `0247_work_calendar_tasks_reminders.sql` | `claude/work-calendar-task-engine-0mtjyk` | open | with main; renumbers at its merge |
+| 0248 | `0248_rule_proposals.sql` | `claude/axle-rule-entry-t3` | open | keeps it |
+| **0249** | **`0249_field_device_macos_platform.sql`** | **`claude/leaseos-platform-architecture-uyd8gs`** | **claiming** | **keeps 0249** |
+
+No ref held anything at or above `0249` at that scan. **Next free number for new work: `0250`** (re-check with the
+scan before committing).

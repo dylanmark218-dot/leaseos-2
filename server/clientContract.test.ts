@@ -106,14 +106,20 @@ describe("client identity", () => {
     expect(parseClientIdentity("beos/browser/1.0")).toBeNull();
     expect(parseClientIdentity("ios/capacitor/")).toBeNull();
   });
-  it("enrolment says out loud that a Mac is stored as `other`, and nothing else is", () => {
-    expect(enrolmentPlatform("macos")).toEqual({ platform: "other", exact: false });
-    for (const p of CLIENT_PLATFORMS.filter(p => p !== "macos")) expect(enrolmentPlatform(p)).toEqual({ platform: p, exact: true });
+  it("every client platform enrols as itself — a Mac as `macos`, since 0249", () => {
+    for (const p of CLIENT_PLATFORMS) expect(enrolmentPlatform(p)).toEqual({ platform: p, exact: true });
   });
-  it("the enrolment list is the one the device router and schema accept", () => {
+  it("the enrolment list is the one the device router validates and the column holds, in the column's order", () => {
+    const router = readFileSync("server/deviceRouter.ts", "utf8");
+    expect(router).toContain("platform: z.enum(ENROLMENT_PLATFORMS)");
+    expect(router).not.toMatch(/platform: z\.enum\(\[/);                 // no second, hand-kept copy
     const quoted = `[${ENROLMENT_PLATFORMS.map(p => `"${p}"`).join(", ")}]`;
-    expect(readFileSync("server/deviceRouter.ts", "utf8")).toContain(`z.enum(${quoted})`);
     expect(readFileSync("drizzle/schema.ts", "utf8")).toContain(`mysqlEnum("platform", ${quoted})`);
+    // The migration that last shaped the column states the same values in the same order. Appending keeps
+    // every stored value's index, so MariaDB changes the column in place.
+    const sql = readFileSync("drizzle/0249_field_device_macos_platform.sql", "utf8");
+    expect(sql).toContain(`enum(${ENROLMENT_PLATFORMS.map(p => `'${p}'`).join(",")}) NOT NULL`);
+    expect(ENROLMENT_PLATFORMS.slice(0, 6)).toEqual(["android", "ios", "windows", "linux", "web", "other"]); // 0035's order, untouched
   });
 });
 

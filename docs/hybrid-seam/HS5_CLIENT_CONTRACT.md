@@ -130,11 +130,16 @@ visibly instead of retrying forever.
   sends until `clearHold()` runs after sign-in or update.
 - A failed package send is classified the same way. `syncOnce` no longer throws on it.
 
+## Closed
+
+- **macOS enrolment** — migration `0249` appends `macos` to `fieldDevices.platform`. Because it is
+  appended, MariaDB changes the column in place (`ALGORITHM=INSTANT`) and no stored value moves.
+  `device.enroll` validates against `ENROLMENT_PLATFORMS`, the one list, which a test pins equal to
+  the column and the migration. `SyncEngine` and `Transport.enroll` accept every enrolment platform,
+  so the Windows, macOS and Linux shells enrol as themselves.
+
 ## Known gaps (not closed by HS5)
 
-- **macOS enrolment.** `fieldDevices.platform` (schema + `device.enroll`) has no `macos`; a Mac
-  enrols as `other` via `enrolmentPlatform()`, which reports `exact: false`. Closing it needs a
-  migration.
 - **Headers are not sent yet.** No installed shell exists; `clientContractHeaders()` is the helper
   the Tauri and Capacitor builds must add to the tRPC link. The website correctly sends none.
 - **Upload receipts carry no hash yet.** `fieldRoute.evidence.upload` returns `{ id, key,

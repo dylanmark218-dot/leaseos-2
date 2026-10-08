@@ -16,6 +16,7 @@ import { actingScopeFor, evidenceInScope, getDb } from "./db";
 import { sealIsTrustworthy, verifySealAgainstStored } from "./_core/evidenceSeal";
 import { deviceKeyEvents, deviceSyncNonces, evidenceRecords, evidenceSeals, fieldDevices, syncConflicts, syncPackages, syncPackageItems, syncReceipts } from "../drizzle/schema";
 import { createHash } from "node:crypto";
+import { ENROLMENT_PLATFORMS } from "@shared/clientContract";
 import { handleSyncRefusal, type SyncRefusalCode, DEVICE_SIGNATURE_MAX_SKEW_MS, canonicalDevicePackage, fingerprintP256Spki, signatureFreshness, verifyP256PackageSignature } from "./_core/deviceSignature";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { storageRead } from "./storage";
@@ -36,7 +37,8 @@ async function loadDevice(deviceRef: string) {
 export const deviceRouter = router({
   enroll: roleProcedure("device.enroll")
     .input(z.object({
-      platform: z.enum(["android", "ios", "windows", "linux", "web", "other"]),
+      // HS5 — the one list, shared with every client shell (and pinned equal to the column).
+      platform: z.enum(ENROLMENT_PLATFORMS),
       platformDeviceIdHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
       displayName: z.string().max(120).nullable().optional(),
       publicKeySpkiBase64: z.string().min(80).max(2048),

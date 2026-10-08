@@ -19,7 +19,7 @@
  * native binding and is exercised only on a device.
  */
 
-import type { CaptureScope } from "@shared/clientContract";
+import type { CaptureScope, EnrolmentPlatform } from "@shared/clientContract";
 
 export type SyncState = "saved_locally" | "queued" | "syncing" | "synchronized" | "failed" | "conflict";
 
@@ -132,7 +132,7 @@ export interface Keystore {
 }
 
 export interface Transport {
-  enroll(input: { platform: "android" | "ios" | "windows" | "linux" | "web" | "other"; publicKeySpkiBase64: string; keystoreAttestation: "hardware" | "software" | "unknown" | "failed"; displayName?: string }): Promise<{ deviceRef: string; status: string }>;
+  enroll(input: { platform: EnrolmentPlatform; publicKeySpkiBase64: string; keystoreAttestation: "hardware" | "software" | "unknown" | "failed"; displayName?: string }): Promise<{ deviceRef: string; status: string }>;
   activate(input: { deviceRef: string }): Promise<{ status: string }>;
   rotateKey(input: { deviceRef: string; newPublicKeySpkiBase64: string; reason?: string }): Promise<{ status: string }>;
   uploadEvidence(input: { title: string; category: string; fileName: string; mimeType: string; dataBase64: string; latitude?: number; longitude?: number; notes?: string; clientCaptureRef: string; capturedAt: Date }): Promise<{ id: number; alreadyUploaded?: boolean }>;

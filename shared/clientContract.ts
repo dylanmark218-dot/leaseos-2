@@ -206,12 +206,16 @@ export function clientContractHeaders(identity: ClientIdentity, version: Contrac
 }
 
 /**
- * The platform value device enrolment stores today. The `fieldDevices.platform`
- * column (drizzle/schema.ts) predates the desktop plan and has no `macos`; until
- * a migration adds it, a Mac enrols as `other` and this function is the one
- * place that says so. It returns the gap rather than hiding it.
+ * The platform values device enrolment stores — the `fieldDevices.platform`
+ * column (drizzle/schema.ts), in the column's order. `device.enroll` validates
+ * against this list; a test pins it equal to the column.
+ *
+ * `macos` was appended by 0249. Before it a Mac enrolled as `other`, and
+ * `enrolmentPlatform()` reported that as inexact rather than hiding it. Every
+ * client platform now maps exactly; the function stays the one place that
+ * would say so again if a new shell arrived ahead of its migration.
  */
-export const ENROLMENT_PLATFORMS = ["android", "ios", "windows", "linux", "web", "other"] as const;
+export const ENROLMENT_PLATFORMS = ["android", "ios", "windows", "linux", "web", "other", "macos"] as const;
 export type EnrolmentPlatform = (typeof ENROLMENT_PLATFORMS)[number];
 
 export function enrolmentPlatform(p: ClientPlatform): { platform: EnrolmentPlatform; exact: boolean } {

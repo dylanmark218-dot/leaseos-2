@@ -121,7 +121,10 @@ describe("the real tree", () => {
     // merging main (8964e96) it moved, unchanged, to 0247, the first slot free on main and on all 158 remote refs.
     expect(files).toContain("0247_billing_invoicing_ar.sql");
     expect(files.filter(f => /^02(33|45)_billing_invoicing_ar\.sql$/.test(f))).toEqual([]);
-    expect(headSlot(files)).toBe("0247");
+    // HS5 took 0249 (fieldDevices.platform gains `macos`, appended): main's head was 0247 and
+    // `claude/axle-rule-entry-t3` holds 0248, so 0249 was the first slot free on main and on all 162 remote refs.
+    expect(files).toContain("0249_field_device_macos_platform.sql");
+    expect(headSlot(files)).toBe("0249");
     // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
     // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
     // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring

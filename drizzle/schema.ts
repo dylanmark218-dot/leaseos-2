@@ -4222,7 +4222,8 @@ export const fieldDevices = mysqlTable("fieldDevices", {
   deviceRef: varchar("deviceRef", { length: 64 }).notNull().unique(),
   userId: int("userId").notNull(),
   orgRef: varchar("orgRef", { length: 40 }),
-  platform: mysqlEnum("platform", ["android", "ios", "windows", "linux", "web", "other"]).notNull(),
+  // 0249 appended `macos` (appended, so no stored value moved). Kept equal to ENROLMENT_PLATFORMS in shared/clientContract.ts.
+  platform: mysqlEnum("platform", ["android", "ios", "windows", "linux", "web", "other", "macos"]).notNull(),
   platformDeviceIdHash: varchar("platformDeviceIdHash", { length: 64 }),
   displayName: varchar("displayName", { length: 120 }),
   keyFingerprint: varchar("keyFingerprint", { length: 64 }).notNull(),
