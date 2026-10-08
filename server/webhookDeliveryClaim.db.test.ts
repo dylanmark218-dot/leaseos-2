@@ -274,7 +274,8 @@ d("SEC-004: only the worker that claims an attempt sends it", () => {
     // fixed 100 ms used to stand here; on a loaded machine "fast" could claim first, block on `held`
     // itself and hang the test until its timeout.
     let posting!: () => void;
-    const slowIsPosting = new Promise<void>(r => { posting = r; });
+    let posted = false;
+    const slowIsPosting = new Promise<void>(r => { posting = () => { posted = true; r(); }; });
     let calls = 0;
     setWebhookPoster(async (_url, body) => {
       if (JSON.parse(body).eventId !== x.eventId) return { status: 200 };
@@ -284,7 +285,14 @@ d("SEC-004: only the worker that claims an attempt sends it", () => {
     });
     // Slow worker claims at LEASE_T0 and hangs in the POST.
     const slow = dispatchWebhooks({ eventIds: [x.eventId], now: T0, leaseNow: LEASE_T0, workerId: "slow" });
-    await slowIsPosting;
+    // If the slow worker returns without ever posting, say so now rather than hang to the timeout.
+    await Promise.race([
+      slowIsPosting,
+      slow.then(
+        () => { if (!posted) throw new Error("the slow worker returned without posting: it never held the claim"); },
+        () => undefined,   // its own rejection surfaces where it is awaited below
+      ),
+    ]);
     // After expiry a second worker reclaims the same attempt and delivers it.
     const fast = await dispatchWebhooks({ eventIds: [x.eventId], now: T0, leaseNow: after(LEASE_T0, WEBHOOK_CLAIM_LEASE_MS + 1), workerId: "fast" });
     expect(fast.results.map(r => r.status)).toEqual(["delivered"]);
