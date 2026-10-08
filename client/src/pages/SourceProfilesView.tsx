@@ -69,6 +69,8 @@ export type SourceProfilesViewProps = {
   onCapture: () => void;
   /** A field runtime will take the capture here (it keeps captures through being offline); without one the hand-off leaves the page. */
   captureRuntime: boolean;
+  /** Who is typing: an unsaved fact is kept for this person only, so a shared device never fills one person's form with another's words. Null keeps no draft. */
+  draftOwner: number | null;
   onReview: (factRef: string, decision: "verified" | "rejected", note: string) => void; reviewing: boolean;
 };
 
@@ -109,22 +111,27 @@ const historyStatus = (f: FactRow) => (f.verificationStatus === "unverified" && 
 
 const EMPTY_RECORD = { factKey: "material_name" as FactKey, value: "", sourceKind: "client_supplied" as FactSourceKind, suppliedByContactId: "", suppliedByName: "", extractorRef: "", confidence: "", evidenceRecordId: "", evidenceSection: "", revisionLabel: "", revisionDate: "", effectiveFrom: "", expiresOn: "", supersedesFactRef: "" };
 const EMPTY_DRAFT = { accountRef: "", siteKind: "location" as "location" | "facility", siteId: "", siteNumber: "", sourceKind: "tank", label: "", clientIdentifier: "" };
-/** The unsaved fact for one source, kept across the Quick Capture hand-off (which may leave the page). A convenience: losing it loses only typing. */
-const draftKey = (profileRef: string) => `leaseos.sourceProfiles.recordDraft.${profileRef}`;
-function loadDraft(profileRef: string | null): typeof EMPTY_RECORD {
-  if (!profileRef) return EMPTY_RECORD;
-  try { const raw = sessionStorage.getItem(draftKey(profileRef)); return raw ? { ...EMPTY_RECORD, ...(JSON.parse(raw) as Partial<typeof EMPTY_RECORD>) } : EMPTY_RECORD; } catch { return EMPTY_RECORD; }
+/**
+ * The unsaved fact one person was typing for one source, kept across the Quick Capture hand-off (which may leave the
+ * page). Keyed by the person as well as the source: a fact is recorded in the name of whoever presses Record, so a
+ * draft must never reappear for someone else signed in on the same device. A convenience: losing it loses only typing.
+ */
+const draftKey = (owner: number, profileRef: string) => `leaseos.sourceProfiles.recordDraft.${owner}.${profileRef}`;
+function loadDraft(owner: number | null, profileRef: string | null): typeof EMPTY_RECORD {
+  if (owner == null || !profileRef) return EMPTY_RECORD;
+  try { const raw = sessionStorage.getItem(draftKey(owner, profileRef)); return raw ? { ...EMPTY_RECORD, ...(JSON.parse(raw) as Partial<typeof EMPTY_RECORD>) } : EMPTY_RECORD; } catch { return EMPTY_RECORD; }
 }
-function keepDraft(profileRef: string, rec: typeof EMPTY_RECORD | null) {
-  try { if (rec) sessionStorage.setItem(draftKey(profileRef), JSON.stringify(rec)); else sessionStorage.removeItem(draftKey(profileRef)); } catch { /* storage unavailable: the draft is only typing */ }
+function keepDraft(owner: number | null, profileRef: string, rec: typeof EMPTY_RECORD | null) {
+  if (owner == null) return;
+  try { if (rec) sessionStorage.setItem(draftKey(owner, profileRef), JSON.stringify(rec)); else sessionStorage.removeItem(draftKey(owner, profileRef)); } catch { /* storage unavailable: the draft is only typing */ }
 }
 
 export function SourceProfilesView(p: SourceProfilesViewProps) {
   const [draft, setDraft] = useState(EMPTY_DRAFT);
-  const [rec, setRec] = useState(() => loadDraft(p.selected));
+  const [rec, setRec] = useState(() => loadDraft(p.draftOwner, p.selected));
   const [notes, setNotes] = useState<Record<string, string>>({});
-  // Choosing another source resets only that source's pane; a half-filled "Add a source" stays as it was.
-  useEffect(() => { setRec(loadDraft(p.selected)); setNotes({}); }, [p.selected]);
+  // Choosing another source, or another person signing in, resets only that pane; a half-filled "Add a source" stays as it was.
+  useEffect(() => { setRec(loadDraft(p.draftOwner, p.selected)); setNotes({}); }, [p.selected, p.draftOwner]);
   const siteOptions = draft.siteKind === "location" ? p.locations : p.facilities;
   const siteId = draft.siteNumber.trim() ? Number(draft.siteNumber) : Number(draft.siteId);
   const canCreate = p.canWrite && p.canChooseCustomer && !p.offline && draft.accountRef && Number.isInteger(siteId) && siteId > 0 && draft.label.trim();
@@ -218,7 +225,7 @@ export function SourceProfilesView(p: SourceProfilesViewProps) {
               evidenceRecordId: rec.evidenceRecordId ? Number(rec.evidenceRecordId) : null, evidenceSection: rec.evidenceSection.trim(),
               revisionLabel: rec.revisionLabel.trim(), revisionDate: rec.revisionDate, effectiveFrom: rec.effectiveFrom, expiresOn: rec.expiresOn,
               supersedesFactRef: correctable.some(f => f.factRef === rec.supersedesFactRef) ? rec.supersedesFactRef : "",
-            }, () => { setRec(EMPTY_RECORD); keepDraft(d.profileRef, null); });
+            }, () => { setRec(EMPTY_RECORD); keepDraft(p.draftOwner, d.profileRef, null); });
             return (
               <>
                 <Section title={d.label} id="profile">
@@ -332,7 +339,7 @@ export function SourceProfilesView(p: SourceProfilesViewProps) {
                       <div className="grid gap-1">
                         <span>Not captured yet?</span>
                         {/* Offline, only a mounted runtime can take the capture (its outbox keeps it); without one the hand-off would leave for a page that cannot load. */}
-                        <Button type="button" variant="outline" disabled={p.offline && !p.captureRuntime} onClick={() => { keepDraft(d.profileRef, rec); p.onCapture(); }}>Capture a document</Button>
+                        <Button type="button" variant="outline" disabled={p.offline && !p.captureRuntime} onClick={() => { keepDraft(p.draftOwner, d.profileRef, rec); p.onCapture(); }}>Capture a document</Button>
                         <span className="text-xs text-muted-foreground" data-testid="capture-note">{p.captureRuntime
                           ? "Quick Capture keeps it on this device. A document that belongs to no job or unit is not yet filed as evidence by capture, so link the fact to the evidence record that holds the document."
                           : p.offline
@@ -353,7 +360,7 @@ export function SourceProfilesView(p: SourceProfilesViewProps) {
                     </div>
                     <div className="mt-2 flex items-center gap-2">
                       <Button disabled={p.offline || p.recording || !rec.value.trim()} onClick={send}>{p.recording ? "Recording…" : "Record — unverified until reviewed"}</Button>
-                      <Button variant="outline" onClick={() => { setRec(EMPTY_RECORD); keepDraft(d.profileRef, null); }}>Clear</Button>
+                      <Button variant="outline" onClick={() => { setRec(EMPTY_RECORD); keepDraft(p.draftOwner, d.profileRef, null); }}>Clear</Button>
                     </div>
                   </Section>
                 )}

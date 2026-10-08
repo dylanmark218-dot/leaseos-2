@@ -3,8 +3,10 @@
  * the existing customer, location and facility lists for the "add a source" choices. SourceProfilesView is the
  * surface. What the page offers follows the server's `viewer` (authorize, in the acting organization); a refusal is
  * still shown as a refusal. A document is captured through Quick Capture (`startQuickCapture`, SPINE item 3), never
- * through a picker or upload of this page's own (`./sourceProfileCapture`).
+ * through a picker or upload of this page's own (`./sourceProfileCapture`); what was typed before the hand-off is kept
+ * for the signed-in person only (`useAuth`), never for whoever signs in next on the same device.
  */
+import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useState } from "react";
@@ -26,6 +28,7 @@ const orNull = (s: string) => (s.trim() ? s.trim() : null);
 export default function SourceProfiles({ profileRef }: { profileRef?: string }) {
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
+  const { user } = useAuth();
   const [customerFilter, setCustomerFilter] = useState("");
   const selected = profileRef ?? null;
   // The previous page stays on screen while a narrowed read loads, so the filter and the flags do not flicker away.
@@ -62,7 +65,7 @@ export default function SourceProfiles({ profileRef }: { profileRef?: string }) 
         supersedesFactRef: orNull(i.supersedesFactRef),
       }, { onSuccess: () => done() })}
       recording={record.isPending}
-      onCapture={captureSourceDocument} captureRuntime={captureRuntimeAvailable()}
+      onCapture={captureSourceDocument} captureRuntime={captureRuntimeAvailable()} draftOwner={user?.id ?? null}
       onReview={(factRef, decision, note) => review.mutate({ factRef, decision, note })} reviewing={review.isPending}
     />
   );

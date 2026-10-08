@@ -55,6 +55,6 @@ export const sourceProfileProps = (over: Partial<SourceProfilesViewProps> = {}):
   customers: [{ value: "CUST-1", label: "Northline Energy" }], locations: [{ value: "12", label: "North Ridge 102 (04-12-034-05W5)" }], facilities: [{ value: "5", label: "Battery 7" }],
   truncated: false, customerFilter: "", onCustomerFilter: noop, filterCustomers: [{ accountRef: "CUST-1", name: "Northline Energy", archived: false }, { accountRef: "CUST-9", name: "Zeta Energy", archived: true }],
   canWrite: true, canVerify: true, canChooseCustomer: true,
-  onCreate: noop, creating: false, onRecord: noop, recording: false, onCapture: noop, captureRuntime: false, onReview: noop, reviewing: false,
+  onCreate: noop, creating: false, onRecord: noop, recording: false, onCapture: noop, captureRuntime: false, draftOwner: 7, onReview: noop, reviewing: false,
   ...over,
 });

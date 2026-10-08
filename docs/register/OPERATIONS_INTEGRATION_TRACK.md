@@ -210,7 +210,7 @@ A key's standing is one of: `verified`, `verified_expired`, `conflict`, `client_
 
 **Documents are captured through Quick Capture.** The page opens no file picker and uploads nothing itself; that is SPINE item 3, held by `spineItem3Structure.test.ts`. "Capture a document" calls `startQuickCapture` (in `client/src/pages/sourceProfileCapture.ts`) with a scanned-document action:
 - When a field runtime is mounted, the capture goes to its gated outbox, which keeps it through being offline.
-- Otherwise the person is sent to the evidence surface. That leaves the page, and what they had typed is kept for their return. Offline with no runtime, the button waits for a connection.
+- Otherwise the person is sent to the evidence surface. That leaves the page, and what they had typed is kept for their return. It is kept for that person only: a fact is recorded in the name of whoever presses Record, so another person signed in on the same device starts with an empty form. Offline with no runtime, the button waits for a connection.
 
 A fact names an evidence record by its number, and `evidenceInScope` checks the number against the caller's tenant. That record carries the document's identity and its capture provenance.
 

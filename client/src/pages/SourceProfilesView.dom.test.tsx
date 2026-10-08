@@ -208,6 +208,34 @@ describe("SourceProfilesView — recording, capturing and adding", () => {
     expect((recordForm().getByLabelText("Value") as HTMLInputElement).value).toBe("");
   });
 
+  it("keeps a draft for the person who typed it only: another person signed in on the device starts empty", () => {
+    const { unmount } = render(<SourceProfilesView {...sourceProfileProps({ draftOwner: 7 })} />);
+    fireEvent.change(recordForm().getByLabelText("Value"), { target: { value: "PETROLEUM CRUDE OIL" } });
+    fireEvent.click(recordForm().getByRole("button", { name: "Capture a document" }));
+    unmount();
+    // Someone else on the same tab: a fact is recorded in the name of whoever presses Record, so it is not theirs to see.
+    const other = render(<SourceProfilesView {...sourceProfileProps({ draftOwner: 8 })} />);
+    expect((recordForm().getByLabelText("Value") as HTMLInputElement).value).toBe("");
+    other.unmount();
+    // Nobody known yet: nothing is restored, and capturing keeps nothing.
+    const nobody = render(<SourceProfilesView {...sourceProfileProps({ draftOwner: null })} />);
+    expect((recordForm().getByLabelText("Value") as HTMLInputElement).value).toBe("");
+    fireEvent.change(recordForm().getByLabelText("Value"), { target: { value: "UNOWNED" } });
+    fireEvent.click(recordForm().getByRole("button", { name: "Capture a document" }));
+    nobody.unmount();
+    expect(Object.keys(sessionStorage).filter(k => k.startsWith("leaseos.sourceProfiles.recordDraft."))).toEqual(["leaseos.sourceProfiles.recordDraft.7.SRC-TANK3"]);
+    // The person who typed it gets it back.
+    render(<SourceProfilesView {...sourceProfileProps({ draftOwner: 7 })} />);
+    expect((recordForm().getByLabelText("Value") as HTMLInputElement).value).toBe("PETROLEUM CRUDE OIL");
+  });
+
+  it("clears what one person typed when another signs in while the page stays open", () => {
+    const { rerender } = render(<SourceProfilesView {...sourceProfileProps({ draftOwner: 7 })} />);
+    fireEvent.change(recordForm().getByLabelText("Value"), { target: { value: "typed by user 7" } });
+    rerender(<SourceProfilesView {...sourceProfileProps({ draftOwner: 8 })} />);
+    expect((recordForm().getByLabelText("Value") as HTMLInputElement).value).toBe("");
+  });
+
   it("does not offer to verify a revision before the day it takes effect, and says when it can be", () => {
     const f = fact({ factRef: "SPF-FUT", factKey: "sds_document", value: "SDS rev 5", sourceKind: "staff_recorded", suppliedByContactId: null, evidenceRecordId: 305, effectiveFrom: "2099-01-01" });
     const d = profileDetail();
