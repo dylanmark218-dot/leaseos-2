@@ -72,8 +72,11 @@ legal determination that LoadSense ingest froze on the snapshot (`legalDetermina
 ## Road bans (P2)
 
 A percentage road ban (`road_ban_level`, unit `%`) is a fraction of a **verified legal axle
-allowance**. That allowance is read from the generalized rule ledger:
-`believedRuleOn("axle_load_limit", "CA-XX", at)`, family `AXLE_LOAD_RULE_FAMILY`.
+allowance**. That allowance is read from the generalized rule ledger, family `AXLE_LOAD_RULE_FAMILY`
+(`axle_load_limit`). Since T3 the rule is the **unit's own organization's**: ref `CA-XX@<orgRef>`
+(`axleRuleRef`), where the organization comes from the unit's `coreRecordOwnership` row, or `default`
+when it has none. The `default` tenant also reads a rule recorded under the bare `CA-XX`, which only
+direct code could write before T3. Another organization never reads either.
 
 ```
 allowance(group type) = floor(base rule[group type] × percent / 100)
@@ -91,9 +94,12 @@ A ban is never estimated, and never borrows a neighbouring jurisdiction's rule. 
 (for example 110%) uses the same arithmetic. Dated windows come from the existing `effectiveFrom`
 and `effectiveTo`: an expired or not-yet-in-force ban is set aside and named in `dateNotes`.
 
-> **Rule data.** No axle-load rule is loaded. A ban therefore reads UNKNOWN until a person promotes
-> the jurisdiction's rule through the ledger: citation on a recognized authority domain, and two
-> verifiers for a BLOCK rule backed by law. That is deliberate; nothing is seeded.
+> **Rule data.** No axle-load rule is loaded. A ban therefore reads UNKNOWN until an organization's
+> people promote the jurisdiction's rule. Since T3 they do it through `compliance.ruleProposalCreate`,
+> then `ruleProposalVerify` and `ruleProposalSecondApprove`: one proposer, two further verifiers, and a
+> citation on a recognized authority domain (see
+> [`checkpoints/T3_RULE_PROPOSALS.md`](checkpoints/T3_RULE_PROPOSALS.md)). That is deliberate; nothing is
+> seeded.
 
 ## Segment jurisdiction (P3)
 
