@@ -6,6 +6,8 @@ import { fact, profileDetail, sourceProfileProps } from "../test/sourceProfileFi
 afterEach(() => { cleanup(); sessionStorage.clear(); });
 const row = (key: string) => screen.getByTestId(`known-${key}`);
 const recordForm = () => within(screen.getByRole("region", { name: "Record a fact" }));
+/** Every word on the record form, in its text or its attributes, that would say a document was filed. */
+const filingWords = () => screen.getByRole("region", { name: "Record a fact" }).innerHTML.match(/\bfil(?:ed|es|ing)\b/gi);
 
 describe("SourceProfilesView — what is known is never blended", () => {
   it("says what LeaseOS does not decide, in words, before anything else", () => {
@@ -185,7 +187,8 @@ describe("SourceProfilesView — recording, capturing and adding", () => {
     fireEvent.click(recordForm().getByRole("button", { name: "Capture a document" }));
     expect(onCapture).toHaveBeenCalledTimes(1);
     // Without a runtime the hand-off opens the evidence surface, and the screen says so rather than promising a filing.
-    expect(screen.getByTestId("capture-note").textContent).toMatch(/Opens the evidence surface; what you have typed here is kept/);
+    expect(screen.getByTestId("capture-note").textContent).toBe("Opens the evidence surface; what you have typed here is kept. Link the fact to the evidence record that holds the document, by its number.");
+    expect(filingWords()).toBeNull();
     // The evidence-record number stays the fact's link to the document.
     expect(recordForm().getByLabelText("Document (evidence record)")).toBeTruthy();
   });
@@ -284,9 +287,13 @@ describe("SourceProfilesView — every state renders, never a blank", () => {
     const onCapture = vi.fn();
     const { rerender } = render(<SourceProfilesView {...sourceProfileProps({ offline: true, onCapture })} />);
     expect(recordForm().getByRole("button", { name: "Capture a document" })).toHaveProperty("disabled", true);
-    expect(screen.getByTestId("capture-note").textContent).toMatch(/needs a connection here/);
+    expect(screen.getByTestId("capture-note").textContent).toBe("Capturing needs a connection here; this device has no capture runtime to keep it offline.");
+    expect(filingWords()).toBeNull();
     rerender(<SourceProfilesView {...sourceProfileProps({ offline: true, onCapture, captureRuntime: true })} />);
     expect(screen.getByTestId("offline")).toBeTruthy();
+    // A runtime keeps the capture; the screen still does not say the document has become evidence. The whole note, so nothing is added to it.
+    expect(screen.getByTestId("capture-note").textContent).toBe("Quick Capture keeps it on this device. A document that belongs to no job or unit is not yet filed as evidence by capture, so link the fact to the evidence record that holds the document.");
+    expect(filingWords()).toEqual(["filed"]);   // only the note's "not yet filed"
     const record = recordForm();
     fireEvent.change(record.getByLabelText("Value"), { target: { value: "Produced water" } });
     expect(record.getByRole("button", { name: "Record — unverified until reviewed" })).toHaveProperty("disabled", true);

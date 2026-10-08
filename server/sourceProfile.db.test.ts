@@ -9,6 +9,9 @@
  *   - nothing is verified on the way in (a sent verification state is refused, not ignored); verification is
  *     a second person's act, holding the verify permission, and a regulatory fact needs a document;
  *   - verifying replaces the value in force and keeps the old one; corrections supersede open claims only;
+ *   - a create holds its customer's account row until its insert commits, so creates for one customer are
+ *     serialized; a create for another customer, even in the same book, does not wait; an archive that commits while
+ *     a create waits is seen — each proven by holding a lock open and watching the service wait on it;
  *   - the database refuses the same things when the service is bypassed, and never lets a fact be rewritten
  *     or deleted.
  */
@@ -71,6 +74,30 @@ type Tenant = Awaited<ReturnType<typeof tenant>>;
 const tank = (t: Tenant, label = `Tank ${rnd()}`) => callerFor(t.office).sourceProfile.create({ accountRef: t.accountRef, site: { kind: "location", locationIdentityId: t.locationIdentityId }, sourceKind: "tank", label, clientIdentifier: "T-3" });
 const keyState = async (t: Tenant, profileRef: string, key: string) => (await callerFor(t.office).sourceProfile.get({ profileRef })).resolved.find(k => k.factKey === key)!;
 const rowOf = async (factRef: string) => (await pool.query<mysql.RowDataPacket[]>("SELECT * FROM sourceProfileFacts WHERE factRef = ?", [factRef]))[0][0]!;
+
+/**
+ * A raw transaction held open by the test, holding a lock the service will meet: a customer's account row, or a gap
+ * lock on an empty site that stops a create at its insert. While it is open, `waitingOn` sees how many statements of
+ * the service's are running on other connections — waiting for the held lock, or for one another service call holds —
+ * so a test proves an ordering instead of hoping a race falls one way.
+ */
+async function held() {
+  const c = await pool.getConnection();
+  await c.beginTransaction();
+  let open = true;
+  return { c, async end(commit: boolean) { if (!open) return; open = false; try { await (commit ? c.commit() : c.rollback()); } finally { c.release(); } } };
+}
+async function waitingOn(h: { c: mysql.PoolConnection }, pattern: string, atLeast = 1, ms = 10_000) {
+  for (const until = Date.now() + ms; Date.now() < until; await new Promise(r => setTimeout(r, 20))) {
+    const [rows] = await pool.query<mysql.RowDataPacket[]>("SELECT ID FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() AND ID <> ? AND DB = DATABASE() AND INFO LIKE ?", [h.c.threadId, pattern]);
+    if (rows.length >= atLeast) return true;
+  }
+  return false;
+}
+const ACCOUNT_LOCK = "%customerAccounts%for update%";
+const PROFILE_INSERT = "%insert into%sourceProfiles%";
+/** Stops every create at this site at its insert, inside its transaction, until the gate ends. */
+const gateSite = async (site: number) => { const gate = await held(); await gate.c.query("SELECT id FROM sourceProfiles WHERE locationIdentityId = ? FOR UPDATE", [site]); return gate; };
 
 describe("the vocabulary is the schema's", () => {
   it("holds every shared list equal to the 0247 enum it names", () => {
@@ -415,6 +442,63 @@ d("what the review asked for", () => {
       ]);
       expect(results.map(r => (r.status === "rejected" ? String((r.reason as Error).message) : "ok"))).toEqual(["ok", "ok"]);
     }
+  }, 60_000);
+
+  it("holds the customer's account row until its insert commits, so a second create for that customer waits and then sees the first", async () => {
+    const t = await tenant();
+    const site = await location();
+    const label = `Tank ${rnd()}`;
+    const create = () => callerFor(t.office).sourceProfile.create({ accountRef: t.accountRef, site: { kind: "location", locationIdentityId: site }, sourceKind: "tank", label }).then(() => "created", (e: { code?: string }) => e.code);
+    // A gap lock on the empty site stops the first create at its insert, inside its transaction.
+    const gate = await gateSite(site);
+    let first: Promise<string | undefined> | undefined, second: Promise<string | undefined> | undefined;
+    try {
+      first = create();
+      expect(await waitingOn(gate, PROFILE_INSERT)).toBe(true);
+      // The second waits on the account row the first still holds — not on the site, which it never reaches.
+      second = create();
+      expect(await waitingOn(gate, ACCOUNT_LOCK)).toBe(true);
+      await gate.end(false);
+      expect([await first, await second]).toEqual(["created", "CONFLICT"]);
+    } finally { await gate.end(false); await first; await second; }
+    const [[n]] = await pool.query<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM sourceProfiles WHERE label = ?", [label]);
+    expect(Number(n!.n)).toBe(1);
+  }, 60_000);
+
+  it("never makes a create wait on another customer's create at the same site, in the same book", async () => {
+    const t = await tenant();
+    const site = await location();
+    const other = await callerFor(t.office).customerCommercial.customers.create({ financialEntityId: t.financialEntityId, name: `Southline ${rnd()}`, customerType: "producer_operator" });
+    const create = (accountRef: string) => callerFor(t.office).sourceProfile.create({ accountRef, site: { kind: "location", locationIdentityId: site }, sourceKind: "tank", label: "Tank 1" }).then(() => "created", (e: Error) => e.message);
+    const gate = await gateSite(site);
+    let theirs: Promise<string> | undefined, ours: Promise<string> | undefined;
+    try {
+      theirs = create(other.accountRef);
+      expect(await waitingOn(gate, PROFILE_INSERT)).toBe(true);
+      // Both reach their insert while the other is still open there: neither waits on anything the other holds —
+      // its account row, the book, the site, or a lock taken by the duplicate read.
+      ours = create(t.accountRef);
+      expect(await waitingOn(gate, PROFILE_INSERT, 2)).toBe(true);
+      await gate.end(false);
+      expect([await theirs, await ours]).toEqual(["created", "created"]);
+    } finally { await gate.end(false); await theirs; await ours; }
+  }, 60_000);
+
+  it("refuses a create when the customer is archived while the create waits for the account", async () => {
+    const t = await tenant();
+    const label = `Tank ${rnd()}`;
+    const archive = await held();
+    try {
+      await archive.c.query("SELECT id FROM customerAccounts WHERE accountRef = ? FOR UPDATE", [t.accountRef]);
+      await archive.c.execute("UPDATE customerAccounts SET archivedAt = NOW() WHERE accountRef = ?", [t.accountRef]);
+      // The create has read the customer as active and now waits on its row; the archive commits first.
+      const create = tank(t, label).then(() => "created", (e: { code?: string }) => e.code);
+      expect(await waitingOn(archive, ACCOUNT_LOCK)).toBe(true);
+      await archive.end(true);
+      expect(await create).toBe("PRECONDITION_FAILED");
+    } finally { await archive.end(false); }
+    const [[n]] = await pool.query<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM sourceProfiles WHERE label = ?", [label]);
+    expect(Number(n!.n)).toBe(0);
   }, 60_000);
 
   it("keeps naming a supplier after the contact is made inactive, and stops offering them", async () => {

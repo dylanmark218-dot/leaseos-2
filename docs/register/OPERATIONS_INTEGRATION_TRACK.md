@@ -289,3 +289,12 @@ It also established the capture-seam limit described above.
 | Pending owner decision | 1 | Withdrawal, which needs a schema change |
 
 The classification is in the PR.
+
+### Mutation recheck
+
+Each rule above was broken in the source, one at a time, with its tests run against the break and the file restored byte for byte (sha256 checked). Three breaks first went unnoticed: the duplicate read made a locking read again, the archive check under the lock removed, and the runtime's capture note claiming a filing. A fourth, creates for one customer no longer serialized, was caught only when the race fell one way.
+
+- **The three about locking** now have tests that prove the ordering instead of racing for it. A raw transaction holds a lock the service will meet: the other create's, the archive's, or a gap lock that stops a create at its insert. The test then watches the service's statement wait on that lock (`information_schema.PROCESSLIST`) before letting it go. A create must hold its customer's account row until its insert commits, so a lock taken outside its transaction fails. Two creates for different customers in one book must both reach their insert while the other is still open, so neither may wait on anything the other holds: the account row, the book, the site, or a locking duplicate read.
+- **The capture notes** are now checked word for word in all three states: evidence surface, runtime, and offline without a runtime. Nothing on the record form, in its text or its attributes, says the document is filed. The one exception is the runtime note's "not yet filed". The Quick Capture action itself is pinned whole.
+
+The results are in the PR.

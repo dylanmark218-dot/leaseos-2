@@ -8,7 +8,7 @@
 import { startQuickCapture } from "@/portal/QuickCapture";
 import type { QuickCaptureAction } from "@/portal/viewModels";
 
-/** A scanned document, filed as evidence — the showcase's own document action. */
+/** A scanned document — the showcase's own document action. Capturing one does not by itself make it an evidence record of this source. */
 export const SOURCE_DOCUMENT_CAPTURE: QuickCaptureAction = { key: "source_document", label: "Source document", kind: "scanned_document", formKey: null, category: "document", needsPhoto: true, needsVoice: false };
 
 /** Whether a field runtime will take the capture on this device; without one, the hand-off leaves the page. */

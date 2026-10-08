@@ -15,7 +15,7 @@ describe("source documents are captured through Quick Capture", () => {
     captureSourceDocument();
     expect(startQuickCapture).toHaveBeenCalledTimes(1);
     expect(startQuickCapture).toHaveBeenCalledWith(SOURCE_DOCUMENT_CAPTURE);
-    expect(SOURCE_DOCUMENT_CAPTURE).toMatchObject({ kind: "scanned_document", category: "document", formKey: null });
+    expect(SOURCE_DOCUMENT_CAPTURE).toEqual({ key: "source_document", label: "Source document", kind: "scanned_document", formKey: null, category: "document", needsPhoto: true, needsVoice: false });
   });
 
   it("knows whether a field runtime will take the capture on this device", () => {
