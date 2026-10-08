@@ -1,5 +1,9 @@
 # LiSoS — the auditor package reconciled against LeaseOS
 
+> **Superseded in part by `LISO_00_ARCHITECTURE_LOCK.md`**, which carries the owner-confirmed principles and
+> roadmap (LISO-00 … LISO-06). This file remains the evidence: the survey, with file:line for every gap. Its §7
+> sequence is replaced by the lock's §6.
+
 **Input:** "LiSoS ELD Build + Auditor Package" (13 pages). Three uploads were received; all three are
 byte-identical (SHA-256 `be62b716dcebe56ccb5fdf7920dae52b5c287998951af7586ad0fd4420ba739d`), so this is one
 document. **Base:** `main` @ `fb3312e`. **Status:** survey and design only — no production code, no migration.
