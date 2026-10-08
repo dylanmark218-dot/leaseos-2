@@ -89,7 +89,7 @@ d("facility directory — verification and assessment", () => {
     const office = await withRole("office"), safety = await withRole("safety"), safety2 = await withRole("safety"), dispatcher = await withRole("dispatcher");
     const facilityKey = `fac-${rnd()}`;
     await pool.execute("INSERT INTO facilities (facilityKey, name, status, province, facilityType, latitude, longitude, coordinatePrecision, coordinateSourceUrl, disposition) VALUES (?,?,'open','AB','industrial_waste',54.4,-116.8,'community_only','https://example.org/lead','approximate_facility')", [facilityKey, `Test Facility ${rnd()}`]);
-    const [l] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, material) VALUES (?, ?, \'produced water\')", [`LD-${rnd()}`, await ownJob()]);
+    const [l] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, material) VALUES (?, ?, 'produced water')", [`LD-${rnd()}`, await ownJob()]);
     const loadId = l.insertId;
     // 1. A lead assessed as it stands: insufficient information, with the reasons named.
     const a1 = await callerFor(dispatcher).facilityDirectory.assessLoad({ loadId, facilityKey, loadWasteCode: "produced_water" });
@@ -141,7 +141,7 @@ d("facility directory — the driver's half", () => {
     const ev = await callerFor(safety).facilityDirectory.evidenceRecord({ facilityKey, publisher: "Facility", title: "Accepts slurry subject to daily confirmation", sourceUrl: "https://example.org/acceptance", licenceKey: "company_website", claimType: "accepts_waste_stream", retrievedAt: new Date(), confidence: "medium" });
     await callerFor(safety2).facilityDirectory.evidenceReview({ evidenceId: ev.evidenceId, reviewState: "reviewed", note: "confirmed with the facility manager" });
     await callerFor(safety).facilityDirectory.capabilitySet({ facilityKey, wasteCode: "hydrovac_slurry", acceptanceStatus: "confirmation_required", evidenceId: ev.evidenceId, conditions: "call the day of" });
-    const [l] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, material) VALUES (?, ?, \'hydrovac slurry\')", [`LD-${rnd()}`, await ownJob()]);
+    const [l] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, material) VALUES (?, ?, 'hydrovac slurry')", [`LD-${rnd()}`, await ownJob()]);
     const loadId = l.insertId;
     const before = await callerFor(dispatcher).facilityDirectory.assessLoad({ loadId, facilityKey, loadWasteCode: "hydrovac_slurry", routeReviewPassed: true });
     expect(before).toMatchObject({ outcome: "facility_confirmation_required", dispatchable: false, callAhead: null });
@@ -200,7 +200,7 @@ d("facility directory — the operator briefs of 2026-09-17", () => {
     const near = await callerFor(driver).facilityDirectory.nearby({ latitude: 53.58, longitude: -116.44, radiusKm: 60 });
     expect(near.facilities.some(f => f.facilityKey === "r360-west-edson-trd" && f.distanceNote?.includes("LSD centre"))).toBe(true);
     // Virden: two conflicting evidence rows, lifecycle conflicting; an assessment fails closed and names it.
-    const [l] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, material) VALUES (?, ?, \'drill cuttings\')", [`LD-${rnd()}`, await ownJob()]);
+    const [l] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, material) VALUES (?, ?, 'drill cuttings')", [`LD-${rnd()}`, await ownJob()]);
     const virden = await callerFor(driver).facilityDirectory.get({ facilityKey: "virden-facility-conflicting" });
     expect(virden.evidence.filter(e => e.reviewState === "conflicting").length).toBe(2);
     const a = await callerFor(dispatcher).facilityDirectory.assessLoad({ loadId: l.insertId, facilityKey: "virden-facility-conflicting", loadWasteCode: "drill_cuttings" });
