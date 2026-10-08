@@ -24,6 +24,7 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { requireCallerUnits } from "./unitScope";
+import { roleActingFor } from "./defectLifecycleService";
 import {
   deviceSafetyLatches, enforcementDocumentExtractions, enforcementEvents, enforcementViolations,
   oosReleaseFindings, oosReleasePolicies, outOfServiceOrders, roadsidePanelGrants, scanAudits, workOrderReleases,
@@ -189,6 +190,7 @@ export const enforcementRouter = router({
         subjectRefFor: scope => (scope ? input.subjectRefs[scope] ?? null : null),
         violations: input.violations.map((v, i) => ({ ...v, violationRef: `${i}`, sourceReference: v.sourceReference ?? null, oosScope: v.oosScope ?? null })),
         confirmedByUserId: ctx.user.id,
+        confirmedByRole: roleActingFor(ctx.roles, "enforcement.eventConfirm"),
         // A real outbox row, inside the same transaction as the order.
         enqueue: async (tx, e) => {
           await enqueueEnforcementEvent(tx, {

@@ -19,11 +19,10 @@ import { assignmentHistory, newRef, workOrderRow } from "./maintenanceService";
 import { operationalStateFor, orgRefOf } from "./fleetPortfolioService";
 import { actingRoleFor, driverNotice, mayPlaceHold, mayReleaseHold } from "./_core/fleetPortfolio";
 import { currentReleaseEvidenceFor, defectIdsNamedBy } from "./_core/mechanicRelease";
-import { permissionsFor, type Permission } from "./_core/recordsAuthorization";
 import { requireCallerUnits } from "./unitScope";
 import {
   activeDefectHolds, addTask, DEFECT_HOLD_ROLE, defectHistory, defectRow, liveWorkOrderFor, lifecycleRef, recordReturnToService,
-  releasesFor, reportDefect, sendToShop, setTaskStatus, taskTransitionRefusal, triageDefect, triagePlan, unfinishedTasks,
+  releasesFor, reportDefect, roleHolding, sendToShop, setTaskStatus, taskTransitionRefusal, triageDefect, triagePlan, unfinishedTasks,
 } from "./defectLifecycleService";
 
 async function dbOrThrow() {
@@ -39,8 +38,6 @@ async function workOrderOrNotFound(userId: number, workOrderId: number) {
   return wo;
 }
 
-/** The role the caller acts in for this permission — the first of theirs that holds it. */
-const roleHolding = (roles: readonly string[], permission: Permission) => roles.find(r => permissionsFor([r]).includes(permission)) ?? roles[0] ?? "unknown";
 
 /** A defect the caller's organization may see — through its unit — or "not found", like one that does not exist. */
 async function defectOrNotFound(userId: number, defectId: number) {

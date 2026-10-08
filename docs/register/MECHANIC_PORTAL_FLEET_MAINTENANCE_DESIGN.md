@@ -717,6 +717,11 @@ the revision at the top. The record is `docs/register/MECHANIC_PORTAL_CP1_WORK_O
 > service independent. Left for a CP2b, named in the record: the pre-trip typed form and `inspectionItems`,
 > S-5, `enforcementCommit` / `faultAcknowledge` events, emitter wiring, and holds for defects created by
 > the older paths. The plan as first written follows, unchanged.
+>
+> **CP2a, 2026-10-08** (owner's decision): the older paths now raise their defects through the lifecycle
+> and their critical defects hold the unit — `roadside.open`, `enforcement.eventConfirm`,
+> `fieldRoute.compliance.maintenance.create`, `telematics.faultAcknowledge`. Record:
+> `docs/register/MECHANIC_PORTAL_CP2A_DEFECT_PATHS.md`.
 
 - Migration `0176`: `maintenanceDefectEvents`, `workOrderTasks`, `inspections` ALTER +
   `inspectionItems`, `workOrderReleases` ALTER.

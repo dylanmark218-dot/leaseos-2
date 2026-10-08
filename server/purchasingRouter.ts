@@ -18,8 +18,10 @@ import { fromCents, toCents } from "./_core/money";
 import { normaliseUnit, priceLineAndRecord } from "./_core/linePricing";
 import { getDb, listActiveUserRoleNames } from "./db";
 import { requireCallerUnits } from "./unitScope";
+import { reportDefect, roleActingFor } from "./defectLifecycleService";
+import { orgRefOf } from "./fleetPortfolioService";
 import {
-  maintenanceDefects, purchaseAuthorizations, roadsideServiceEvents, spendingLimits,
+  purchaseAuthorizations, roadsideServiceEvents, spendingLimits,
   vendorBillLines, vendorBills, vendors, customerRecoveryProposals, customerAccounts } from "../drizzle/schema";
 import {
   assessAccrual, decideApproval, fourWayMatch, proposeCustomerRecovery,
@@ -61,7 +63,7 @@ export const roadsideRouter = router({
     .mutation(async ({ ctx, input }) => {
       // CP1.5 — the unit must be the caller's organization's. Existence alone let one organization open
       // a defect and a roadside event on another's truck, and readiness blocks a truck with either.
-      await requireCallerUnits(ctx.user.id, { unitId: input.unitId });
+      const scope = await requireCallerUnits(ctx.user.id, { unitId: input.unitId });
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       // F1 — a roadside event is the unit's; the unit, and any job or trip it names, must be the caller's.
@@ -70,33 +72,34 @@ export const roadsideRouter = router({
 
       const consequence = roadsideConsequences(input);
       const now = new Date();
-
-      // The defect first, so the unit is held before anything else happens.
-      // The driver's words are preserved as their statement, not rewritten.
-      const defect = await db.insert(maintenanceDefects).values({
-        unitId: input.unitId,
-        title: `Roadside: ${input.eventType.replace(/_/g, " ")}`,
-        severity: consequence.defectSeverity,
-        status: "open",
-        detail: input.driverStatement ?? null,
-        reportedAt: input.occurredAt,
-        reportedBy: ctx.user.id,
-      });
-      const defectId = Number(defect[0]?.insertId ?? 0);
-
       const eventRef = ref("RS");
-      await db.insert(roadsideServiceEvents).values({
-        eventRef, eventType: input.eventType, unitId: input.unitId,
-        reportedByUserId: ctx.user.id, jobId: input.jobId ?? null, tripId: input.tripId ?? null,
-        latitude: input.latitude ?? null, longitude: input.longitude ?? null,
-        locationDescription: input.locationDescription ?? null,
-        occurredAt: input.occurredAt, reportedAt: now,
-        vehicleMovable: input.vehicleMovable, driverSafe: input.driverSafe,
-        loadStatus: input.loadStatus, dangerousGoods: input.dangerousGoods,
-        assistanceRequired: input.assistanceRequired,
-        driverStatement: input.driverStatement ?? null,
-        maintenanceDefectId: defectId || null,
-        status: "open",
+
+      // CP2a — the defect is raised through the lifecycle, so a critical one holds the unit (a safety
+      // hold, out of service) until a second person returns it to service, and the defect and the
+      // roadside event commit together. The rule's severity is the report's proposal; triage decides.
+      // The driver's words are preserved as their statement, not rewritten.
+      const { defectId } = await db.transaction(async tx => {
+        const defect = await reportDefect(tx, {
+          unitId: input.unitId, orgRef: orgRefOf(scope.tenantId),
+          title: `Roadside: ${input.eventType.replace(/_/g, " ")}`,
+          driverStatement: input.driverStatement ?? null, detail: input.driverStatement ?? null,
+          severityProposed: consequence.defectSeverity, source: "roadside",
+          actor: { userId: ctx.user.id, role: roleActingFor(ctx.roles, "roadside.open") }, at: input.occurredAt,
+        });
+        await tx.insert(roadsideServiceEvents).values({
+          eventRef, eventType: input.eventType, unitId: input.unitId,
+          reportedByUserId: ctx.user.id, jobId: input.jobId ?? null, tripId: input.tripId ?? null,
+          latitude: input.latitude ?? null, longitude: input.longitude ?? null,
+          locationDescription: input.locationDescription ?? null,
+          occurredAt: input.occurredAt, reportedAt: now,
+          vehicleMovable: input.vehicleMovable, driverSafe: input.driverSafe,
+          loadStatus: input.loadStatus, dangerousGoods: input.dangerousGoods,
+          assistanceRequired: input.assistanceRequired,
+          driverStatement: input.driverStatement ?? null,
+          maintenanceDefectId: defect.defectId,
+          status: "open",
+        });
+        return defect;
       });
       return { eventRef, defectId, ...consequence };
     }),

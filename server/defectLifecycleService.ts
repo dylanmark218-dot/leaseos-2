@@ -29,6 +29,7 @@ import {
 import type { DbOrTx } from "./_core/dbTypes";
 import type { HoldType } from "./_core/fleetPortfolio";
 import { placeHold, releaseHold } from "./fleetPortfolioService";
+import { permissionForProcedure, permissionsFor, type Permission } from "./_core/recordsAuthorization";
 
 export const lifecycleRef = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${randomBytes(4).toString("hex").toUpperCase()}`;
 
@@ -88,26 +89,39 @@ export async function defectRow(db: DbOrTx, defectId: number) {
  * proposal. Until triage, the proposal stands as the severity (design O-3, recommended default): a
  * reported critical is treated as critical — the failure of the other choice is a truck that should
  * not move — and places the safety hold in the same transaction.
+ *
+ * CP2a — the one way a defect is raised. `maintenance.defectReport`, `roadside.open`,
+ * `enforcement.eventConfirm`, `fieldRoute.compliance.maintenance.create` and
+ * `telematics.faultAcknowledge` all come here, so every critical defect holds its unit until a second
+ * person returns it to service, whichever door it came in by. `decided` marks a severity that was
+ * decided as the defect was raised (the acknowledging mechanic's determination, an inspection's
+ * prohibition, the roadside rule) rather than proposed by the reporter; triage may still change it.
  */
 export async function reportDefect(db: DbOrTx, a: {
-  unitId: number; orgRef: string | null; title: string; driverStatement: string; severityProposed: Severity;
+  unitId: number; orgRef: string | null; title: string; driverStatement: string | null; severityProposed: Severity;
   source: NonNullable<typeof maintenanceDefects.$inferInsert["source"]>; actor: Actor; at: Date;
+  detail?: string | null;
+  decided?: boolean;
+  columns?: Pick<typeof maintenanceDefects.$inferInsert, "storageKey" | "storageUrl" | "workOrderNumber" | "completedAt">;
 }) {
   return inTx(db, async tx => {
     const defectRef = lifecycleRef("DEF");
     const ins = await tx.insert(maintenanceDefects).values({
-      unitId: a.unitId, title: a.title, severity: a.severityProposed, status: "open", detail: null,
+      ...a.columns,
+      unitId: a.unitId, title: a.title, severity: a.severityProposed, status: "open", detail: a.detail ?? null,
       reportedAt: a.at, reportedBy: a.actor.userId, defectRef, source: a.source, driverStatement: a.driverStatement,
       severityProposed: a.severityProposed, severityProposedByUserId: a.actor.userId,
+      ...(a.decided ? { severityDecidedByUserId: a.actor.userId, severityDecidedAt: a.at } : {}),
     });
     const defectId = Number((ins as unknown as [{ insertId: number }])[0].insertId);
     await defectEvent(tx, { defectId, unitId: a.unitId, eventType: "reported", toValue: a.severityProposed, reason: a.title, actor: a.actor, at: a.at });
+    if (a.decided) await defectEvent(tx, { defectId, unitId: a.unitId, eventType: "severity_decided", toValue: a.severityProposed, reason: `decided as raised (${a.source})`, actor: a.actor, at: a.at });
     let holdRef: string | null = null;
     const holdType = holdTypeFor(a.severityProposed, false);
     if (holdType) {
       holdRef = await placeHold(tx, {
         unitId: a.unitId, orgRef: a.orgRef, holdType, effect: "out_of_service",
-        reason: `Critical defect ${defectRef}: ${a.title} — do not operate until it is repaired and returned to service by a second person`,
+        reason: `Critical defect ${defectRef}: ${a.title}`.slice(0, 400) + " — do not operate until it is repaired and returned to service by a second person",
         sourceKind: "defect", sourceRef: defectRef, byUserId: a.actor.userId, byRole: DEFECT_HOLD_ROLE,
       });
       await defectEvent(tx, { defectId, unitId: a.unitId, eventType: "hold_placed", toValue: holdType, holdRef, actor: a.actor, at: a.at });
@@ -115,6 +129,15 @@ export async function reportDefect(db: DbOrTx, a: {
     return { defectId, defectRef, severity: a.severityProposed, holdRef };
   });
 }
+
+/** The role a caller acts in for a permission — the first of theirs that holds it — recorded on the defect's events. */
+export const roleHolding = (roles: readonly string[], permission: Permission) => roles.find(r => permissionsFor([r]).includes(permission)) ?? roles[0] ?? "unknown";
+
+/** The same, for a procedure: the role that holds the procedure's own permission. */
+export const roleActingFor = (roles: readonly string[], procedureName: string) => {
+  const permission = permissionForProcedure(procedureName);
+  return permission ? roleHolding(roles, permission) : roles[0] ?? "unknown";
+};
 
 /* ------------------------------------------------------------------ */
 /* Triage                                                              */

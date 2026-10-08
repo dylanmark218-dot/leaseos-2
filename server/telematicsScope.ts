@@ -44,6 +44,7 @@ import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { drivingEvents, faultCodes, telemetrySnapshots, tripBreadcrumbs, trips, units, workOrders, zoneEvents } from "../drizzle/schema";
 import { getDb, operatorForUserInScope, orgScopeWhere, ownershipScopeWhere, tripScopeSubquery, type TenantScope } from "./db";
 import { AmbiguousOrganization, RevivedFallbackRefused, resolveActingScopeStrict } from "./_core/actingScope";
+import type { DbOrTx } from "./_core/dbTypes";
 
 export type TelematicsScope = TenantScope & {
   userId: number;
@@ -143,8 +144,8 @@ export async function requireFaultInScope(scope: TenantScope, faultId: number) {
 }
 
 /** A write to a fault the caller's organization owns. The predicate is on the UPDATE itself, so a row that changed hands between the read and the write is not touched. */
-export async function updateFaultInScope(scope: TenantScope, faultId: number, set: Partial<typeof faultCodes.$inferInsert>) {
-  const db = await dbOrThrow();
+export async function updateFaultInScope(scope: TenantScope, faultId: number, set: Partial<typeof faultCodes.$inferInsert>, on?: DbOrTx) {
+  const db = on ?? await dbOrThrow();
   await db.update(faultCodes).set(set).where(and(eq(faultCodes.id, faultId), telemetryUnitOwnedWhere(scope, faultCodes.unitId)));
 }
 

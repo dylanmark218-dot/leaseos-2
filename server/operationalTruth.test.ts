@@ -53,7 +53,7 @@ describe("the monolith's create paths refuse trust-bearing input at the schema",
     // 0199: +1 status — `fieldRoute.workOrders.update` no longer moves a work order; that is shop.workOrderAdvance.
     // P0-A2.1 — `orgRef` on operatingZones.create: the organization a zone belongs to is the caller's
     // live membership, never a value in the request.
-    expect(refused.sort()).toEqual(["accessRole", "authMethod", "classificationStatus", "confidence", "confidence", "documentHash", "inspectionStatus", "maintenanceStatus", "orgRef", "source", "status", "status", "status", "status", "status", "status", "unitId", "verificationStatus", "verifiedAt", "verifiedAt"]);
+    expect(refused.sort()).toEqual(["accessRole", "authMethod", "classificationStatus", "confidence", "confidence", "documentHash", "inspectionStatus", "maintenanceStatus", "orgRef", "reportedBy", "source", "status", "status", "status", "status", "status", "status", "unitId", "verificationStatus", "verifiedAt", "verifiedAt"]);
     expect(src).toContain('const REFUSED = z.undefined(');
   });
 });

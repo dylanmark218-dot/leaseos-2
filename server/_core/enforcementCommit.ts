@@ -21,11 +21,14 @@
  */
 
 import { and, desc, eq } from "drizzle-orm";
-import type { Tx } from "./dbTypes";
+import type { DbOrTx, Tx } from "./dbTypes";
 import { createHash } from "node:crypto";
+
+import { defectEvent, reportDefect } from "../defectLifecycleService";
+import { orgRefOf } from "../fleetPortfolioService";
 import {
   enforcementCitations, enforcementDocumentExtractions, enforcementEvents,
-  enforcementViolations, maintenanceDefects, oosReleaseFindings, oosReleasePolicies,
+  enforcementViolations, oosReleaseFindings, oosReleasePolicies,
   outOfServiceOrders, workOrders,
 } from "../../drizzle/schema";
 import { consequencesOf, releaseReadiness, type OosOrder, type RepairRecord, type ViolationFacts } from "./enforcement";
@@ -74,6 +77,8 @@ export type ConfirmInput = {
   subjectRefFor: (scope: ViolationFacts["oosScope"]) => string | null;
   violations: readonly (ViolationFacts & { description?: string | null; citationNumber?: string | null; fineAmountCents?: number | null; releaseCondition?: string | null; requiredFindingType?: FindingType | null })[];
   confirmedByUserId: number;
+  /** The role the confirming person acted in, recorded on the defects the stop raises. */
+  confirmedByRole?: string | null;
   /** Snapshotted here so a later asset transfer cannot move which policy governs the release. */
   tenantId?: string | null;
   branchId?: string | null;
@@ -208,21 +213,21 @@ export async function confirmEnforcementEvent(
      * with nothing in the shop queue explaining why.
      */
     if (c.createsDefect && input.unitId) {
-      const defectRes = await tx.insert(maintenanceDefects).values({
-        unitId: input.unitId,
+      // CP2a — raised through the defect lifecycle: a prohibition is critical and holds the unit (a
+      // safety hold, out of service) until a second person returns it to service — which lifting the
+      // government's order (`enforcement.orderRelease`) does not do, and the hold's lifting does not
+      // lift the order. The severity is decided here, by the inspection the confirming person read.
+      // The shop's own vocabulary, not the enforcement document's: a prohibition is critical, a
+      // required repair needs inspecting, a noted fault is advisory.
+      const severity = v.outOfService ? "critical" : v.repairRequired ? "inspection_required" : "advisory";
+      const actor = { userId: input.confirmedByUserId, role: input.confirmedByRole ?? "unknown" };
+      const { defectId } = await reportDefect(tx as unknown as DbOrTx, {
+        unitId: input.unitId, orgRef: orgRefOf(input.tenantId ?? "default"),
         title: `${v.ownCode} — ${v.description ?? v.system}`.slice(0, 220),
-        // The shop's own vocabulary, not the enforcement document's. A
-        // prohibition is critical; a required repair needs inspecting; a noted
-        // fault is advisory. `tx` is loosely typed inside the transaction, so
-        // invalid enum values here fail at the database rather than at compile
-        // time — worth being deliberate about.
-        severity: v.outOfService ? "critical" : v.repairRequired ? "inspection_required" : "advisory",
-        status: "open",
-        reportedBy: input.confirmedByUserId,
-        reportedAt: input.occurredAt,
+        driverStatement: null, severityProposed: severity, decided: true, source: "enforcement",
+        actor, at: input.occurredAt,
       });
-      const defectId = insertedId(defectRes);
-      if (defectId) await tx.update(enforcementViolations).set({ defectId }).where(eq(enforcementViolations.violationRef, violationRef));
+      await tx.update(enforcementViolations).set({ defectId }).where(eq(enforcementViolations.violationRef, violationRef));
 
       if (c.createsWorkOrder) {
         const workOrderNumber = `WO-${idempotencyKey([violationRef, "wo"]).slice(0, 12).toUpperCase()}`;
@@ -234,6 +239,7 @@ export async function confirmEnforcementEvent(
         });
         const workOrderId = insertedId(woRes);
         if (workOrderId) await tx.update(enforcementViolations).set({ workOrderId }).where(eq(enforcementViolations.violationRef, violationRef));
+        if (workOrderId) await defectEvent(tx as unknown as DbOrTx, { defectId, unitId: input.unitId, eventType: "sent_to_shop", toValue: workOrderNumber, workOrderId, reason: `raised with the enforcement event ${eventRef}`, actor, at: input.occurredAt });
       }
     }
 

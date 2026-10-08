@@ -14,6 +14,8 @@ import { getDb } from "./db";
 import { maintenanceDefects, videoAccessLog } from "../drizzle/schema";
 import { faultDispatchEffect, odometerReconciliation, reviewDecision, reviewQueue } from "./_core/telematics";
 import { storageGetSignedUrl } from "./storage";
+import { reportDefect, roleActingFor } from "./defectLifecycleService";
+import { orgRefOf } from "./fleetPortfolioService";
 import { listFaultsInScope, requireDrivingEventInScope, requireFaultInScope, telematicsScopeFor, unitTelemetryInScope, unreviewedDrivingEventsInScope, updateDrivingEventInScope, updateFaultInScope } from "./telematicsScope";
 
 async function dbOrThrow() { const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return db; }
@@ -39,9 +41,18 @@ export const telematicsRouter = router({
     const f = await requireFaultInScope(scope, input.faultId);
     if (f.status === "acknowledged") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Already acknowledged — the defect stands" });
     const db = await dbOrThrow();
-    const ins = await db.insert(maintenanceDefects).values({ unitId: f.unitId, title: input.title, severity: input.severity, status: "open", detail: `${input.detail ?? ""}\n[telematics] ${f.protocol.toUpperCase()} ${f.code}${f.subcode ? `/${f.subcode}` : ""} seen ${f.occurrenceCount}× ${f.firstSeenAt.toISOString()} → ${f.lastSeenAt.toISOString()}; severity determined by the acknowledging mechanic, not by a rule`.trim(), reportedAt: new Date(), reportedBy: ctx.user.id });
-    const defectId = Number(ins[0]?.insertId ?? 0);
-    await updateFaultInScope(scope, f.id, { status: "acknowledged", severityDetermination: input.severity, severitySource: `mechanic:${ctx.user.id}`, acknowledgedByUserId: ctx.user.id, acknowledgedAt: new Date(), defectId });
+    // CP2a — the mechanic's determination is decided, not proposed; a critical one holds the unit until
+    // a second person returns it to service. The defect and the acknowledgement commit together.
+    const defectId = await db.transaction(async tx => {
+      const { defectId } = await reportDefect(tx, {
+        unitId: f.unitId, orgRef: orgRefOf(scope.tenantId), title: input.title, driverStatement: null,
+        detail: `${input.detail ?? ""}\n[telematics] ${f.protocol.toUpperCase()} ${f.code}${f.subcode ? `/${f.subcode}` : ""} seen ${f.occurrenceCount}× ${f.firstSeenAt.toISOString()} → ${f.lastSeenAt.toISOString()}; severity determined by the acknowledging mechanic, not by a rule`.trim(),
+        severityProposed: input.severity, decided: true, source: "telematics",
+        actor: { userId: ctx.user.id, role: roleActingFor(ctx.roles, "telematics.faultAcknowledge") }, at: new Date(),
+      });
+      await updateFaultInScope(scope, f.id, { status: "acknowledged", severityDetermination: input.severity, severitySource: `mechanic:${ctx.user.id}`, acknowledgedByUserId: ctx.user.id, acknowledgedAt: new Date(), defectId }, tx);
+      return defectId;
+    });
     return { faultId: f.id, defectId, severity: input.severity, dispatch: faultDispatchEffect({ status: "acknowledged", severityDetermination: input.severity, code: f.code, occurrenceCount: f.occurrenceCount }) };
   }),
 

@@ -32,7 +32,7 @@ const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 const T = (min: number) => new Date(new Date("2026-09-11T08:42:00Z").getTime() + min * 60_000);
 
 d("29 — the chain, through the product", () => {
-  it("a roadside prohibition becomes shop work, an alert, a finding and a release — and dispatch changes only at the end", async () => {
+  it("a roadside prohibition becomes shop work, an alert, a finding, a release and a return to service — and dispatch changes only at the end", async () => {
     const timeline: string[] = [];
     const at = (m: number, what: string) => timeline.push(`T+${String(m).padStart(3, "0")} ${what}`);
 
@@ -144,21 +144,38 @@ d("29 — the chain, through the product", () => {
 
     const after = await caller(safety).enforcement.activeOrders({ subjectRef: vehicleRef });
     expect(after.orders).toHaveLength(0);
-    at(45, "DISPATCH: clear");
+    at(45, "government order lifted");
+
+    /* CP2a — the order is the government's; the defect's hold is the fleet's. The prohibition's
+       critical defect held the unit (a safety hold) when the stop was confirmed, and lifting the order
+       does not lift it: the truck is not dispatchable until a second person returns it to service. */
+    const holdsFor = async () => (await pool.execute<mysql.RowDataPacket[]>("SELECT holdRef, holdType, status, placedByUserId FROM unitHolds WHERE unitId = ? AND sourceKind = 'defect'", [unitId]))[0];
+    const [held] = await holdsFor();
+    expect(held).toMatchObject({ holdType: "safety", status: "active", placedByUserId: safety });
+    at(45, "DISPATCH: still held — the order is lifted, the truck is not yet returned to service");
+
+    // The safety officer who confirmed the stop placed the hold, so may not lift it; management may.
+    const rts = { workOrderId: Number(v.workOrderId), releaseId: Number(shopRelease.releaseId), outcome: "pass" as const, summary: "Brake performance re-tested on the yard after reinspection" };
+    await expect(caller(safety).maintenance.returnToService(rts)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const back = await caller(approver).maintenance.returnToService(rts);
+    expect(back.releasedHoldRefs).toEqual([held!.holdRef]);
+    expect((await holdsFor())[0]).toMatchObject({ status: "released" });
+    at(46, "DISPATCH: clear — returned to service by a second person");
 
     /* The receipt. */
     const receipt = {
       eventRef: confirmed.eventRef, orderRef, workOrderId: Number(v.workOrderId),
-      notifiedRoles: notes.length, releasedByUserId: safety, releasePolicyRef: pol.policyRef,
-      dispatchBeforeRelease: "prohibited", dispatchAfterRelease: "clear",
+      notifiedRoles: notes.length, releasedByUserId: safety, releasePolicyRef: pol.policyRef, returnedToServiceBy: approver,
+      dispatchBeforeRelease: "prohibited", dispatchAfterRelease: "held", dispatchAfterReturnToService: "clear",
       releasedByRepairAlone: false, mechanicRecordedReinspection: false,
       shopCompletionWentThroughAProcedure: true,
       steps: timeline.length,
     };
     expect(receipt.dispatchBeforeRelease).toBe("prohibited");
-    expect(receipt.dispatchAfterRelease).toBe("clear");
+    expect(receipt.dispatchAfterRelease).toBe("held");
+    expect(receipt.dispatchAfterReturnToService).toBe("clear");
     expect(receipt.releasedByRepairAlone).toBe(false);
     expect(receipt.shopCompletionWentThroughAProcedure).toBe(true);
-    expect(timeline).toHaveLength(12);
+    expect(timeline).toHaveLength(14);
   });
 });
