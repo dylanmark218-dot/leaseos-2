@@ -357,9 +357,15 @@ d("P7.7 — the commercial document registry over the vault", () => {
     const book = await org(), client = await org();
     const office = await member(book, ["office"]), mgr = await member(book, ["management"]);
     const c = callerFor(office);
-    // A generated field-ticket document in the vault's neighbour table, with its own hash.
+    // A generated field-ticket document in the vault's neighbour table, with its own hash. It hangs off a
+    // ticket this test creates: it used to name fieldTicketId 1, which is whichever suite's ticket the
+    // auto-increment hands out first, and auditPackage.test.ts then found this invoice in its job package.
+    const ticketJob = `JOB-${rnd()}`;
+    await c.fieldRoute.jobs.create({ jobCode: ticketJob, type: "Hydrovac", customer: "Fixture Energy", location: "LSD 04-12-045-08W4" } as never);
+    const [tj] = await pool.query<mysql.RowDataPacket[]>("SELECT id FROM jobs WHERE jobCode = ?", [ticketJob]);
+    const [ft] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTickets (ticketNumber, jobId) VALUES (?, ?)", [`FT-${rnd()}`, tj[0].id]);
     const genHash = sha("field ticket pdf bytes");
-    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, 1, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, genHash, sha("snapshot")]);
+    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, ?, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, ft.insertId, genHash, sha("snapshot")]);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: genHash })).rejects.toThrow(/needs a pointer to its bytes/);
     await expect(c.commercialOffice.documents.register({ documentType: "not_a_type", title: "x", contentHash: genHash, storageKey: "k" })).rejects.toThrow(/not an active document type/);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: sha("something else"), fieldTicketDocumentId: ftd.insertId })).rejects.toThrow(/is not the generated document's hash/);
