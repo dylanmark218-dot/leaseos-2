@@ -7,16 +7,17 @@ here can be added rather than read.
 | Measure | Value | Read from |
 |---|---|---|
 | Release | **v23.31** | `LEASEOS_RELEASE` (or explicit argument 1) |
-| Tables | **457** | `mysqlTable(` declarations in `drizzle/schema.ts` |
-| Migrations | **199** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
-| Role-authorized procedures | **797** | `roleProcedure(` call sites across all routers |
-| Externally-gated procedures (portal) | **40** | `externalProcedure(` call sites in `server/portalRouter.ts` |
+| Tables | **512** | `mysqlTable(` declarations in `drizzle/schema.ts` |
+| Migrations | **221** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
+| Role-authorized procedures | **989** | `roleProcedure(` call sites across all routers |
+| Externally-gated procedures (portal) | **50** | `externalProcedure(` call sites in `server/portalRouter.ts` |
 | Integration-gated procedures (machines) | **2** | `integrationProcedure(` call sites in `server/integrationRouter.ts` |
+| Tracking-gated procedures (one-time links) | **11** | `trackingProcedure(` call sites in `server/trackingRouter.ts` |
 | Bare `protectedProcedure` | **0** | must be 0 |
-| Permissions | **406** | the `Permission` union |
-| Sensitive (fail-closed) permissions | **159** | `SENSITIVE_PERMISSIONS` |
-| Universal (self-scoped) permissions | **16** | `UNIVERSAL_PERMISSIONS` |
-| Test files / cases | **472 / 6369** | `it(` occurrences in source — a loop that generates cases counts once here and many at run time, so the runner reports more |
+| Permissions | **455** | the `Permission` union |
+| Sensitive (fail-closed) permissions | **190** | `SENSITIVE_PERMISSIONS` |
+| Universal (self-scoped) permissions | **23** | `UNIVERSAL_PERMISSIONS` |
+| Test files / cases | **computed by the gate, not committed** | `scripts/current-state.sh --metrics` → `artifacts/current-state-metrics.json`, printed by gate 8. Files are the runner's own list; cases are `it(` occurrences in source. Not committed because nearly every pull request changes them |
 | Native-only runtime bindings | **7 throw `NotOnDeviceError`** | `client/src/runtime/adapters/capacitor.ts` |
 
 ## Implemented on the server (each with schema, authorization, audit, tests)
@@ -42,10 +43,22 @@ not hold, ends access with the membership rather than with the grant, and
 verifies a named organization against the membership table before it scopes
 anything · payroll, finance, tax
 rules (unverified) · geospatial source registry (8 verified licences, 10
-blocked) · AI Secretary typed commits, OCR forms, fingerprinting · secure
+blocked) · approved external source registry (a publisher is contacted only
+through an endpoint a person approved — exact host, port, method and path,
+for a named purpose, until a review-by date — by someone who neither asked
+for the approval nor made the revision it covers; an edit to what may be
+contacted reopens review, a revocation stops the next request, every step
+is append-only evidence; the facility directory's ArcGIS importer runs
+through it and then through the egress guard, which it can only narrow, and
+records the source, endpoint, revision and approval of every import) · AI
+Secretary typed commits, OCR forms, fingerprinting · secure
 field runtime protocol (server half) · fuel ledger, bulk fuel, card
 statements, anomalies · roadside, purchasing, AP · compliance registry,
-requirement engine, packs, calibration · insurance and risk · universal
+requirement engine, packs, calibration · safety & compliance program builder
+(module and pack library, controlled policies with chained versions, stepwise
+acknowledgements, client overlays, reviews, training requirements and matrix
+snapshots, corrective actions, COR readiness, vendor package manifest; 0228) ·
+insurance and risk · universal
 surfaces (exceptions, inbox, my day, search, timeline) · dispatch gate with
 enforcement setting · IFTA · GST/HST · period close · bank reconciliation ·
 accounts receivable, credits, collections, write-offs · customer identity ·
@@ -203,7 +216,30 @@ the snapshot, sent with the account's terms and an alert, listed, viewed
 and accepted in the customer portal; supplemental drafts for lines released
 by a resolved dispute or a void; disputes resolved upheld, credited or
 partial with the credit approved by a second person in AR; voids recorded,
-never deleted, refused where money is applied).
+never deleted, refused where money is applied) · analytics metric registry
+(Checkpoint B: read-only metrics over trips, fleet, maintenance, compliance documents, stored
+readiness verdicts, safety reports and duty records; each value aggregated from exactly the rows
+its drill-down returns; organization resolved from membership and applied by each source table's
+existing scope rule; every metric also gated by its source's read permission; zone-stated ranges;
+a missing timestamp reported as unknown, never zero; metrics the records cannot support registered
+with their reason — no dashboards, exports or financial metrics yet) · the marketplace foundation (a
+client organization posts work, contractor organizations bid in write-once hashed
+revisions, the client awards with a reason and never by lowest price; sealed
+pricing withheld in the read model until bidding closes, the deadline enforced by
+the clock, readiness declared-only and saying so, every transition locked,
+versioned and on the trail; the award bridged to the canonical dispatch: the
+client issues a contract that creates the contractor-owned job and its commercial
+chain, and the contractor dispatches it through the one dispatch posting door,
+idempotently; and the social layer — the tender discussion private until the client
+publishes it with the asker withheld, following that matches public work as it opens,
+company profiles declared beside what is recorded, preferred lists invited in one
+act, every notification a row the universal inbox already reads; and bid readiness
+verified against the registries themselves — the financial entity as carrier subject,
+carrier documents by the document engine, cover by the insurance engine, owned units,
+worker holdings by the Academy's rule — unknown hard requirements failing closed, the
+submission picture frozen on the revision beside the picture now, a lapse refusing the
+award with the bid standing, the client reading a projection without identifiers, and
+the dispatch gate untouched: marketplace bid readiness is not dispatch readiness).
 
 ## Implemented on the client (logic proven in Node; platform bindings named)
 
@@ -218,6 +254,7 @@ view-models. Sign-in, organization chooser, workspace chooser and the refusal
 screens at `/login` and `/workspaces`, each rendering only what the server
 offered and each run through the axe WCAG A/AA rules at three widths.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
+Marketplace at `/marketplace`: Job Board, My Bids, Invitations, Awards, Active Contracts, Completed Work over the marketplace procedures only — sealed prices as the server withheld them, the client's eligibility projections, a bidder's own readiness rows, submit enabled only on the server's verdict, the award with its reason.
 Customer portal at `/customer`: invitation acceptance, job board,
 pre-clearance, signing screen, chain of custody, adjustments, line disputes,
 approval queue, timeline, alerts and preferences, documents with download,
@@ -225,6 +262,11 @@ notices, daily report. Vendor and facility portal at `/vendor` and
 `/facility`: statements and submissions. First-run setup wizard in the
 office portals: company, services, guardrails, rates with approval,
 readiness — every step the server's answer.
+Analytics dashboard at `/analytics` (Checkpoint C): the organization's metrics grouped by area,
+or a driver's own numbers; each tile shows its value or the words "No value", whether it is
+complete, the records it could not place, the interval it covers and when it was computed, marked
+stale past its budget or after a failed refresh; "Show records" lists exactly the rows behind the
+value, fetched with the question the tile's answer echoed.
 
 ## Not implemented — and not claimed
 

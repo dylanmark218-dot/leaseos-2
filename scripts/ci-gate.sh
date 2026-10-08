@@ -185,6 +185,14 @@ echo "== 7b. External gate: portal mounts only externalProcedure, and the count 
 EXT=$(grep -c 'externalProcedure(' server/portalRouter.ts || true); ROLE_IN_PORTAL=$(grep -c 'roleProcedure(' server/portalRouter.ts || true)
 echo "externally-gated procedures: $EXT"; [ "$ROLE_IN_PORTAL" = "0" ] || { echo "portalRouter mounts a role procedure"; exit 1; }
 
+echo "== 7d. Tracking gate: trackingRouter mounts only trackingProcedure, and nothing else mounts one =="
+TRK=$(grep -c 'trackingProcedure(' server/trackingRouter.ts || true); ROLE_IN_TRK=$(grep -c 'roleProcedure(' server/trackingRouter.ts || true); EXT_IN_TRK=$(grep -c 'externalProcedure(' server/trackingRouter.ts || true)
+TRK_ELSEWHERE=$(grep -l 'trackingProcedure(' server/*.ts 2>/dev/null | grep -v 'server/trackingRouter.ts' || true)
+echo "tracking-gated procedures: $TRK"
+if [ "$ROLE_IN_TRK" != "0" ] || [ "$EXT_IN_TRK" != "0" ]; then echo "FAIL: trackingRouter mounts a role or external procedure"; exit 1; fi
+if [ "$TRK" = "0" ]; then echo "FAIL: no trackingProcedure in trackingRouter"; exit 1; fi
+if [ -n "$TRK_ELSEWHERE" ]; then echo "FAIL: trackingProcedure mounted outside trackingRouter: $TRK_ELSEWHERE"; exit 1; fi
+
 echo "== 7c. Machine gate: inbound mounts only integrationProcedure, and the count is pinned =="
 INB=$(grep -c 'integrationProcedure(' server/integrationRouter.ts || true); ROLE_IN_INBOUND=$(sed -n '/export const inboundRouter/,$p' server/integrationRouter.ts | grep -c 'roleProcedure(' || true); EXT_IN_INBOUND=$(sed -n '/export const inboundRouter/,$p' server/integrationRouter.ts | grep -c 'externalProcedure(' || true)
 echo "integration-gated procedures: $INB"
@@ -201,4 +209,12 @@ cp LEASEOS_CURRENT_STATE.md "$CURRENT_STATE_BEFORE"
 bash scripts/current-state.sh >/dev/null
 if ! diff -q "$CURRENT_STATE_BEFORE" LEASEOS_CURRENT_STATE.md >/dev/null; then echo "LEASEOS_CURRENT_STATE.md is stale — regenerate with scripts/current-state.sh"; diff "$CURRENT_STATE_BEFORE" LEASEOS_CURRENT_STATE.md | head -20; exit 1; fi
 echo "current"
+# CI-STATE-1: the test totals are measured here and published, not committed — the document's
+# `Test files / cases` row says so. Fail-closed like the document: a runner that lists no tests
+# fails the gate rather than reporting zero. Printed to the log, and to the job summary on Actions.
+bash scripts/current-state.sh --metrics artifacts/current-state-metrics.json
+cat artifacts/current-state-metrics.json
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  { echo "### Current-state metrics (generated, not committed)"; echo; echo '```json'; cat artifacts/current-state-metrics.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+fi
 echo "== PASS =="

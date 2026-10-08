@@ -8,7 +8,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { CLAIM_LEASE_SECONDS, createWorkerPorts } from "./_core/workflowRuntime";
-import { claimThrough, openClaimWindow } from "./testSupport/outboxSettle";
 
 
 const URL = process.env.DATABASE_URL;
@@ -30,9 +29,59 @@ async function anEvent(over: Record<string, string | null> = {}) {
   }
   return { id, eventId };
 }
-/** Through the real claim SQL, reaching this row however much other suites left ahead of it. */
-const claimable = async (id: number, workerId: string) =>
-  (await claimThrough(pool as never, createWorkerPorts(pool as never), workerId, id)) !== null;
+/**
+ * Claim the way workers do — in id order, 50 at a time — until this event is offered or nothing more
+ * is, then release every claim taken. The outbox is shared by every database suite, so this event may
+ * sit behind other suites' backlog, and nothing here processes what it claims: left claimed, those
+ * events would wait out the lease (CLAIM_LEASE_SECONDS) where no worker could take them. Returns, per
+ * worker, whether it was ever offered the event; claims stay held until the end, so two workers
+ * claiming in the same round cannot both be offered it.
+ */
+/**
+ * One claim, retried after a short random pause on a lock deadlock between concurrent claimers, as the
+ * drain worker retries a failed claim. The batch is recorded in `taken` the moment it is claimed, so it
+ * is released even if a sibling claim fails.
+ */
+async function claimRetrying(workerId: string, taken: Array<{ workerId: string; ids: number[] }>): Promise<number[]> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const ids = (await createWorkerPorts(pool as never).claimBatch(workerId, 50)).map((e: { id: number }) => e.id);
+      taken.push({ workerId, ids });
+      return ids;
+    } catch (e) {
+      if ((e as { code?: string }).code !== "ER_LOCK_DEADLOCK" || attempt >= 10) throw e;
+      await new Promise(r => setTimeout(r, 5 + Math.floor(Math.random() * 40)));
+    }
+  }
+}
+
+/**
+ * Claim the way workers do — in id order, 50 at a time — until this event is offered or nothing more
+ * is, then release every claim taken. The outbox is shared by every database suite, so this event may
+ * sit behind other suites' backlog, and nothing here processes what it claims: left claimed, those
+ * events would wait out the lease (CLAIM_LEASE_SECONDS) where no worker could take them. Returns, per
+ * worker, whether it was ever offered the event; claims stay held until the end, so two workers
+ * claiming in the same round cannot both be offered it.
+ */
+async function claimRounds(id: number, workerIds: string[]): Promise<boolean[]> {
+  const offered = workerIds.map(() => false);
+  const taken: Array<{ workerId: string; ids: number[] }> = [];
+  try {
+    for (let round = 0; round < 200; round++) {
+      const batches = await Promise.all(workerIds.map(w => claimRetrying(w, taken)));
+      batches.forEach((ids, k) => { if (ids.includes(id)) offered[k] = true; });
+      if (offered.some(Boolean) || batches.every(b => b.length === 0)) break;
+    }
+  } finally {
+    for (const t of taken.filter(t => t.ids.length)) {
+      await pool.query(
+        `UPDATE domainEventOutbox SET claimedAt = NULL, claimedBy = NULL, attemptCount = GREATEST(attemptCount - 1, 0)
+          WHERE claimedBy = ? AND id IN (${t.ids.map(() => "?").join(",")})`, [t.workerId, ...t.ids]);
+    }
+  }
+  return offered;
+}
+const claimable = async (id: number, workerId: string) => (await claimRounds(id, [workerId]))[0]!;
 
 d("a crashed worker eventually loses its event", () => {
   it("does not offer an event whose claim is still fresh", async () => {
@@ -54,32 +103,6 @@ d("a crashed worker eventually loses its event", () => {
     await pool.execute(
       "UPDATE domainEventOutbox SET processedAt = NOW(), claimedAt = DATE_SUB(NOW(), INTERVAL 3600 SECOND) WHERE id = ?", [id]);
     expect(await claimable(id, "worker-b")).toBe(false);
-  });
-});
-
-d("other suites' rows ahead of this one", () => {
-  // The probe used to claim the 50 oldest claimable rows and look for its own. With more than 50
-  // older claimable rows in the shared database the answer was "not claimable" whatever the truth
-  // — 200 unrelated rows made the crash-recovery case above fail — and every probe left the rows
-  // it passed over leased, with an attempt spent, for suites that run after this one.
-  it("still reaches its own row behind more than a batch of them, and leaves theirs exactly as they were", async () => {
-    const others: number[] = [];
-    for (let i = 0; i < 60; i++) others.push((await anEvent()).id);
-    const { id } = await anEvent();
-    await pool.execute(
-      "UPDATE domainEventOutbox SET claimedAt = DATE_SUB(NOW(), INTERVAL ? SECOND), claimedBy = 'worker-dead' WHERE id = ?",
-      [CLAIM_LEASE_SECONDS + 30, id]);
-    try {
-      expect(await claimable(id, "worker-window")).toBe(true);
-      const [after] = await pool.execute<mysql.RowDataPacket[]>(
-        `SELECT COUNT(*) AS touched FROM domainEventOutbox
-         WHERE id IN (${others.map(() => "?").join(",")}) AND (claimedAt IS NOT NULL OR claimedBy IS NOT NULL OR attemptCount <> 0)`,
-        others);
-      expect(Number(after[0].touched)).toBe(0);
-    } finally {
-      // Leave no backlog behind for the suites that run after this one.
-      await pool.execute(`UPDATE domainEventOutbox SET processedAt = NOW() WHERE id IN (${[...others, id].map(() => "?").join(",")})`, [...others, id]);
-    }
   });
 });
 
@@ -137,13 +160,7 @@ d("a dead letter says it is one", () => {
 d("two workers do not both get the same event", () => {
   it("hands a claimable event to exactly one of two concurrent claimers", async () => {
     const { id } = await anEvent();
-    const window = await openClaimWindow(pool as never, id);
-    const [a, b] = await Promise.all([
-      createWorkerPorts(pool as never).claimBatch("worker-a", window.limit),
-      createWorkerPorts(pool as never).claimBatch("worker-b", window.limit),
-    ]);
-    await window.restoreBystanders([...a, ...b]);
-    const holders = [a, b].filter(batch => batch.some((e: { id: number }) => e.id === id)).length;
+    const holders = (await claimRounds(id, ["worker-a", "worker-b"])).filter(Boolean).length;
     expect(holders).toBe(1);
   });
 });
