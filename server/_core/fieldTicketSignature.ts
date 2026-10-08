@@ -51,8 +51,15 @@ export type SignatureVerdict = {
   reason: string;
 };
 
-/** Revision kinds that may follow the signed revision without making it stale (pre-authorized at signing). */
-const PRE_AUTHORIZED_AFTER_SIGNING: ReadonlySet<RevisionRow["kind"]> = new Set<RevisionRow["kind"]>(["post_site_supplement"]);
+/**
+ * `final` (0245, the open-ticket billing lifecycle) joins `post_site_supplement` here: finalizing
+ * freezes, into an immutable revision, exactly the state the customer already accepted at signing —
+ * it adds no fact the signature did not already cover, so it does not make the signature stale.
+ * `amendment` is deliberately NOT here (owner's ruling, `fieldTicketSignatureVerdict.db.test.ts`
+ * "an amendment revision after the signature"): it is a correction the signer never saw, and billing
+ * must not draft against it without its own fresh acceptance — `ticketAmend`'s caller is told so.
+ */
+const PRE_AUTHORIZED_AFTER_SIGNING: ReadonlySet<RevisionRow["kind"]> = new Set<RevisionRow["kind"]>(["post_site_supplement", "final"]);
 
 export function fieldTicketSignatureVerdict(args: { ticket: TicketFacts; signatures: readonly SignatureRow[]; revisions: readonly RevisionRow[] }): SignatureVerdict {
   const { ticket, signatures, revisions } = args;

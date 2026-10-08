@@ -158,8 +158,14 @@ export type RoadSourceStanding = {
    */
   confidence: DataConfidence;
   /**
-   * The jurisdiction the source establishes, or null when it establishes none. Null stays null —
-   * a caller's location is not evidence of whose rules apply.
+   * The jurisdiction this road SOURCE declares it covers (a coverage hint, carried with the source's
+   * own `confidence`), or null when it declares none. Null stays null — a caller's location is not
+   * evidence of whose rules apply.
+   *
+   * SPINE item 4a: this is legal-land / road-source context, not a route fact. It is set per source
+   * key without regard to whether the source is verified, and a source's coverage is not every
+   * coordinate's jurisdiction. It never answers "what jurisdictions does this route traverse?" —
+   * that is `routeJurisdiction.aggregateRouteJurisdictions` over the route-geography resolver.
    */
   jurisdiction: string | null;
 };

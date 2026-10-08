@@ -14,7 +14,7 @@ import { DEMO_MARK, NEVER_SEEDED, created, demoName, describeWalk, refusals, typ
 const DB_URL = process.env.DATABASE_URL;
 const d = DB_URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let seq = 331_000_000 + Math.floor(Math.random() * 50_000);
+let seq = 704_000_000 + Math.floor(Math.random() * 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 beforeAll(() => { if (DB_URL) pool = mysql.createPool({ uri: DB_URL, connectionLimit: 3 }); });
 afterAll(async () => { await pool?.end(); });
