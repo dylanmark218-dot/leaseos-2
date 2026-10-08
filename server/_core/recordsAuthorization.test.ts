@@ -543,6 +543,9 @@ describe("payroll and tax authorization boundaries", () => {
       "safety_program.read_own", "safety_program.acknowledge_own",
       // Analytics Checkpoint B — your own numbers; the operator comes from the session.
       "analytics.read_own",
+      // 0220 — a device appends its own ELD events: admitted only for a device enrolled to
+      // `ctx.user.id`, and the store re-checks that binding before it writes.
+      "eld.event.record_own",
     ]);
   });
 

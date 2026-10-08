@@ -34,6 +34,14 @@ import { FileManagerView } from "../records/FileManagerView";
 import { counts as fileCounts, detail as fileDetail, fileManagerProps } from "../test/fileManagerFixtures";
 import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/BoardPanelView";
 import { presentOpenWork } from "../portal/boardModel";
+import { HosLogbookView, type SchedulesOnRecord } from "../showcase/hos/HosLogbookView";
+import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/hos/hosDemoLedger";
+import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
+
+/** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
+const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
+  <HosLogbookView scenarios={HOS_SCENARIOS} selected={key} onSelect={() => {}} model={buildHosShowcase(scenarioByKey(key))} schedules={schedules} />
+);
 
 /** 0205/0206 — the Board, read in a cab: conversations with a queued message, and an open-work card. */
 function board(o: Partial<BoardPanelViewProps> = {}): BoardPanelViewProps {
@@ -381,6 +389,12 @@ const surfaces = [
   { name: "records — list and inspector", render: () => render(<FileManagerView {...fileManagerProps()} />) },
   { name: "records — nothing selected, empty folder", render: () => render(<FileManagerView {...fileManagerProps({ folder: "billing", selectedId: null, detail: { kind: "none" }, list: { kind: "loaded", rows: [], counts: fileCounts, truncated: true, reach: { categories: [], own: true, canVerify: false } } })} />) },
   { name: "records — integrity failure and withheld history", render: () => render(<FileManagerView {...fileManagerProps({ notice: { tone: "error", text: "File storage is not reachable from this server" }, detail: { kind: "loaded", detail: fileDetail({ lifecycle: "integrity_failed", accessHistory: null, legalHold: { active: true, holds: [{ holdNumber: "LH-2201", matterRef: "MAT-221", status: "active", placedAt: new Date("2026-09-12T00:00:00Z"), releasedAt: null }] } }) } })} />) },
+  // Integration checkpoint 1 — the HOS/ELD logbook showcase: a full day with the server's schedules, a correction
+  // with the read refused (the alert), a device chain gap, and an empty ledger with no designated day.
+  { name: "HOS showcase — working day, schedules on record", render: () => render(hos("typical_day", { kind: "loaded", profiles: [{ profileKey: "AB_PROVINCIAL", label: "Alberta", verificationStatus: "unverified", limitCount: 8, verifiedLimits: 0 }], verified: 0, unverified: 1 })) },
+  { name: "HOS showcase — correction, schedules refused", render: () => render(hos("correction", { kind: "refused", message: "UNAUTHORIZED" })) },
+  { name: "HOS showcase — device chain gap", render: () => render(hos("chain_gap")) },
+  { name: "HOS showcase — nothing on the ledger", render: () => render(hos("no_record", { kind: "loaded", profiles: [], verified: 0, unverified: 0 })) },
   { name: "records — list failed, record refused", render: () => render(<FileManagerView {...fileManagerProps({ list: { kind: "failed", message: "Database unavailable" }, detail: { kind: "failed", message: "Record 1 not found" } })} />) },
   // Analytics Checkpoint C — a manager reads this on a phone in a yard as often as at a desk.
   { name: "analytics — organization tiles", render: () => render(<AnalyticsDashboardView {...analyticsProps()} />) },

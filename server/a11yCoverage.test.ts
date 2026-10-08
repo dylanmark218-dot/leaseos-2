@@ -40,6 +40,7 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/commercial/shared.tsx": "a vocabulary of small parts (StatusBadge, StateBlock, HistoryList, TabBar) rendered only inside the three commercial views, which are surfaces",
   "client/src/portal/panels/BoardPanel.tsx": "the Board's container: a live tRPC caller that reads conversations and open work and writes through the device's board queue; the panel it renders, BoardPanelView, is a surface in the suite in two states",
   "client/src/pages/Login.tsx": "a live router and session caller; LoginView is the surface, and all four of its states are run through the axe rules",
+  "client/src/showcase/hos/HosLogbookWorkspace.tsx": "the HOS showcase's container: runs the engine over the selected demonstration scenario and makes the one hos.profileList read; HosLogbookView is the surface, run through the axe rules in four states",
   "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
 };
 
