@@ -95,10 +95,10 @@ describe("a fabricated quote", () => {
   });
 });
 
-// This block sat inside the callback of an `it` below. Vitest 2 drops a suite registered while a
-// test is running without a word, so this case never ran — the file reported 19 tests, not 20 —
-// and the type check it guards was green by absence. Vitest 5 refuses the nesting outright, which
-// is how it was found. At the top level it runs under both.
+// This block sat inside the callback of an `it` below. Vitest 2 and 3 (main pins 3.2.7) drop a
+// suite registered while a test is running without a word, so this case never ran — the file
+// reported 19 tests, not 20 — and the type check it guards was green by absence. Vitest 5 refuses
+// the nesting outright, which is how it was found. At the top level it runs under all of them.
 describe("type mismatches", () => {
   it("does not let an enum pass when the value type is wrong", () => {
     const result = validateExtraction({
