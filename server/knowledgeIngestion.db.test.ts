@@ -1,9 +1,9 @@
 /**
  * Intelligence Engine Checkpoint 2 — one ingestion run, end to end, against real tables.
  *
- * Every request goes to an injected fake; nothing leaves the machine. The sources are synthetic
- * and licensed by the test seam, because no real source has an assessment — the seeds are
- * exercised only to prove that they are refused without a single request.
+ * Every request goes to an injected fake; nothing leaves the machine. Most sources are synthetic
+ * and licensed by the test seam; the six seeds are run under their real 2026-10-08 assessments to
+ * prove each does exactly what its assessment says and nothing adjacent to it.
  *
  * The centre of the suite is the loop the engine exists for: a rule is promoted from a verified
  * source revision, the publisher amends the page, the next run detects it, and the rule appears
@@ -12,8 +12,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
-import { __clearTestAssessments, __registerAssessmentForTest, type SourceLicenceRecord } from "./_core/knowledge/sourceGate";
-import { registerCatalogueEntry, versionHistory } from "./_core/knowledge/repository";
+import { __clearTestAssessments, __registerAssessmentForTest, licenceFor, type SourceLicenceRecord } from "./_core/knowledge/sourceGate";
+import { registerCatalogueEntry, registerSource, versionHistory } from "./_core/knowledge/repository";
 import { SEED_CATALOGUE, type CatalogueEntry } from "./_core/knowledge/sourceCatalogue";
 import { DEFAULT_CRAWL_POLICY, crawlerIdentity, type CollectorEnvironment } from "./_core/knowledge/collectors";
 import { ingestSource, type IngestDeps } from "./_core/knowledge/ingestion";
@@ -93,14 +93,12 @@ afterAll(async () => { __clearTestAssessments(); await pool?.end(); });
 /* ------------------------------------------------------------------ */
 
 d("refusals cost the publisher nothing", () => {
-  it("every seed source is refused for want of a licence assessment, with zero requests", async () => {
-    for (const e of SEED_CATALOGUE) await registerCatalogueEntry(e);
+  it("a source with no licence assessment is refused with zero requests", async () => {
+    const s = await source(null);
     const h = harness({});
-    for (const e of SEED_CATALOGUE) {
-      const r = await ingestSource(e.sourceId, h.deps());
-      expect(r).toMatchObject({ result: "refused", requests: 0 });
-      expect(r.steps.at(-1)!.detail).toMatch(/^NO_LICENCE_ASSESSMENT/);
-    }
+    const r = await ingestSource(s.id, h.deps());
+    expect(r).toMatchObject({ result: "refused", requests: 0 });
+    expect(r.steps.at(-1)!.detail).toMatch(/^NO_LICENCE_ASSESSMENT/);
     expect(h.calls).toEqual([]);
   });
 
@@ -228,6 +226,78 @@ d("an amendment reaches the rules that relied on the old text — and a new foot
     const [row] = await pool.query("SELECT status, supersededByVersionRef FROM knowledgeVersions WHERE versionRef = ?", [v1!.versionRef]);
     expect((row as Record<string, unknown>[])[0]!.status).toBe("withdrawn");
     expect((row as Record<string, unknown>[])[0]!.supersededByVersionRef).not.toBeNull();
+  });
+});
+
+d("the six seeds run exactly as assessed on 2026-10-08", () => {
+  it("stores the federal regulation's text, and only fingerprints the five sources still awaiting permission", async () => {
+    const FED = "ca-justice-sor-2005-313";
+    const routes: Record<string, () => Reply> = {};
+    for (const e of SEED_CATALOGUE) {
+      routes[`https://${new URL(e.homeUrl).hostname}/robots.txt`] = () => ({ status: 404 });
+      routes[e.homeUrl] = () => html(page(RULE_13));
+    }
+    const h = harness(routes, { storeRaw: true });
+
+    for (const e of SEED_CATALOGUE) {
+      await registerCatalogueEntry(e);
+      await registerSource(licenceFor(e.sourceId)!, OPERATOR);
+      const r = await ingestSource(e.sourceId, h.deps({ force: true }));
+      expect(r.result, e.sourceId).toBe("recorded");
+      const [doc] = await pool.query("SELECT documentRef, state FROM knowledgeDocuments WHERE sourceId = ? ORDER BY id LIMIT 1", [e.sourceId]);
+      const d0 = (doc as { documentRef: string; state: string }[])[0]!;
+      const [c] = await pool.query("SELECT COUNT(*) AS n FROM knowledgeChunks WHERE documentRef = ?", [d0.documentRef]);
+      const chunks = Number((c as { n: number }[])[0]!.n);
+      const [snaps] = await pool.query("SELECT rawObjectKey, contentSha256 FROM knowledgeSnapshots WHERE documentRef = ?", [d0.documentRef]);
+      const snapRows = snaps as { rawObjectKey: string | null; contentSha256: string | null }[];
+      // Every seed is now fingerprinted: change detection works whether or not text may be kept.
+      expect(snapRows.every((x) => x.contentSha256 !== null), e.sourceId).toBe(true);
+
+      if (e.sourceId === FED) {
+        expect(d0.state).toBe("LICENCE_CHECKED");
+        expect(chunks).toBeGreaterThan(0);
+        expect(snapRows.some((x) => x.rawObjectKey !== null)).toBe(true);
+      } else {
+        // Linking and metadata only: the text gate refuses, no chunk, no kept bytes.
+        expect(d0.state, e.sourceId).toBe("REJECTED");
+        expect(chunks, e.sourceId).toBe(0);
+        expect(snapRows.every((x) => x.rawObjectKey === null), e.sourceId).toBe(true);
+      }
+    }
+    // Raw bytes were handed to storage for the federal source only.
+    expect(h.stored).toHaveLength(1);
+    expect(h.stored[0]).toContain(`knowledge/${FED}/`);
+  });
+
+  it("mirrors each assessment into its row without touching the catalogue half", async () => {
+    for (const e of SEED_CATALOGUE) {
+      await registerCatalogueEntry(e);
+      await registerSource(licenceFor(e.sourceId)!, OPERATOR);
+    }
+    const [rows] = await pool.query(
+      `SELECT sourceId, licenceStatus, assessmentId, permissionDocumentId, permissionRecordedByUserId, assessedByUserId,
+              linkingAuthorized, metadataOnlyAuthorized, ragIngestionAuthorized, commercialReuseAuthorized, modelTrainingAuthorized,
+              sourceKind, authorityLevel, homeUrl
+       FROM knowledgeSources WHERE sourceId IN (?) ORDER BY sourceId`, [SEED_CATALOGUE.map((e) => e.sourceId)]);
+    const byId = new Map((rows as Record<string, unknown>[]).map((r) => [r.sourceId as string, r]));
+    const flags = (r: Record<string, unknown>) =>
+      ["linkingAuthorized", "metadataOnlyAuthorized", "ragIngestionAuthorized", "commercialReuseAuthorized", "modelTrainingAuthorized"].map((k) => Number(r[k]));
+
+    const fed = byId.get("ca-justice-sor-2005-313")!;
+    expect(fed).toMatchObject({ licenceStatus: "authorized_commercial", assessmentId: "LIC-CA-SOR-2005-313-2026-10-08",
+      permissionDocumentId: "SI/97-5", permissionRecordedByUserId: OPERATOR, assessedByUserId: OPERATOR, sourceKind: "html", authorityLevel: "law" });
+    expect(flags(fed)).toEqual([1, 1, 1, 1, 0]);   // model training stays off
+
+    for (const id of ["ab-tec-commercial-carriers", "ab-tec-carrier-requirements", "aer-directive-047", "aer-directive-058", "aer-st107"]) {
+      const r = byId.get(id)!;
+      expect(r, id).toMatchObject({ licenceStatus: "blocked_pending_written_permission", permissionDocumentId: null, permissionRecordedByUserId: null });
+      expect(flags(r), id).toEqual([1, 1, 0, 0, 0]);
+      expect(r.homeUrl, id).toBe(SEED_CATALOGUE.find((e) => e.sourceId === id)!.homeUrl);   // catalogue half intact
+    }
+  });
+
+  it("refuses to record an assessment without a named person", async () => {
+    await expect(registerSource(licenceFor("aer-st107")!, 0)).rejects.toThrow(/named person/);
   });
 });
 

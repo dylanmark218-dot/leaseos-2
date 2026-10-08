@@ -26,6 +26,7 @@ async function actingScopeFor(userId: number) {
   return financeScopeFor(db, userId);
 }
 import { nextTrackingNumber } from "./_core/trackingNumbers";
+import { disposalLineRefusal } from "./_core/disposalVerification";
 import { afterLineWrite, beforeLineWrite, openIfDraft, orgRefForTicket, transitionBilling, type Actor as BillingActor } from "./serviceTicketService";
 import { customerTicketActions } from "../drizzle/schema";
 import { enqueueCustomerEvent } from "./_core/customerEvents";
@@ -234,6 +235,11 @@ export const closeoutRouter = router({
       await requireCallerUnits(ctx.user.id, { unitId: input.unitId ?? null });
       const x = await loadTicket(input.ticketNumber);
       if (x.signature) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Ticket is signed — a later addition is a supplement, not an edit" });
+      // DC-G: a disposal line that names one of this business's disposal records bills a verified record of this job.
+      if (input.lineKind === "disposal" && input.sourceTrackingNumber) {
+        const refusal = await disposalLineRefusal(x.db as never, { scope: await actingScopeFor(ctx.user.id), fieldTicketJobId: x.t.jobId ?? null, sourceTrackingNumber: input.sourceTrackingNumber });
+        if (refusal) throw new TRPCError({ code: "PRECONDITION_FAILED", message: refusal });
+      }
       // 0245 — one transaction under the ticket's row lock: the state must allow a line, the version the
       // caller read (if named) must still be current, the line and its pricing decision are written, the
       // version moves, the ledger records it. Two writers on one ticket are serialized here.

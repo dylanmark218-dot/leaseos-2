@@ -10,6 +10,8 @@ import { CommercialOfficeView, type CommercialOfficeViewProps } from "../pages/C
 import { MarketplaceView, type MarketplaceViewProps } from "../pages/MarketplaceView";
 import { DispatchReadinessView, type DispatchReadinessViewProps } from "../dispatch/DispatchReadinessView";
 import { DispatchJobDetailView, type DispatchJobDetailViewProps } from "../dispatch/DispatchJobDetailView";
+import { FleetListView, type FleetListRow } from "../fleet/FleetListView";
+import { FleetAssetDetailView, type Actions as FleetActions, type AssetDetail } from "../fleet/FleetAssetDetailView";
 import { SourcedPanel } from "../showcase/SourcedPanel";
 import { WidgetBoard } from "../widgets/WidgetBoard";
 import { WidgetTileShell } from "../widgets/WidgetTileShell";
@@ -30,6 +32,10 @@ import { PeopleAccessView, type PeopleAccessViewProps } from "../people/PeopleAc
 import { CustomersView, type CustomerProfile, type CustomersViewProps } from "../pages/CustomersView";
 import { ContractView, type ContractDetail, type ContractViewProps } from "../pages/ContractView";
 import { RateSheetView, type RateSheetDetail, type RateSheetViewProps } from "../pages/RateSheetView";
+import { BillingDashboardView, type BillingDashboardViewProps, type Dashboard } from "../pages/BillingDashboardView";
+import { BillingJobView, type BillingJobViewProps, type Workspace } from "../pages/BillingJobView";
+import { InvoiceView, type InvoiceDetail, type InvoiceViewProps } from "../pages/InvoiceView";
+import { ReceivablesView, type Receivables, type ReceivablesViewProps } from "../pages/ReceivablesView";
 import { FileManagerView } from "../records/FileManagerView";
 import { counts as fileCounts, detail as fileDetail, fileManagerProps } from "../test/fileManagerFixtures";
 import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/BoardPanelView";
@@ -37,6 +43,8 @@ import { presentOpenWork } from "../portal/boardModel";
 import { HosLogbookView, type SchedulesOnRecord } from "../showcase/hos/HosLogbookView";
 import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/hos/hosDemoLedger";
 import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
+import { SourceProfilesView } from "../pages/SourceProfilesView";
+import { sourceProfileProps } from "../test/sourceProfileFixtures";
 
 /** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
 const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
@@ -271,6 +279,71 @@ const a11ySheet = (o: Partial<RateSheetDetail> = {}): RateSheetDetail => ({
 const withheld = (): RateSheetDetail => { const s = a11ySheet({ confidential: false }); return { ...s, versions: s.versions.map(v => ({ ...v, lines: v.lines.map(({ rateMillis: _r, flatCents: _f, basisPoints: _b, multiplierMillis: _m, minimumQuantityMillis: _q, minimumChargeCents: _c, billingIncrementMillis: _i, roundingMode: _o, currency: _cu, ...rest }) => rest) })) }; };
 const sheetProps = (o: Partial<RateSheetViewProps> = {}): RateSheetViewProps => ({ offline: false, sheet: { kind: "loaded", data: a11ySheet() }, selectedVersion: null, onSelectVersion: () => {}, canPropose: true, canApprove: true, busy: false, onVersionCreate: () => {}, onLineAdd: () => {}, onLineRemove: () => {}, onSubmit: () => {}, onDecide: () => {}, onOpenCustomer: () => {}, onOpenContract: () => {}, onOpenJob: () => {}, ...o });
 
+/* ---- 0242: the Fleet portfolio's screens ---- */
+const fleetFilters = { status: null, lifecycle: null, assetClass: null, q: "" };
+const fleetRow = (o: Partial<FleetListRow>): FleetListRow => ({
+  unitId: 1, unitNumber: "27", assetClass: "power_unit", assetType: "hydrovac", make: "Kenworth", model: "T880", modelYear: 2021, plate: "ABC 123",
+  lifecycleStatus: "active", status: "available", activeHolds: 0, openCriticalDefects: 0, assignedOperatorName: null, ...o,
+});
+const fleetRows: FleetListRow[] = [fleetRow({ unitId: 1, unitNumber: "A1" }), fleetRow({ unitId: 2, unitNumber: "B2", status: "out_of_service", activeHolds: 1, assignedOperatorName: "D. Reid" }), fleetRow({ unitId: 3, unitNumber: "C3", status: "indeterminate", assetClass: null, assetType: null })];
+const fleetDetail: AssetDetail = {
+  identity: { unitId: 7, unitNumber: "27", assetClass: "power_unit", assetType: "hydrovac", assetSubtype: null, vehicleType: "hydrovac", vin: "1XK", serialNumber: null, plate: "ABC 123", plateJurisdiction: "AB", make: "Kenworth", model: "T880", modelYear: 2021, manufacturer: null, ownershipType: "owned", acquiredAt: null, homeTerminal: "Red Deer", assignedBranchRef: null, assignedDivision: null, regulatoryClass: null, companyAssetNumber: null, notes: null },
+  lifecycle: { status: "active", changedAt: null, reason: null, retiredAt: null },
+  state: { status: "out_of_service", reasons: [{ code: "hold_safety", status: "out_of_service", category: "safety", label: "Steering box leaking", source: { table: "unitHolds", ref: "HOLD-1" }, since: "2026-09-25T00:00:00Z", liftedBy: "fleet.holdRelease" }], restrictions: ["Yard moves only"], since: "2026-09-25T00:00:00Z", notEvaluated: [{ domain: "documents_and_insurance", reason: "decided at dispatch" }] },
+  driverNotice: "Out of service — do not operate: Steering box leaking",
+  readiness: { verdict: "blocked", findings: [{ code: "unit_hold_safety", label: "Unit 27 — safety hold", severity: "blocking", subject: "truck", overrideClass: "NEVER_OVERRIDABLE" }], notEvaluated: [{ axis: "operator", reason: "no driver" }, { axis: "job", reason: "no job" }, { axis: "route", reason: "no route" }] },
+  assignment: { operatorName: "D. Reid", jobCode: "JOB-1" },
+  holds: [{ holdRef: "HOLD-1", holdType: "safety", dispatchEffect: "out_of_service", reason: "Steering box leaking", status: "active", placedAt: "2026-09-25T00:00:00Z", placedByRole: "safety", sourceKind: "manual" }],
+  components: [{ componentRef: "CMP-1", direction: "attached", otherUnitId: 9, otherUnitNumber: "VAC-9", relationship: "mounted", removable: false, installedAt: "2026-09-01T00:00:00Z", removedAt: null, criticalDefectOpen: true }],
+  meters: [{ meterType: "odometer_km", trust: "trusted", current: { value: 100500, recordedAt: "2026-09-04T00:00:00Z", source: "trip" } }],
+  documents: [{ id: 1, docType: "cvip_certificate", title: "CVIP 2026", identifier: "C-1", issuedAt: null, expiresAt: "2027-01-01T00:00:00Z", verificationStatus: "verified", validity: "in_force" }],
+  insurance: { status: "coverage_verified", reason: "Policy P-1 in force" },
+  defects: [{ id: 3, title: "Blower bearing seized", severity: "critical", status: "open", reportedAt: "2026-09-20T00:00:00Z" }], workOrders: [], inspections: [],
+  events: [{ eventRef: "FPE-1", eventType: "hold_placed", subjectType: "hold", subjectRef: "HOLD-1", detail: "safety (manual): Steering box leaking", actorUserId: 5, actorRole: "safety", occurredAt: "2026-09-25T00:00:00Z" }],
+};
+const fleetActions = (o: Partial<FleetActions> = {}): FleetActions => ({ forbidden: {}, placeHold: () => {}, releaseHold: () => {}, setLifecycle: () => {}, detachComponent: () => {}, busy: null, lastError: null, ...o });
+// v23.32 — billing, invoicing and receivables, in the states a person meets them.
+const a11yDashboard = (): Dashboard => ({ asOf: "2026-10-01", counts: { needs_attention: 1, ready: 1, draft: 1, awaiting_approval: 0, issued: 1, overdue: 1, disputed: 0, paid: 0 }, buckets: {
+  needs_attention: [{ jobId: 7, jobCode: "JOB-7", customer: "Bighorn Energy", state: "awaiting_signatures", holdActive: true, blockers: [{ code: "signature_missing", message: "Field ticket FT-1: Ticket is not signed" }], attention: 1, updatedAt: "2026-09-30" }],
+  ready: [{ jobId: 8, jobCode: "JOB-8", customer: "Bighorn Energy", state: "ready", holdActive: false, blockers: [], attention: 0, updatedAt: "2026-09-30" }],
+  draft: [{ invoiceNumber: "INV-2026-000004", origin: "billing_charges", status: "draft", customer: "Bighorn Energy", currency: "CAD", totalCents: 101_750, issuedAt: null, dueAt: null, createdAt: "2026-09-30", receivable: { outstandingCents: 101_750, arStatus: "open", daysOverdue: 0 } }],
+  awaiting_approval: [], issued: [{ invoiceNumber: "INV-2026-000001", origin: "field_ticket", status: "sent", customer: "Acme", currency: "CAD", totalCents: 50_000, issuedAt: "2026-09-01", dueAt: "2026-10-31", createdAt: "2026-09-01", receivable: { outstandingCents: 20_000, arStatus: "partially_paid", daysOverdue: 0 } }],
+  overdue: [{ invoiceNumber: "INV-2026-000002", origin: "billing_charges", status: "sent", customer: "Acme", currency: "CAD", totalCents: 74_000, issuedAt: "2026-08-01", dueAt: "2026-08-31", createdAt: "2026-08-01", receivable: { outstandingCents: 74_000, arStatus: "overdue", daysOverdue: 31 } }], disputed: [], paid: [],
+} });
+const dashboardProps = (o: Partial<BillingDashboardViewProps> = {}): BillingDashboardViewProps => ({ offline: false, dashboard: { kind: "loaded", data: a11yDashboard() }, bucket: "needs_attention", onBucket: () => {}, filter: { q: "", accountRef: "" }, onFilter: () => {}, onOpenJob: () => {}, onOpenInvoice: () => {}, onOpenReceivables: () => {}, ...o });
+const a11yWorkspace = (o: Partial<Workspace> = {}): Workspace => ({
+  job: { id: 7, jobCode: "JOB-7", status: "complete", customer: "Bighorn Energy", location: "LSD 4-12" },
+  workspace: { workspaceRef: "BWS-1", state: "approved_for_invoicing", rowVersion: 4, holdActive: false, holdReason: null, reviewSubmittedByUserId: 11, reviewSubmittedAt: "2026-09-30", reviewDecidedByUserId: 12, reviewNote: "checked" },
+  readiness: { ready: true, blockers: [], warnings: [{ code: "credit_hold", severity: "warning", message: "Bighorn is on hold — this invoice may be issued" }], suggestedState: "ready", billableCents: 120_250, remainingCents: 120_250 },
+  commercial: { snapshotRef: "JCS-1", customer: "Bighorn Energy", billTo: "Bighorn Energy", contract: "MSA-1", rateSheetVersion: "RSV-1", currency: "CAD", paymentTermsDays: 30, purchaseOrder: "4500123" },
+  charges: [
+    { chargeRef: "CHG-1", status: "ready", sourceKind: "field_ticket_line", sourceRef: "FT-1#1", serviceCode: "hydrovac_hour", lineKind: "hourly_equipment", description: "Hydrovac excavation 5.5 h", quantityMillis: 5_500, unit: "hour", measurementSource: "clock", definitionRef: "RD-1", definitionVersion: 1, scopeLevel: "customer_rate_card", pricingMethod: "per_unit", rateMillis: 185_000, billableQuantityMillis: 5_500, pricedAmountCents: 101_750, amountCents: 101_750, currency: "CAD", pricingOutcome: "priced", formula: "billableQuantity(5.5 hour) × rate($185.000/hour)", reasons: ["Priced against snapshot JCS-1"], holdReason: null, billedQuantityMillis: 0, billedAmountCents: 0, remainingQuantityMillis: 5_500, remainingAmountCents: 101_750, overrideStatus: "none", overrideAmountCents: null, overrideReason: null, commercialSnapshotRef: "JCS-1", rateSheetVersionRef: "RSV-1", contractRef: "CON-1" },
+    { chargeRef: "CHG-2", status: "held", sourceKind: "field_ticket_line", sourceRef: "FT-1#2", serviceCode: "steam_hour", lineKind: null, description: "Steam 2 h", quantityMillis: 2_000, unit: "hour", measurementSource: "clock", definitionRef: null, definitionVersion: null, scopeLevel: null, pricingMethod: null, rateMillis: null, billableQuantityMillis: null, pricedAmountCents: null, amountCents: null, currency: "CAD", pricingOutcome: "unknown_rate", formula: "none", reasons: ["No approved definition for steam_hour"], holdReason: "Pricing unknown rate", billedQuantityMillis: 0, billedAmountCents: 0, remainingQuantityMillis: 0, remainingAmountCents: 0, overrideStatus: "pending", overrideAmountCents: 18_500, overrideReason: "agreed by email", commercialSnapshotRef: "JCS-1", rateSheetVersionRef: "RSV-1", contractRef: "CON-1" },
+  ],
+  invoices: [{ invoiceNumber: "INV-2026-000004", status: "draft", totalCents: 101_750, currency: "CAD", createdAt: "2026-09-30" }],
+  history: [{ id: 1, eventType: "review_approved", fromStatus: "under_review", toStatus: "approved_for_invoicing", reason: "checked", actorUserId: 12, actorRole: "management", occurredAt: "2026-09-30" }],
+  ...o,
+});
+const jobProps = (o: Partial<BillingJobViewProps> = {}): BillingJobViewProps => ({ offline: false, workspace: { kind: "loaded", data: a11yWorkspace() }, busy: false, can: { prepare: true, review: true, approve: true, override: true, approveOverride: true, hold: true, draft: true }, onPrepare: () => {}, onRecalculate: () => {}, onSubmitReview: () => {}, onDecideReview: () => {}, onHold: () => {}, onOverrideRequest: () => {}, onOverrideDecide: () => {}, onManualDecide: () => {}, onDraft: () => {}, onOpenInvoice: () => {}, ...o });
+const a11yInvoice = (status = "sent"): InvoiceDetail => ({
+  invoice: { invoiceNumber: "INV-2026-000004", origin: "billing_charges", status, rowVersion: 3, customer: "Bighorn Energy", currency: "CAD", subtotalCents: 101_750, taxCents: 5_088, totalCents: 106_838, taxCode: "GST-CA-AB", taxRateBps: 500, taxJurisdiction: "CA-AB", purchaseOrder: "4500123", afeNumber: null, paymentTermsDays: 30, issuedAt: "2026-09-30", dueAt: "2026-10-30", submittedByUserId: 11, approvedByUserId: 12, voidReason: null },
+  receivable: { originalCents: 106_838, paidCents: 50_000, creditedCents: 9_250, adjustedCents: 2_500, outstandingCents: 50_088, daysOverdue: 0, arStatus: "partially_paid", bucket: "current" },
+  lines: [{ lineNo: 1, description: "Hydrovac excavation 5.5 h", quantityMillis: 5_500, unit: "hour", rateMillis: 185_000, amountCents: 101_750, taxCode: "GST-CA-AB", taxRateBps: 500, taxCents: 5_088, released: false, provenance: { chargeRef: "CHG-1", commercialSnapshotRef: "JCS-1" } }],
+  jobs: [{ jobId: 7, jobCode: "JOB-7" }],
+  allocations: [{ allocationRef: "ALC-1", amountCents: 50_000, allocatedAt: "2026-10-01", paymentRef: "PAY-1", method: "eft", reversed: false, reversesAllocationId: null, reason: null }],
+  credits: [{ creditRef: "CR-2026-000001", amountCents: 9_250, status: "approved", reason: "Half an hour of standby", requestedByUserId: 11 }],
+  adjustments: [{ adjustmentRef: "ADJ-1", amountCents: 2_500, status: "requested", reasonCode: "late_fee", reason: "Per terms", requestedByUserId: 11 }],
+  disputes: [{ caseNumber: "DSC-1", status: "raised", disputedAmountCents: 18_500, reasonStated: "One hour contested", invoiceLineRef: "INV-2026-000004#1", raisedAt: "2026-10-01" }],
+  snapshot: { payloadHash: "a".repeat(64), capturedAt: "2026-09-30" },
+  supportingDocuments: { fieldTickets: [{ ticketNumber: "FT-1", status: "closed", signatureStatus: "accepted" }], ticketDocuments: [], disposalTickets: [], commercialSnapshots: [{ snapshotRef: "JCS-1", payloadHash: "b".repeat(64) }] },
+  history: [], export: { status: "failed", externalId: null, lastError: "QBO timeout", attempts: 1 },
+});
+const invoiceProps = (o: Partial<InvoiceViewProps> = {}): InvoiceViewProps => ({ offline: false, invoice: { kind: "loaded", data: a11yInvoice() }, busy: false, onAction: () => {}, onOpenJob: () => {}, ...o });
+const a11yReceivables = (): Receivables => ({ asOf: "2026-10-01", totals: { current: 50_088, d1_30: 74_000, d31_60: 0, d61_90: 0, d90_plus: 0, disputed: 0, total: 124_088 }, unappliedCents: 48_250,
+  invoices: [{ invoiceNumber: "INV-2026-000002", customer: "Acme", currency: "CAD", totalCents: 74_000, dueAt: "2026-09-01", status: "sent", receivable: { outstandingCents: 74_000, daysOverdue: 30, arStatus: "overdue", bucket: "d1_30" } }],
+  unapplied: [{ paymentRef: "PAY-1", customer: "Bighorn Energy", receivedAt: "2026-10-01", amountCents: 150_000, currency: "CAD", method: "eft", reference: "EFT 7781", unappliedCents: 48_250 }] });
+const receivablesProps = (o: Partial<ReceivablesViewProps> = {}): ReceivablesViewProps => ({ offline: false, receivables: { kind: "loaded", data: a11yReceivables() }, balance: { kind: "loaded", data: { account: { accountRef: "CUST-1", name: "Bighorn Energy", status: "on_hold", currency: "CAD", paymentTermsDays: 30 }, outstandingCents: 124_088, overdueCents: 74_000, unappliedCents: 48_250, netOwingCents: 75_838, disputes: [], recentPayments: [{ paymentRef: "PAY-1", receivedAt: "2026-10-01", amountCents: 150_000, currency: "CAD", method: "eft", status: "partially_applied" }] } }, busy: false, can: { record: true, apply: true }, onRecord: () => {}, onAllocate: () => {}, onBalance: () => {}, onOpenInvoice: () => {}, ...o });
+
 /** P10.5 — the Marketplace at every tab, as a bidder and as the client. */
 const marketplace = (tab: MarketplaceViewProps["tab"], role: "bidder" | "client" = "bidder"): MarketplaceViewProps => {
   const posting = { postingRef: "MKT-1", title: "Produced water haul", workType: "FLUID_HAULING", operatingArea: "Fox Creek", pickupLocation: "Fox Creek, AB", destination: "Disposal XYZ", unitsRequired: 4, equipmentType: "Tri-drive vac", requestedStart: "2026-10-24T07:00:00Z", biddingClosesAt: "2026-10-22T18:00:00Z", state: (role === "client" ? "bidding_closed" : "bidding") as "bidding" | "bidding_closed", visibility: "sealed" as const, distribution: "invite_only" as const, biddingWindow: { open: true as const, closesAt: "2026-10-22T18:00:00Z", remainingMs: 3_600_000 }, isClient: role === "client", version: 1, clientOrgRef: "ORG-CLIENT" };
@@ -304,6 +377,11 @@ const surfaces = [
   { name: "customers — empty list, nothing selected", render: () => render(<CustomersView {...customers({ selected: null, list: { kind: "empty", note: "No customer matches." } })} />) },
   { name: "customers — read refused", render: () => render(<CustomersView {...customers({ list: { kind: "unauthorized" }, profile: { kind: "unauthorized" } })} />) },
   { name: "customers — read failed", render: () => render(<CustomersView {...customers({ list: { kind: "failed", message: "Database unavailable" }, profile: { kind: "loading" } })} />) },
+  { name: "source profiles — every standing, a reviewer with the forms", render: () => render(<SourceProfilesView {...sourceProfileProps()} />) },
+  { name: "source profiles — read-only, verification not held", render: () => render(<SourceProfilesView {...sourceProfileProps({ canWrite: false, canVerify: false })} />) },
+  { name: "source profiles — empty list, nothing selected, offline", render: () => render(<SourceProfilesView {...sourceProfileProps({ offline: true, selected: null, list: { kind: "empty", note: "No source is recorded yet." } })} />) },
+  { name: "source profiles — read refused", render: () => render(<SourceProfilesView {...sourceProfileProps({ list: { kind: "unauthorized" }, profile: { kind: "unauthorized" }, canWrite: false })} />) },
+  { name: "source profiles — a writer who cannot read the customer list, a truncated list", render: () => render(<SourceProfilesView {...sourceProfileProps({ canChooseCustomer: false, customers: [], truncated: true })} />) },
   { name: "contract — active, frozen by a job", render: () => render(<ContractView {...contractProps()} />) },
   { name: "contract — awaiting approval", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "pending_approval", usedOperationallyAt: null, approvedAt: null, approvedByUserId: null, documents: [], jobs: [], rateSheets: [] }) } })} />) },
   { name: "contract — suspended", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "suspended", suspensionReason: "insurance lapsed" }) } })} />) },
@@ -312,11 +390,31 @@ const surfaces = [
   { name: "rate sheet — the approved version, frozen by a job", render: () => render(<RateSheetView {...sheetProps({ selectedVersion: "RSV-1" })} />) },
   { name: "rate sheet — prices withheld", render: () => render(<RateSheetView {...sheetProps({ sheet: { kind: "loaded", data: withheld() }, canPropose: false, canApprove: false })} />) },
   { name: "rate sheet — loading, offline", render: () => render(<RateSheetView {...sheetProps({ offline: true, sheet: { kind: "loading" } })} />) },
+  { name: "billing dashboard — needs attention", render: () => render(<BillingDashboardView {...dashboardProps()} />) },
+  { name: "billing dashboard — overdue", render: () => render(<BillingDashboardView {...dashboardProps({ bucket: "overdue" })} />) },
+  { name: "billing dashboard — refused by the server", render: () => render(<BillingDashboardView {...dashboardProps({ dashboard: { kind: "unauthorized" } })} />) },
+  { name: "billing job — approved, a held charge with a pending override", render: () => render(<BillingJobView {...jobProps()} />) },
+  { name: "billing job — blocked, no basis, read-only", render: () => render(<BillingJobView {...jobProps({ workspace: { kind: "loaded", data: a11yWorkspace({ commercial: null, charges: [], invoices: [], workspace: null, readiness: { ready: false, blockers: [{ code: "commercial_snapshot_missing", severity: "blocker", message: "The job's commercial basis has not been snapshotted" }], warnings: [], suggestedState: "awaiting_commercial", billableCents: 0, remainingCents: 0 } }) }, can: { prepare: false, review: false, approve: false, override: false, approveOverride: false, hold: false, draft: false } })} />) },
+  { name: "billing job — loading, offline", render: () => render(<BillingJobView {...jobProps({ offline: true, workspace: { kind: "loading" } })} />) },
+  { name: "invoice — issued, part paid, credited, adjusted, disputed", render: () => render(<InvoiceView {...invoiceProps()} />) },
+  { name: "invoice — in review", render: () => render(<InvoiceView {...invoiceProps({ invoice: { kind: "loaded", data: a11yInvoice("in_review") } })} />) },
+  { name: "invoice — draft with undetermined tax", render: () => render(<InvoiceView {...invoiceProps({ invoice: { kind: "loaded", data: { ...a11yInvoice("draft"), invoice: { ...a11yInvoice("draft").invoice, taxCode: "UNDETERMINED", taxRateBps: 0 } } } })} />) },
+  { name: "invoice — read failed", render: () => render(<InvoiceView {...invoiceProps({ invoice: { kind: "failed", message: "Invoice INV-9 not found" } })} />) },
+  { name: "receivables — aging, unapplied cash, a balance on hold", render: () => render(<ReceivablesView {...receivablesProps()} />) },
+  { name: "receivables — refused, no forms", render: () => render(<ReceivablesView {...receivablesProps({ receivables: { kind: "unauthorized" }, balance: null, can: { record: false, apply: false } })} />) },
   { name: "disposal finder", render: () => render(<DisposalFinderView {...finder()} />) },
   { name: "dispatch readiness — blocked", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked)} />) },
   { name: "dispatch readiness — query failed", render: () => render(<DispatchReadinessView {...readinessPanel({ kind: "failed", message: "Database unavailable" })} />) },
   { name: "dispatch readiness — capability picture", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked, readinessCapabilities, { status: "BLOCKED", explanation: "1 capability blocked; 1 was not evaluated.", missingRequired: [] })} />) },
   { name: "dispatch detail — a filled slot and an open one", render: () => render(<DispatchJobDetailView {...jobDetail()} />) },
+  // 0242 — the Fleet portfolio: the list in three states, the detail with a held unit and a refused control.
+  { name: "fleet list — held, unestablished and operational units", render: () => render(<FleetListView state={{ kind: "loaded", rows: fleetRows, total: 3, cap: 100 }} filters={fleetFilters} onFilter={() => {}} onOpen={() => {}} />) },
+  { name: "fleet list — empty answer", render: () => render(<FleetListView state={{ kind: "loaded", rows: [], total: 0, cap: 100 }} filters={fleetFilters} onFilter={() => {}} onOpen={() => {}} />) },
+  { name: "fleet list — read failed", render: () => render(<FleetListView state={{ kind: "failed", message: "Database unavailable" }} filters={fleetFilters} onFilter={() => {}} onOpen={() => {}} />) },
+  { name: "fleet asset — out of service, controls offered", render: () => render(<FleetAssetDetailView state={{ kind: "loaded", detail: fleetDetail }} actions={fleetActions()} />) },
+  { name: "fleet asset — a refused control, with the reason", render: () => render(<FleetAssetDetailView state={{ kind: "loaded", detail: fleetDetail }} actions={fleetActions({ forbidden: { placeHold: "FORBIDDEN: fleet.hold.place", setLifecycle: "FORBIDDEN: fleet.lifecycle.set" }, lastError: "Hold HOLD-1 was released by someone else a moment ago" })} />) },
+  { name: "fleet asset — equipment tab", render: () => render(<FleetAssetDetailView state={{ kind: "loaded", detail: fleetDetail }} actions={fleetActions()} initialTab="Equipment" />) },
+  { name: "fleet asset — read failed", render: () => render(<FleetAssetDetailView state={{ kind: "failed", message: "Unit 99 not found" }} actions={fleetActions()} />) },
   { name: "dispatch detail — job with no posting", render: () => render(<DispatchJobDetailView {...jobDetail({ slots: { kind: "no_posting" } })} />) },
   // A refused write is an alert a screen reader must reach; it is the state most likely to be
   // styled into a corner and never announced.
