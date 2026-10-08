@@ -15,7 +15,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import mysql from "mysql2/promise";
-import { getDb } from "./db";
+import { getDb, seedExternalDataSources } from "./db";
 import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
 import type { BoundaryPolygon } from "./_core/jurisdiction";
 import type { LngLat } from "./_core/geoImport";
@@ -24,7 +24,9 @@ const URL = process.env.DATABASE_URL;
 const d = URL ? describe : describe.skip;
 let pool: mysql.Pool;
 const key = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
-beforeAll(async () => { if (URL) pool = mysql.createPool({ uri: URL, connectionLimit: 4 }); });
+// The verified Alberta access-road source the fixture roads come from. Seeded here (idempotent) so
+// this suite does not depend on another suite having seeded it first.
+beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, connectionLimit: 4 }); await seedExternalDataSources(); });
 
 /** One road with a real polyline, from the verified Alberta access-road source. */
 async function roadGraph(path: LngLat[]) {
