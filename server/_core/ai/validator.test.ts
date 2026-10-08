@@ -195,6 +195,24 @@ describe("a missing term never rounds up to PASS", () => {
   });
 });
 
+// Was nested inside an `it` above, where vitest 3 registered it and never ran it; vitest 4+ refuses
+// a suite function inside a test.
+describe("type mismatches", () => {
+  it("does not let an enum pass when the value type is wrong", () => {
+    const result = validateExtraction({
+      form,
+      envelope: envelope({
+        measurementMethod: stated(true, "on the meter"),
+      }),
+      transcript: "Reading on the meter.",
+      pack: pack(),
+    });
+    const field = result.fields.find(f => f.key === "measurementMethod");
+    expect(field?.verdict).toBe("REVIEW");
+    expect(field?.reasonCodes).toContain("value_type_mismatch");
+  });
+});
+
 describe("evidence for an inferred field", () => {
   it("accepts an id that is in the context pack", () => {
     const result = validateExtraction({
