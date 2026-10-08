@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, date, decimal, double, index, int, json, mysqlEnum, mysqlTable, text, timestamp, tinyint, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { bigint, boolean, date, decimal, double, index, int, json, mysqlEnum, mysqlTable, smallint, text, timestamp, tinyint, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
@@ -19,6 +19,8 @@ export const jobs = mysqlTable("jobs", {
   orgRef: varchar("orgRef", { length: 64 }),
   /** 0134 — the client organization a person linked; `customer` stays as the captured text. */
   customerOrgRef: varchar("customerOrgRef", { length: 64 }),
+  /** 0245 — the customer account this job is for, when a person assigned one; the portal lists a job by it. */
+  customerAccountId: int("customerAccountId"),
   jobCode: varchar("jobCode", { length: 32 }).notNull().unique(),
   type: varchar("type", { length: 120 }).notNull(),
   mode: mysqlEnum("mode", ["general", "hydrovac", "recovery", "transport"])
@@ -1180,6 +1182,10 @@ export const dailyLogs = mysqlTable("dailyLogs", {
 // This table records WHAT HAPPENED. It deliberately carries no rates or
 // amounts — "45 minutes standby" is a fact; whether that becomes money is the
 // rate engine's decision. Keeps accounting logic out of field evidence.
+/** 0245 — the open-ticket billing lifecycle. Explicit; every transition is audited. */
+export const BILLING_STATES = ["DRAFT", "OPEN", "AWAITING_CUSTOMER_REVIEW", "CUSTOMER_ACCEPTED", "DISPUTED", "FINALIZED", "INVOICED", "VOID"] as const;
+export type BillingState = (typeof BILLING_STATES)[number];
+
 export const fieldTickets = mysqlTable("fieldTickets", {
   id: int("id").autoincrement().primaryKey(),
   ticketNumber: varchar("ticketNumber", { length: 64 }).notNull().unique(),
@@ -1218,6 +1224,17 @@ export const fieldTickets = mysqlTable("fieldTickets", {
   ])
     .default("unsigned")
     .notNull(),
+  // 0245 — the open-ticket billing lifecycle, stored rather than only derived. `billingVersion` moves
+  // under a row lock on every line write; FINALIZED freezes the lines behind a `final` revision.
+  billingState: mysqlEnum("billingState", [...BILLING_STATES]).default("DRAFT").notNull(),
+  billingVersion: int("billingVersion").default(1).notNull(),
+  customerPoNumber: varchar("customerPoNumber", { length: 80 }),
+  finalizedAt: timestamp("finalizedAt"),
+  finalizedByUserId: int("finalizedByUserId"),
+  finalRevisionId: int("finalRevisionId"),
+  voidedAt: timestamp("voidedAt"),
+  voidedByUserId: int("voidedByUserId"),
+  voidReason: varchar("voidReason", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -1268,6 +1285,16 @@ export const fieldTicketLines = mysqlTable("fieldTicketLines", {
   // is operational data worth having, not something to overwrite.
   operatorStatement: varchar("operatorStatement", { length: 220 }),
   customerStatement: varchar("customerStatement", { length: 220 }),
+  // 0245 — internal-only lines never reach a customer projection; a line may name what it bills
+  // (a load, a disposal ticket, a unit, a period) and may amend a frozen line rather than edit it.
+  customerVisible: boolean("customerVisible").default(true).notNull(),
+  loadId: int("loadId"),
+  disposalTicketId: int("disposalTicketId"),
+  unitId: int("unitId"),
+  periodStartAt: timestamp("periodStartAt"),
+  periodEndAt: timestamp("periodEndAt"),
+  addedByUserId: int("addedByUserId"),
+  amendsLineId: int("amendsLineId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -2261,7 +2288,7 @@ export const assistantProposals = mysqlTable("assistantProposals", {
   operatorId: int("operatorId"),
   createdByUserId: int("createdByUserId"),
   /**
-   * AIL-1A (0245) — the organization this proposal belongs to, stamped at draft time from the
+   * AIL-1A (0247) — the organization this proposal belongs to, stamped at draft time from the
    * server's acting scope and never from input. NULL only together with `legacy_unresolved` (a CHECK
    * enforces it): a legacy row nobody could prove the owner of, visible to nobody. NULL never means
    * global; there is no global proposal.
@@ -5010,6 +5037,8 @@ export const customerAccounts = mysqlTable("customerAccounts", {
   // v21.11 — contract rules: which delays the customer pays for, and the post-site billing basis.
   delayBillingRulesJson: text("delayBillingRulesJson"),
   postSiteBillingRuleJson: text("postSiteBillingRuleJson"),
+  /** 0245 — what an authenticated portal identity may see of a unit's position. `none` until a person turns it on. */
+  locationSharing: mysqlEnum("locationSharing", ["none", "approximate", "live"]).default("none").notNull(),
   status: mysqlEnum("status", ["active", "on_hold", "inactive"]).default("active").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   // 0217 — the account profile: the canonical commercial party. Additive; NULL/defaulted for every prior row.
@@ -5319,7 +5348,7 @@ export type InsertExternalAccessLog = typeof externalAccessLog.$inferInsert;
  * v21.14 — Customer alert preferences
  * ================================================================== */
 
-export const CUSTOMER_ALERT_KINDS = ["arrival", "work_start", "delay", "breakdown", "incident_notice", "load_complete", "disposal_complete", "signoff_ready", "r1_available", "r2_available", "document_ready", "dispute_update", "billing_update", "job_complete"] as const;
+export const CUSTOMER_ALERT_KINDS = ["arrival", "work_start", "delay", "breakdown", "incident_notice", "load_complete", "disposal_complete", "signoff_ready", "r1_available", "r2_available", "document_ready", "dispute_update", "billing_update", "job_complete", "tracking_link_created", "dispatched", "en_route", "on_location", "ticket_ready_for_review", "invoice_issued"] as const;
 
 export const externalAlertPreferences = mysqlTable("externalAlertPreferences", {
   id: int("id").autoincrement().primaryKey(),
@@ -7731,7 +7760,7 @@ export const retrievalMeasurements = mysqlTable("retrievalMeasurements", {
 export type RetrievalMeasurementRow = typeof retrievalMeasurements.$inferSelect;
 
 /**
- * 0246 — AIL-1B: company intelligence as governed organization records (R-1, R-2). One organization
+ * 0248 — AIL-1B: company intelligence as governed organization records (R-1, R-2). One organization
  * per row (never NULL, never GLOBAL); proposed by a person, effective only once a different person
  * approves; provenance from a person's statement, a correction made on a committed record, or the
  * organization's own company document — never a raw assistant conversation. Superseded or retired,
@@ -9478,6 +9507,140 @@ export const calibrationSweepFindings = mysqlTable("calibrationSweepFindings", {
   determinationBasis: varchar("determinationBasis", { length: 500 }),
 });
 
+/* ==================================================================
+ * 0245 — Client services: tracking links, document releases, customer actions, customer audit ledger
+ * ================================================================== */
+
+export const TRACKING_LINK_CONTACT_KINDS = ["customer", "consultant", "lease_representative", "site_supervisor", "customer_contact", "other"] as const;
+export const LOCATION_MODES = ["none", "approximate", "live"] as const;
+export const LIVE_UNTIL_RULES = ["until_completion", "hours_after_completion", "custom", "manual"] as const;
+
+/** A one-time tracking link: a random token (stored only as its hash) that projects one job to one recipient. */
+export const jobTrackingLinks = mysqlTable("jobTrackingLinks", {
+  id: int("id").autoincrement().primaryKey(),
+  linkRef: varchar("linkRef", { length: 64 }).notNull().unique(),
+  /** The acting organization of the creator; the resolver re-checks the job against it on every request. */
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull(),
+  customerAccountId: int("customerAccountId"),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+  label: varchar("label", { length: 120 }),
+  contactKind: mysqlEnum("contactKind", [...TRACKING_LINK_CONTACT_KINDS]),
+  contactName: varchar("contactName", { length: 180 }),
+  contactEmail: varchar("contactEmail", { length: 220 }),
+  contactPhone: varchar("contactPhone", { length: 60 }),
+  externalIdentityId: int("externalIdentityId"),
+  scopeJson: text("scopeJson").notNull(),
+  locationMode: mysqlEnum("locationMode", [...LOCATION_MODES]).default("none").notNull(),
+  liveUntilRule: mysqlEnum("liveUntilRule", [...LIVE_UNTIL_RULES]).default("hours_after_completion").notNull(),
+  liveGraceHours: int("liveGraceHours"),
+  liveExpiresAt: timestamp("liveExpiresAt"),
+  expiresAt: timestamp("expiresAt"),
+  maxAccessCount: int("maxAccessCount"),
+  accessCount: int("accessCount").default(0).notNull(),
+  lastAccessedAt: timestamp("lastAccessedAt"),
+  status: mysqlEnum("status", ["active", "revoked", "disabled", "superseded"]).default("active").notNull(),
+  revokedAt: timestamp("revokedAt"),
+  revokedByUserId: int("revokedByUserId"),
+  revokedReason: varchar("revokedReason", { length: 300 }),
+  supersededByLinkId: int("supersededByLinkId"),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type JobTrackingLinkRow = typeof jobTrackingLinks.$inferSelect;
+export type InsertJobTrackingLink = typeof jobTrackingLinks.$inferInsert;
+
+/** Every use of a link, allowed or refused. The client address is stored only as a hash. */
+export const jobTrackingLinkAccess = mysqlTable("jobTrackingLinkAccess", {
+  id: int("id").autoincrement().primaryKey(),
+  linkId: int("linkId").notNull(),
+  action: varchar("action", { length: 40 }).notNull(),
+  outcome: mysqlEnum("outcome", ["allowed", "denied"]).notNull(),
+  detail: varchar("detail", { length: 300 }),
+  ipHash: varchar("ipHash", { length: 64 }),
+  userAgent: varchar("userAgent", { length: 200 }),
+  at: timestamp("at").notNull(),
+});
+
+export const CUSTOMER_DOCUMENT_KINDS = ["job_ticket", "load_ticket", "disposal_ticket", "scale_ticket", "signed_field_ticket", "work_order", "service_report", "proof_of_delivery", "final_invoice", "customer_receipt", "other"] as const;
+export const DOCUMENT_SOURCE_TYPES = ["fieldTicketDocument", "evidenceRecord", "commercialDocument"] as const;
+
+/** A release points into the catalogue the document already lives in, carrying that record's own number. */
+export const customerDocumentReleases = mysqlTable("customerDocumentReleases", {
+  id: int("id").autoincrement().primaryKey(),
+  releaseRef: varchar("releaseRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull(),
+  customerAccountId: int("customerAccountId"),
+  sourceType: mysqlEnum("sourceType", [...DOCUMENT_SOURCE_TYPES]).notNull(),
+  sourceId: int("sourceId").notNull(),
+  documentRef: varchar("documentRef", { length: 80 }).notNull(),
+  kind: mysqlEnum("kind", [...CUSTOMER_DOCUMENT_KINDS]).notNull(),
+  title: varchar("title", { length: 220 }).notNull(),
+  contentHash: varchar("contentHash", { length: 64 }),
+  releasedByUserId: int("releasedByUserId").notNull(),
+  releasedAt: timestamp("releasedAt").notNull(),
+  expiresAt: timestamp("expiresAt"),
+  withdrawnAt: timestamp("withdrawnAt"),
+  withdrawnByUserId: int("withdrawnByUserId"),
+  withdrawReason: varchar("withdrawReason", { length: 300 }),
+  status: mysqlEnum("status", ["released", "withdrawn"]).default("released").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({ source: uniqueIndex("customerDocumentReleases_source_unique").on(t.sourceType, t.sourceId) }));
+export type CustomerDocumentReleaseRow = typeof customerDocumentReleases.$inferSelect;
+
+export const CUSTOMER_ACTION_KINDS = ["acknowledge", "approve", "dispute", "comment", "sign"] as const;
+
+/** What a customer did to a ticket. Append-only; a page visit is never an action. */
+export const customerTicketActions = mysqlTable("customerTicketActions", {
+  id: int("id").autoincrement().primaryKey(),
+  actionRef: varchar("actionRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  jobId: int("jobId").notNull(),
+  fieldTicketId: int("fieldTicketId").notNull(),
+  customerAccountId: int("customerAccountId"),
+  kind: mysqlEnum("kind", [...CUSTOMER_ACTION_KINDS]).notNull(),
+  actorKind: mysqlEnum("actorKind", ["tracking_link", "portal_identity", "internal_user"]).notNull(),
+  trackingLinkId: int("trackingLinkId"),
+  externalIdentityId: int("externalIdentityId"),
+  userId: int("userId"),
+  representativeName: varchar("representativeName", { length: 180 }),
+  representativeTitle: varchar("representativeTitle", { length: 120 }),
+  customerPoNumber: varchar("customerPoNumber", { length: 80 }),
+  comment: text("comment"),
+  snapshotHash: varchar("snapshotHash", { length: 64 }),
+  revisionId: int("revisionId"),
+  signatureName: varchar("signatureName", { length: 180 }),
+  signaturePayloadHash: varchar("signaturePayloadHash", { length: 64 }),
+  ipHash: varchar("ipHash", { length: 64 }),
+  userAgent: varchar("userAgent", { length: 200 }),
+  at: timestamp("at").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CustomerTicketActionRow = typeof customerTicketActions.$inferSelect;
+
+/** The customer audit ledger: append-only, hash-chained per organization. */
+export const customerAuditEvents = mysqlTable("customerAuditEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  eventType: varchar("eventType", { length: 80 }).notNull(),
+  jobId: int("jobId"),
+  fieldTicketId: int("fieldTicketId"),
+  trackingLinkId: int("trackingLinkId"),
+  externalIdentityId: int("externalIdentityId"),
+  actorUserId: int("actorUserId"),
+  subjectType: varchar("subjectType", { length: 60 }).notNull(),
+  subjectRef: varchar("subjectRef", { length: 120 }).notNull(),
+  eventJson: text("eventJson").notNull(),
+  ipHash: varchar("ipHash", { length: 64 }),
+  previousHash: varchar("previousHash", { length: 64 }),
+  eventHash: varchar("eventHash", { length: 64 }).notNull(),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CustomerAuditEventRow = typeof customerAuditEvents.$inferSelect;
 /* ------------------------------------------------------------------ */
 /* 0199 — Fleet maintenance, checkpoint 1: who owns a work order        */
 /* ------------------------------------------------------------------ */
@@ -10064,6 +10227,28 @@ export const liveAssistPolicies = mysqlTable("liveAssistPolicies", {
 }));
 export type LiveAssistPolicyRow = typeof liveAssistPolicies.$inferSelect;
 
+/**
+ * S2-FLEET-A — one row per running process (server or standalone worker), from registration at
+ * startup until it marks itself stopped or its heartbeat expires. Deployment metadata only: no
+ * orgRef, no tenant or user API reads or writes it (`server/_core/runtimeRegistry.ts`,
+ * `server/fleetWiring.test.ts`). Identity columns are written by the INSERT and never updated;
+ * `lastHeartbeatAt` and `stoppedAt` are the only columns that move. Migration 0213.
+ */
+export const runtimeInstances = mysqlTable("runtimeInstances", {
+  id: int("id").autoincrement().primaryKey(),
+  instanceRef: varchar("instanceRef", { length: 48 }).notNull().unique(),
+  runtimeKind: mysqlEnum("runtimeKind", ["server", "worker"]).notNull(),
+  buildSha: varchar("buildSha", { length: 40 }),
+  buildRelease: varchar("buildRelease", { length: 32 }),
+  buildSource: mysqlEnum("buildSource", ["artifact", "unbuilt"]).notNull(),
+  capabilitiesJson: text("capabilitiesJson").notNull(),
+  startedAt: timestamp("startedAt").defaultNow().notNull(),
+  lastHeartbeatAt: timestamp("lastHeartbeatAt").defaultNow().notNull(),
+  stoppedAt: timestamp("stoppedAt"),
+}, (t) => ({
+  liveIdx: index("runtimeInstances_live_idx").on(t.stoppedAt, t.lastHeartbeatAt),
+}));
+export type RuntimeInstanceRow = typeof runtimeInstances.$inferSelect;
 /* =========================================================== * Sign & Attest, SA1 (0214–0216) — docs/sign-attest/SIGN_ATTEST_DESIGN.md §3.
  *
  * A signature is of a HASH, not of a row. `attestDocumentRevisions` names a
@@ -10563,6 +10748,131 @@ export const jobCommercialSnapshots = mysqlTable("jobCommercialSnapshots", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/* ==================================================================
+ * v23.26 — 0220: the canonical ELD event ledger
+ * ================================================================== */
+
+/**
+ * 0220 — exactly one canonical accepted ELD event per device-minted `eventRef` and per
+ * (enrolled device, device-local sequence). Append-only: BEFORE UPDATE and BEFORE DELETE triggers
+ * refuse every mutation, and a correction is a later row naming this one in `supersedesEventRef`.
+ *
+ * Nothing derived lives here — no hours remaining, no verdict, no review state. `orgRef` is the
+ * enrolled device's organization, never a client value. The two hashes are computable on the device
+ * from what the device knows (see `shared/eld/eldEvent.ts`), so a device can verify what the server
+ * holds. `previousEventHash` is the device's claim about its predecessor; the server compares it to
+ * the stored predecessor when one exists and reports the verdict rather than storing it.
+ */
+export const eldEvents = mysqlTable("eldEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  /** Null only for rows that did not come from an enrolled field device (integration, office, migration — none written yet). */
+  fieldDeviceId: int("fieldDeviceId"),
+  deviceSequence: bigint("deviceSequence", { mode: "number" }),
+  /** Resolved on the server from the enrolled device's user. Null = no operator identity (unidentified). */
+  operatorId: int("operatorId"),
+  unitId: int("unitId"),
+  eventType: varchar("eventType", { length: 40 }).notNull(),
+  eventCode: varchar("eventCode", { length: 40 }),
+  dutyStatus: mysqlEnum("dutyStatus", ["driving", "on_duty", "sleeper_berth", "off_duty"]),
+  recordOrigin: mysqlEnum("recordOrigin", ["automatic", "driver", "office_edit", "assumed_unidentified", "integration", "legacy"]).notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["field_device", "integration_client", "office", "migration"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  /** The device's clock, kept even when it is wrong. `receivedAt` is the server's. */
+  eventAt: timestamp("eventAt", { fsp: 3 }).notNull(),
+  eventUtcOffsetMinutes: smallint("eventUtcOffsetMinutes"),
+  receivedAt: timestamp("receivedAt", { fsp: 3 }).notNull(),
+  latitude: double("latitude"),
+  longitude: double("longitude"),
+  locationAccuracyM: double("locationAccuracyM"),
+  locationSource: mysqlEnum("locationSource", ["gps", "network", "manual", "ecm", "none"]),
+  jurisdiction: varchar("jurisdiction", { length: 8 }),
+  odometerKm: double("odometerKm"),
+  engineHours: double("engineHours"),
+  vehicleSpeedKph: double("vehicleSpeedKph"),
+  annotation: varchar("annotation", { length: 500 }),
+  supersedesEventRef: varchar("supersedesEventRef", { length: 64 }),
+  canonicalJson: text("canonicalJson").notNull(),
+  payloadHash: varchar("payloadHash", { length: 64 }).notNull(),
+  previousEventHash: varchar("previousEventHash", { length: 64 }),
+  eventHash: varchar("eventHash", { length: 64 }).notNull(),
+  hashVersion: varchar("hashVersion", { length: 16 }).default("eld-h1").notNull(),
+  submittedByUserId: int("submittedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  deviceSequenceUnique: uniqueIndex("eldEvents_device_sequence_unique").on(t.fieldDeviceId, t.deviceSequence),
+  operatorTime: index("eldEvents_operator_time").on(t.operatorId, t.eventAt),
+  unitTime: index("eldEvents_unit_time").on(t.unitId, t.eventAt),
+  orgTime: index("eldEvents_org_time").on(t.orgRef, t.eventAt),
+  supersedes: index("eldEvents_supersedes").on(t.supersedesEventRef),
+}));
+
+/**
+ * 0220 — an attempted event that collided with an existing `eventRef` or (device, sequence) while
+ * carrying different content. The canonical row is untouched; the attempt is kept whole. Immutable
+ * like the ledger itself. Unique per (canonical row, attempted hash) so re-sending the same
+ * conflicting copy is recorded once.
+ */
+export const eldEventIngestConflicts = mysqlTable("eldEventIngestConflicts", {
+  id: int("id").autoincrement().primaryKey(),
+  conflictRef: varchar("conflictRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  fieldDeviceId: int("fieldDeviceId"),
+  collisionKind: mysqlEnum("collisionKind", ["event_ref", "device_sequence"]).notNull(),
+  canonicalEventId: int("canonicalEventId").notNull(),
+  canonicalEventRef: varchar("canonicalEventRef", { length: 64 }).notNull(),
+  canonicalPayloadHash: varchar("canonicalPayloadHash", { length: 64 }).notNull(),
+  canonicalEventHash: varchar("canonicalEventHash", { length: 64 }).notNull(),
+  attemptedEventRef: varchar("attemptedEventRef", { length: 64 }).notNull(),
+  attemptedDeviceSequence: bigint("attemptedDeviceSequence", { mode: "number" }),
+  attemptedCanonicalJson: text("attemptedCanonicalJson").notNull(),
+  attemptedPayloadHash: varchar("attemptedPayloadHash", { length: 64 }).notNull(),
+  attemptedPreviousEventHash: varchar("attemptedPreviousEventHash", { length: 64 }),
+  attemptedEventHash: varchar("attemptedEventHash", { length: 64 }).notNull(),
+  hashVersion: varchar("hashVersion", { length: 16 }).default("eld-h1").notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["field_device", "integration_client", "office", "migration"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  submittedByUserId: int("submittedByUserId"),
+  receivedAt: timestamp("receivedAt", { fsp: 3 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  attemptUnique: uniqueIndex("eldEventIngestConflicts_attempt_unique").on(t.canonicalEventId, t.attemptedEventHash),
+  device: index("eldEventIngestConflicts_device").on(t.fieldDeviceId, t.receivedAt),
+  org: index("eldEventIngestConflicts_org").on(t.orgRef, t.receivedAt),
+}));
+
+export type EldEventRow = typeof eldEvents.$inferSelect;
+export type InsertEldEvent = typeof eldEvents.$inferInsert;
+export type EldEventIngestConflictRow = typeof eldEventIngestConflicts.$inferSelect;
+export type InsertEldEventIngestConflict = typeof eldEventIngestConflicts.$inferInsert;
+
+/**
+ * 0224 — where an operator's duty day begins: an IANA zone and a local start minute, in force from
+ * `effectiveFrom`. History, never edited (triggers refuse UPDATE and DELETE); a change is a new row.
+ * The one in force at an instant is the latest `effectiveFrom` at or before it. `dayStartMinutes`
+ * is held to 0–1439 by a CHECK in the migration. Recording one decides no limit.
+ */
+export const eldDutyDayDesignations = mysqlTable("eldDutyDayDesignations", {
+  id: int("id").autoincrement().primaryKey(),
+  designationRef: varchar("designationRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  operatorId: int("operatorId").notNull(),
+  timezone: varchar("timezone", { length: 64 }).notNull(),
+  dayStartMinutes: smallint("dayStartMinutes").notNull(),
+  effectiveFrom: timestamp("effectiveFrom", { fsp: 3 }).notNull(),
+  reason: varchar("reason", { length: 300 }).notNull(),
+  /** The IANA database version of the server that recorded it. */
+  tzVersion: varchar("tzVersion", { length: 16 }),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  recordedAt: timestamp("recordedAt", { fsp: 3 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  operatorEffective: index("eldDutyDayDesignations_operator_effective").on(t.orgRef, t.operatorId, t.effectiveFrom),
+}));
+
+export type EldDutyDayDesignationRow = typeof eldDutyDayDesignations.$inferSelect;
+export type InsertEldDutyDayDesignation = typeof eldDutyDayDesignations.$inferInsert;
 /* ------------------------------------------------------------------ */
 /* 0221 — Fleet maintenance, checkpoint 2: defect to return to service */
 /* ------------------------------------------------------------------ */

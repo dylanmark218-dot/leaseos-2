@@ -7,7 +7,7 @@ corrections.
 
 Baseline: `eb6b6dd` (TEN-EXC-1 `cd961cf`, approved, plus a remote fixture-review commit), then merged with
 the branch after Copilot merged `main` into it (`8898269`, which renumbered AIL-1A's migration 0185 → 0210). Branch:
-`claude/relaxed-carson-qfcopf`. Migration: `0246` (written as `0214`; renumbered on merging main, which took 0214). **SEC-OUTBOUND-1 remains open.**
+`claude/relaxed-carson-qfcopf`. Migration: `0248` (written as `0214`; renumbered to `0246` on merging main, which took 0214, and to `0248` when main took 0245 and another branch held 0246). **SEC-OUTBOUND-1 remains open.**
 
 This builds on AIL-1A (scopes, proposal tenancy), AIL-1A.1 (user-private conversations, context
 authority) and TEN-EXC-1 (operational isolation).
@@ -16,7 +16,7 @@ authority) and TEN-EXC-1 (operational isolation).
 
 | Piece | File |
 |---|---|
-| Table `organizationKnowledgeEntries`, with 8 CHECK constraints | `drizzle/0246_organization_knowledge_entries.sql`, `drizzle/schema.ts` |
+| Table `organizationKnowledgeEntries`, with 8 CHECK constraints | `drizzle/0248_organization_knowledge_entries.sql`, `drizzle/schema.ts` |
 | Rules (pure): kinds, subjects, sources, term key, lifecycle, two-person rule, correction check | `server/_core/companyKnowledge.ts` |
 | Write and read paths: `propose`, `review`, `retire`, `list`, `lookup` | `server/companyKnowledgeRouter.ts`, mounted as `companyKnowledge` |
 | Permissions: `company_knowledge.read`, `.propose`, `.review` (sensitive, audited before the decision) | `server/_core/recordsAuthorization.ts` |
@@ -72,7 +72,7 @@ authority) and TEN-EXC-1 (operational isolation).
   `own_document`, and not superseded. A licensed third-party passage, another organization's
   passage, or a superseded one is "not found".
 - **Verified correction:** a committed record (`assistantCommitReceipts`) whose proposal's proved
-  owner (0245, formerly 0210 and 0185) is this organization. The record's sealed field manifest must hold the named field
+  owner (0247, formerly 0245, 0210 and 0185) is this organization. The record's sealed field manifest must hold the named field
   with status `corrected`, which means a person changed it. A field that was merely confirmed does
   not count, and neither does another form, another organization's record or a legacy proposal.
 - **Person's statement:** the proposer is recorded. A statement carries no source reference, so

@@ -25,9 +25,10 @@ export async function customerAlertOwner(customerAccountId: number): Promise<str
 }
 
 /**
- * v22.20 stamped the literal "default", then "the caller supplies it". No caller ever did, so every customer
- * alert went to the shared single-tenant bucket. TEN-INBOX-1: the owner is derived from the account's book,
- * never supplied, and an account whose owner cannot be established gets no alert.
+ * v22.20 stamped the literal "default", then "the caller supplies it". Until the client services portal (0245)
+ * no caller did, so every customer alert went to the shared single-tenant bucket. TEN-INBOX-1: the owner is
+ * derived from the account's book, never supplied (the portal's two callers no longer pass one), and an account
+ * whose owner cannot be established gets no alert.
  */
 export async function queueCustomerAlert(args: { customerAccountId: number | null; kind: AlertKind; ticketNumber: string; jobCode?: string | null; detail?: string | null; subjectRef?: string }): Promise<{ queued: number }> {
   const db = await getDb();

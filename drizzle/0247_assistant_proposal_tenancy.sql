@@ -1,8 +1,9 @@
--- 0245 — AIL-1A: an assistant proposal names the organization it belongs to.
+-- 0247 — AIL-1A: an assistant proposal names the organization it belongs to.
 --
--- Slot: written as 0185 (taken by SEC-004), renumbered to 0210 on the first merge of main, and to 0245 on
+-- Slot: written as 0185 (taken by SEC-004), renumbered to 0210 on the first merge of main, to 0245 on
 -- merging main again on 2026-10-04, when main held 0210 (driver portfolio) and the remotes claimed through
--- 0244. 0245 is the first number free on main and on every remote branch.
+-- 0244, and to 0247 on merging main on 2026-10-08, when main had taken 0245 (Client Services Portal) and
+-- another open branch held 0245–0246. 0247 is the first number free on main and on every remote branch.
 -- docs/architecture/MIGRATION_COLLISION_REGISTER.md records it. The SQL below is unchanged.
 --
 -- Until now a proposal had no owner. Its organization was inferred from whichever of jobId, tripId or

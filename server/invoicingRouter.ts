@@ -14,6 +14,9 @@ import { storagePut } from "./storage";
 import { queueCustomerAlert } from "./customerAlertService";
 import { fieldTicketInScope, getDb } from "./db";
 import { nextTrackingNumber } from "./_core/trackingNumbers";
+import { transitionBilling } from "./serviceTicketService";
+import { enqueueCustomerEvent } from "./_core/customerEvents";
+import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
 import { ownsEntity, type FinanceScope } from "./_core/entityScope";
 import { disputeCaseInScope, invoiceInScope } from "./financeScope";
@@ -45,7 +48,18 @@ async function ticketForInvoice(d: Awaited<ReturnType<typeof db>>, fs: FinanceSc
   const byRef = new Map(decisions.map(x => [x.decisionRef, x]));
   const forDraft: TicketLineForInvoice[] = lines.map(l => { const dec = l.pricingDecisionRef ? byRef.get(l.pricingDecisionRef) : null; return { id: l.id, description: l.description, serviceCode: l.serviceCode, disposition: l.disposition, quantity: l.quantity, quantityUnit: l.quantityUnit, decision: dec ? { decisionRef: dec.decisionRef, outcome: dec.outcome, amountCents: dec.amountCents, billableQuantityMillis: dec.billableQuantityMillis, rateMillis: dec.rateMillis, unit: dec.unit, quantityMillis: dec.quantityMillis, scopeLevel: dec.scopeLevel, reasons: JSON.parse(dec.reasonsJson) as string[] } : null }; });
   // SPINE item 2 — the site sign-off's verdict, not "some signature row says accepted".
-  const signature = fieldTicketSignatureVerdict({ ticket: t, signatures: sigs, revisions });
+  const rawSignature = fieldTicketSignatureVerdict({ ticket: t, signatures: sigs, revisions });
+  /*
+   * 0245 — an amendment (the open-ticket billing lifecycle's own office-authorized correction,
+   * `ticketAmend`) deliberately makes the raw verdict stale: it is a change the signer never saw. But
+   * a ticket the lifecycle has itself carried to FINALIZED already has its own audited acceptance
+   * (customerTicketActions, the billing ledger) — the lifecycle's own gate, not the physical
+   * signature, is what says this ticket is ready to bill. `billingState` only reaches FINALIZED
+   * through `clientServices.ticketFinalize`; a ticket that never entered this lifecycle is unaffected.
+   */
+  const signature = t.billingState === "FINALIZED" && rawSignature.state === "stale"
+    ? { ...rawSignature, state: "signed" as const, satisfied: true, reason: "Finalized under the open-ticket billing lifecycle's own acceptance" }
+    : rawSignature;
   const config = account ? (await d.select().from(customerBillingConfigs).where(eq(customerBillingConfigs.customer, account.name)).limit(1))[0] ?? null : null;
   return { t, job, account, lines, forDraft, signature, partialAcceptanceAllowed: !!config?.partialAcceptanceAllowed };
 }
@@ -100,6 +114,11 @@ export const invoicingRouter = router({
     const lineIds = (await d.select({ fieldTicketLineId: invoiceLines.fieldTicketLineId }).from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id))).map(l => l.fieldTicketLineId).filter((x): x is number => x != null);
     if (lineIds.length) await d.update(billingBookEntries).set({ billingStatus: "ready", holdReason: `Released: invoice ${inv.invoiceNumber} voided — ${input.reason}`.slice(0, 300) }).where(and(eq(billingBookEntries.billingBookId, inv.billingBookId), inArray(billingBookEntries.fieldTicketLineId, lineIds)));
     await d.update(billingBooks).set({ billingState: "billing_review" }).where(eq(billingBooks.id, inv.billingBookId));
+    // 0245 — the tickets this invoice was drawn from return to FINALIZED, audited; the invoice itself stays void on record.
+    if (lineIds.length) {
+      const ticketIds = Array.from(new Set((await d.select({ fieldTicketId: fieldTicketLines.fieldTicketId }).from(fieldTicketLines).where(inArray(fieldTicketLines.id, lineIds))).map(r => r.fieldTicketId)));
+      for (const ticketId of ticketIds) await d.transaction(async tx => transitionBilling(tx, { ticketId, action: "invoice_voided", actor: { userId: ctx.user.id }, eventType: "ticket_voided", payload: { invoiceNumber: inv.invoiceNumber, reason: input.reason, invoiceVoided: true }, refuse: false }));
+    }
     return { voided: true as const, invoiceNumber: inv.invoiceNumber, releasedLines: lineIds.length };
   }),
 
@@ -137,6 +156,9 @@ export const invoicingRouter = router({
     await d.update(invoices).set({ status: "sent", sentAt, dueAt }).where(eq(invoices.id, inv.id));
     const ticket = (await d.select({ ticketNumber: fieldTickets.ticketNumber }).from(fieldTickets).where(eq(fieldTickets.id, doc.fieldTicketId)).limit(1))[0];
     const alert = await queueCustomerAlert({ customerAccountId: inv.customerAccountId, kind: "billing_update", ticketNumber: ticket?.ticketNumber ?? inv.invoiceNumber, subjectRef: inv.invoiceNumber, detail: `Invoice ${inv.invoiceNumber} issued: ${inv.currency} ${(inv.totalCents / 100).toFixed(2)}, due ${dueAt.toISOString().slice(0, 10)}` });
+    // 0245 — the customer-facing event, on the outbox, beside the in-app alert; delivery channels subscribe to it.
+    await queueCustomerAlert({ customerAccountId: inv.customerAccountId, kind: "invoice_issued", ticketNumber: ticket?.ticketNumber ?? inv.invoiceNumber, subjectRef: `${inv.invoiceNumber}:issued`, detail: `${inv.invoiceNumber}, ${inv.currency} ${(inv.totalCents / 100).toFixed(2)}, due ${dueAt.toISOString().slice(0, 10)}` });
+    await d.transaction(async tx => { await enqueueCustomerEvent(tx, { eventType: "customer.invoice.issued", tenantId: (inv.jobId != null ? (await tx.select({ orgRef: jobs.orgRef }).from(jobs).where(eq(jobs.id, inv.jobId)).limit(1))[0]?.orgRef : null) ?? SINGLE_TENANT_ID, subjectRef: inv.invoiceNumber, jobId: inv.jobId, customerAccountId: inv.customerAccountId, actorUserId: ctx.user.id, payload: { totalCents: inv.totalCents, currency: inv.currency, dueAt, documentRef: doc.documentRef } }); });
     return { invoiceNumber: inv.invoiceNumber, status: "sent" as const, sentAt, dueAt, termsDays, documentRef: doc.documentRef, alertsQueued: alert.queued };
   }),
 
@@ -179,6 +201,8 @@ export const invoicingRouter = router({
         if (id) await d.update(billingBookEntries).set({ billingStatus: "held", holdReason: e.reason.slice(0, 300) }).where(eq(billingBookEntries.id, id));
         else await d.insert(billingBookEntries).values({ billingBookId: book.id, fieldTicketLineId: e.fieldTicketLineId, billingUnit: "n/a", billingStatus: "held", holdReason: e.reason.slice(0, 300) });
       }
+      // 0245 — the open ticket is invoiced; the ledger records which invoice was drawn from it.
+      await d.transaction(async tx => transitionBilling(tx, { ticketId: x.t.id, action: "invoice", actor: { userId: ctx.user.id }, eventType: "invoice_generated", payload: { invoiceNumber, subtotalCents: draft.subtotalCents, lines: draft.lines.length }, refuse: false }));
       return { drafted: true as const, invoiceNumber, bookNumber: book.bookNumber, subtotalCents: draft.subtotalCents, lines: draft.lines.length, excluded: draft.excluded, gstTreatment: "unknown" as const, next: "Set the GST/HST treatment (gst.treatmentSet), then finalize." };
     }),
 

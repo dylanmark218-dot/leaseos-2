@@ -210,6 +210,8 @@ const READERS: Record<string, string> = {
   "server/_core/insuranceCoverage.ts": "the insurance loader shared by the insurance office and marketplace bids: the owner's proof through proofFromDocuments",
   "server/_core/marketplaceReadinessFacts.ts": "a bidder's carrier documents, handed to marketplaceReadiness, which decides through complianceDocumentValidity; decides nothing itself",
   "server/safetyProgramRouter.ts": "the vendor compliance package manifest: the carrier's COR, WCB, insurance and Safety Fitness documents and each unit's CVIP through complianceDocumentValidity; decides nothing itself",
+  // Analytics Checkpoint B, added on merging main.
+  "server/_core/analytics/metricSources.ts": "the expiring / expired / unverified document metrics: every subject's rows through complianceDocumentValidity.documentExpiry; decides nothing itself",
 };
 
 function readdirTs(dir: string): string[] {

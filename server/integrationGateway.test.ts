@@ -148,26 +148,24 @@ d("machines, in and out", () => {
     setWebhookPoster(async (_url, body, headers) => { seen.push({ body, headers }); return failing ? { status: 503 } : { status: 200 }; });
     const t0 = new Date("2026-09-10T12:00:00Z");
     const d1 = await callerFor(controller).integration.webhookDispatch({ now: t0 });
-    const mine = <T extends { subscriptionRef: string; eventId: string }>(rs: T[], id: string) => rs.filter(r => r.eventId === id && r.subscriptionRef === sub.subscriptionRef);
-    expect(mine(d1.results, eventId)).toEqual([{ subscriptionRef: sub.subscriptionRef, eventId, attempt: 1, status: "delivered", reason: "HTTP 200" }]);
-    // This subscription's delivery of THIS event, not whatever was posted last: dispatch also delivers other suites'
-    // undelivered `test.*` events in the same tenant (outboxLease leaves some), and to any other active subscription.
-    const got = seen.find(x => x.headers["x-leaseos-delivery"] === `${sub.subscriptionRef}:${eventId}:1`)!;
-    expect(got).toBeDefined();
+    expect(d1.results.filter(r => r.eventId === eventId)).toEqual([{ subscriptionRef: sub.subscriptionRef, eventId, attempt: 1, status: "delivered", reason: "HTTP 200" }]);
+    // The outbox is shared by every database suite and this subscription takes `test.*`, so another suite's
+    // pending test event can be delivered in the same pass: assert on this test's own delivery, not the last one.
+    const got = seen.find(s => (JSON.parse(s.body) as { eventId?: string }).eventId === eventId)!;
     expect(verifySignature(sub.secret, Number(got.headers["x-leaseos-timestamp"]), got.body, got.headers["x-leaseos-signature"], t0).valid).toBe(true);
     expect(JSON.parse(got.body)).toMatchObject({ eventId, eventType: "test.signed", payload: { ticketNumber: "FT-1" } });
     // Delivered events are not re-sent.
-    expect(mine((await callerFor(controller).integration.webhookDispatch({ now: t0 })).results, eventId)).toEqual([]);
+    expect((await callerFor(controller).integration.webhookDispatch({ now: t0 })).results.filter(r => r.eventId === eventId)).toEqual([]);
     // A second event against a failing endpoint: attempt 1 fails, retry not due at +30s, due at +1 min, … dead at the sixth.
     failing = true;
     const ev2 = key("EV").slice(0, 40);
     await pool.execute("INSERT INTO domainEventOutbox (eventId, eventType, eventVersion, aggregateType, aggregateId, tenantId, correlationId, actorSource, payloadJson, occurredAt, attemptCount, createdAt) VALUES (?, 'test.failed', 1, 'ticket', 'FT-2', 'default', ?, 'system', '{}', NOW(), 0, NOW())", [ev2, key("C").slice(0, 40)]);
     const a1 = await callerFor(controller).integration.webhookDispatch({ now: t0 });
-    expect(mine(a1.results, ev2)[0]).toMatchObject({ attempt: 1, status: "failed" });
-    expect(mine((await callerFor(controller).integration.webhookDispatch({ now: new Date(t0.getTime() + 30_000) })).results, ev2)[0]).toBeUndefined();
+    expect(a1.results.find(r => r.eventId === ev2)).toMatchObject({ attempt: 1, status: "failed" });
+    expect((await callerFor(controller).integration.webhookDispatch({ now: new Date(t0.getTime() + 30_000) })).results.find(r => r.eventId === ev2)).toBeUndefined();
     let t = new Date(t0.getTime() + 60_000);
     let last: { attempt: number; status: string } | undefined;
-    for (let i = 0; i < 6; i++) { const r = mine((await callerFor(controller).integration.webhookDispatch({ now: t })).results, ev2)[0]; if (r) last = r; t = new Date(t.getTime() + 721 * 60_000); }
+    for (let i = 0; i < 6; i++) { const r = (await callerFor(controller).integration.webhookDispatch({ now: t })).results.find(x => x.eventId === ev2); if (r) last = r; t = new Date(t.getTime() + 721 * 60_000); }
     expect(last).toMatchObject({ attempt: 6, status: "dead" });
     const dl = await callerFor(controller).integration.deliveries({ subscriptionRef: sub.subscriptionRef });
     expect(dl.deliveries.filter(x => x.eventId === ev2).map(x => [x.attempt, x.status]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([[1, "failed"], [2, "failed"], [3, "failed"], [4, "failed"], [5, "failed"], [6, "dead"]]); // every attempt kept

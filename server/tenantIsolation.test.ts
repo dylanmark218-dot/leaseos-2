@@ -36,7 +36,7 @@ describe("the tenant surface is known", () => {
     // The organization is carried only where something consults it. This count
     // moving is a new scoped concept and has to be changed on purpose — which
     // is what happened when leaveRequests arrived and this test failed first,
-    // and again when AIL-1A (0245) gave assistantProposals an owner, and when AIL-1B (0246) added
+    // and again when AIL-1A (0247) gave assistantProposals an owner, and when AIL-1B (0248) added
     // organizationKnowledgeEntries, which is born with one.
     expect(scoped).toHaveLength(21);
     expect(scoped.map(t => t.table).sort()).toEqual([
@@ -56,7 +56,7 @@ describe("the tenant surface is known", () => {
     expect(scoped.filter(t => t.notNull).map(t => t.table).sort()).toEqual([
       "domainEventOutbox", "operationalTasks", "organizationKnowledgeEntries", "workflowInstances", "workflowNotifications",
     ]);
-    // assistantProposals is nullable only together with `legacy_unresolved` (0245's CHECK): a legacy
+    // assistantProposals is nullable only together with `legacy_unresolved` (0247's CHECK): a legacy
     // row whose owner was never proved, which strict equality leaves visible to nobody.
     expect(scoped.filter(t => !t.notNull).map(t => t.table).sort()).toEqual([
       "agentRuns", "assistantProposals", "assistantQueries", "billingAuthorityBands", "crews", "enforcementEvents",

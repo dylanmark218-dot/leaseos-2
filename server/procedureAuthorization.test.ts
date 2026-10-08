@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { EXTERNAL_PROCEDURE_PERMISSIONS, OPERATIONAL_PROCEDURE_PERMISSIONS, RECORDS_PROCEDURE_PERMISSIONS, SESSION_PROCEDURE_PERMISSIONS, type ProcedureName } from "./_core/recordsAuthorization";
+import { EXTERNAL_PROCEDURE_PERMISSIONS, TRACKING_PROCEDURE_PERMISSIONS, OPERATIONAL_PROCEDURE_PERMISSIONS, RECORDS_PROCEDURE_PERMISSIONS, SESSION_PROCEDURE_PERMISSIONS, type ProcedureName } from "./_core/recordsAuthorization";
 import {
   UNVERIFIED_DATA_SOURCES,
   VERIFIED_DATA_SOURCES,
@@ -79,6 +79,9 @@ const companyKnowledgeRouter = readFileSync("server/companyKnowledgeRouter.ts", 
 const contractorOperationsRouter = readFileSync("server/contractorOperationsRouter.ts", "utf8");
 const marketplaceRouter = readFileSync("server/marketplaceRouter.ts", "utf8");   // 0237
 const trainingAcademyRouter = readFileSync("server/trainingAcademyRouter.ts", "utf8");
+// 0245: client services (roles) and the one-time tracking gate (trackingProcedure only).
+const clientServicesRouter = readFileSync("server/clientServicesRouter.ts", "utf8");
+const trackingRouter = readFileSync("server/trackingRouter.ts", "utf8");
 const sessionRouter = readFileSync("server/sessionRouter.ts", "utf8");
 // The page scanner's read-only paperwork surface.
 const paperworkRouter = readFileSync("server/paperworkRouter.ts", "utf8");
@@ -86,11 +89,14 @@ const driverPortfolioRouter = readFileSync("server/driverPortfolioRouter.ts", "u
 // DC-A (0178): Document Control.
 const documentControlRouter = readFileSync("server/documentControlRouter.ts", "utf8");
 const attestRouter = readFileSync("server/attestRouter.ts", "utf8");   // SA1
+const eldRouter = readFileSync("server/eldRouter.ts", "utf8");
 const payrollCompensationRouter = readFileSync("server/payrollCompensationRouter.ts", "utf8");   // payroll P1 (0226)
 const payrollScheduleRouter = readFileSync("server/payrollScheduleRouter.ts", "utf8");   // payroll P2 (0227)
 // 0228: the Safety & Compliance Program Builder, gated from the start.
 const safetyProgramRouter = readFileSync("server/safetyProgramRouter.ts", "utf8");
 const sourceRegistryRouter = readFileSync("server/sourceRegistryRouter.ts", "utf8");   // approved external source registry (0233)
+// Analytics Checkpoint B: read-only metrics over existing records.
+const analyticsRouter = readFileSync("server/analyticsRouter.ts", "utf8");
 const inventory = readFileSync("PROCEDURE_AUTHORIZATION_INVENTORY.md", "utf8");
 const dataSources = readFileSync("DATA_SOURCES.md", "utf8");
 
@@ -99,7 +105,7 @@ const dataSources = readFileSync("DATA_SOURCES.md", "utf8");
  * payrollRouter.ts both draw from it. Checking only one would let a declared
  * permission go unwired without anyone noticing.
  */
-const OPERATIONAL_SOURCES = [routers, peopleRouter, automationPolicyRouter, restrictedVaultRouter, payrollRouter, payrollCompensationRouter, payrollScheduleRouter, sourceRegistryRouter, portalFundingRouter, purchasingRouter, deviceRouter, complianceRouter, requirementRouter, insuranceRouter, surfacesRouter, widgetsRouter, manifestCustodyRouter, securityIncidentsRouter, commercialOfficeRouter, facilityDirectoryRouter, dispatchRouter, iftaRouter, fuelOpsRouter, periodRouter, gstRouter, cashRouter, commercialRouter, closeoutRouter, shopRouter, assetRouter, projectRouter, integrationRouter, integrationHubRouter, telematicsRouter, workforceRouter, auditRouter, spatialRouter, commercialSetupRouter + customerCommercialRouter + invoicingRouter + geoRouter + commsRouter + hosRouter + enforcementRouter + timeOffRouter + openShiftsRouter + crewRouter + calendarRouter + readinessRouter + messageBoardRouter + agentRouter + liveAssistRouter + assistantAskRouter + companyKnowledgeRouter + contractorOperationsRouter + trainingAcademyRouter + paperworkRouter + documentControlRouter + attestRouter + marketplaceRouter, maintenanceRouter, fleetPortfolioRouter + driverPortfolioRouter + safetyProgramRouter].join("\n");
+const OPERATIONAL_SOURCES = [routers, peopleRouter, automationPolicyRouter, restrictedVaultRouter, payrollRouter, payrollCompensationRouter, payrollScheduleRouter, sourceRegistryRouter, portalFundingRouter, purchasingRouter, deviceRouter, complianceRouter, requirementRouter, insuranceRouter, surfacesRouter, widgetsRouter, manifestCustodyRouter, securityIncidentsRouter, commercialOfficeRouter, facilityDirectoryRouter, dispatchRouter, iftaRouter, fuelOpsRouter, periodRouter, gstRouter, cashRouter, commercialRouter, closeoutRouter, shopRouter, assetRouter, projectRouter, integrationRouter, integrationHubRouter, telematicsRouter, workforceRouter, auditRouter, spatialRouter, commercialSetupRouter + customerCommercialRouter + invoicingRouter + geoRouter + commsRouter + hosRouter + enforcementRouter + timeOffRouter + openShiftsRouter + crewRouter + calendarRouter + readinessRouter + messageBoardRouter + agentRouter + liveAssistRouter + assistantAskRouter + companyKnowledgeRouter + contractorOperationsRouter + trainingAcademyRouter + paperworkRouter + documentControlRouter + attestRouter + clientServicesRouter + marketplaceRouter + eldRouter, maintenanceRouter, fleetPortfolioRouter + driverPortfolioRouter + safetyProgramRouter + analyticsRouter].join("\n");
 
 const countBuilders = (src: string, builder: string) =>
   (src.match(new RegExp(`\\w+:\\s*${builder}\\b`, "g")) ?? []).length;
@@ -198,8 +204,8 @@ describe("migrated operational procedures", () => {
     // 85 unreviewed at B20.3, 57 after B20.4, 0 after B20.6. B20.7 added the
     // 40-procedure payroll/finance surface, all gated from the start.
     // 85 operational + 40 payroll/finance + 10 portals/funding + 9 roadside/purchasing/AP + 6 devices/sync + 9 compliance + 6 requirement/calibration + 12 insurance.
-    // The merged surface includes 8 Live Assist, 2 paperwork, 23 Document Control, and 10 auth-workspace procedures.
-    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(945);   // AIL-1B: +5 companyKnowledge.*;   // merge of main: measured on the merged tree; this branch: Marketplace: +36 marketplace.* (0237–0240);   // SEC-1: +1 securityIncidents.statusChange (state moves under incident.review, split from timelineAppend);   // 0233: +16 sourceRegistry.* (approved external source registry);   // 0228: +38 safetyProgram.* (Safety & Compliance Program Builder);   // driver portfolio (#16): +17 driverPortfolio.*;   // payroll P2: +12 payrollSchedule.*;   // payroll P1: +11 payrollCompensation.*;   // payroll P0: +3 payroll.{runCollect,runSubmit,earningApprove};   // 0221: +7 maintenance.{defectReport,defectTriage,defectSendToShop,taskAdd,taskSetStatus,returnToService,defectHistory} (fleet maintenance CP2);   // 0200: +9 fleet.{unitState,holdList,holdPlace,holdRelease,meterReadings,meterProgress,meterRecord,meterDecide,history} (portfolio foundation);   // 0199: +3 maintenance.{workOrderAssignment,workOrderAssign,workOrderCancel} (fleet maintenance CP1);   // SA1: +14 attest.* (server/attestRouter.ts);   // merge of main (b35bac4) into #59: main 723 + #59's 21 (7 board.*, 14 shifts.*);   // v23.31: +40 customerCommercial.* (customers, contacts, contracts, rate sheets, job commercial basis, expiry sweep);   // Canadian provider runtime: +1 geo.transportFeeds (read-only feed health and attribution, under geo.source.review);   // Integration Hub: +29 integrationHub.*
+    // The merged surface includes 18 clientServices.* (0245), 36 marketplace.* (#109), 8 Live Assist, 2 paperwork, 23 Document Control, and 10 auth-workspace procedures.
+    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(973);   // AIL-1B: +5 companyKnowledge.*;   // Analytics Checkpoint B: +5 analytics.{catalog,metric,drilldown,mine,mineDrilldown};   // ELD: +5 eld.{eventsAppend,deviceIntegrity,hosStatus,dutyDayDesignate,dutyDayHistory} on top of main;   // 0245 (client-services): +18 clientServices.{jobCustomerAssign,trackingLink*,document*,ticket*,lineUpdate,auditTrail,auditVerify}. Marketplace (#109): +36 marketplace.* (0237–0240). Plus every count below, already on main.   // SEC-1: +1 securityIncidents.statusChange (state moves under incident.review, split from timelineAppend);   // 0233: +16 sourceRegistry.* (approved external source registry);   // 0228: +38 safetyProgram.* (Safety & Compliance Program Builder);   // driver portfolio (#16): +17 driverPortfolio.*;   // payroll P2: +12 payrollSchedule.*;   // payroll P1: +11 payrollCompensation.*;   // payroll P0: +3 payroll.{runCollect,runSubmit,earningApprove};   // 0221: +7 maintenance.{defectReport,defectTriage,defectSendToShop,taskAdd,taskSetStatus,returnToService,defectHistory} (fleet maintenance CP2);   // 0200: +9 fleet.{unitState,holdList,holdPlace,holdRelease,meterReadings,meterProgress,meterRecord,meterDecide,history} (portfolio foundation);   // 0199: +3 maintenance.{workOrderAssignment,workOrderAssign,workOrderCancel} (fleet maintenance CP1);   // SA1: +14 attest.* (server/attestRouter.ts);   // merge of main (b35bac4) into #59: main 723 + #59's 21 (7 board.*, 14 shifts.*);   // v23.31: +40 customerCommercial.* (customers, contacts, contracts, rate sheets, job commercial basis, expiry sweep);   // Canadian provider runtime: +1 geo.transportFeeds (read-only feed health and attribution, under geo.source.review);   // Integration Hub: +29 integrationHub.*
     expect(UNREVIEWED_BASELINE).toBe(0);
   });
 
@@ -296,11 +302,31 @@ describe("migrated operational procedures", () => {
     // The portal router must never mount a role procedure: an external identity is not a domain-role user.
     expect(countBuilders(portalRouter, "roleProcedure")).toBe(0);
     const external = [...portalRouter.matchAll(/externalProcedure\("([^"]+)"\)/g)].map(m => m[1]);
-    expect(external.length).toBe(40);   // SA1: +4 portal.attest{List,View,Sign,Decline}   // v22.10: + invoices, invoiceView, invoiceAccept // v21.17: + quotes, quote acceptance, change-order authorization, RFI answers
+    expect(external.length).toBe(50);   // 0245 (client-services merge): +10 portal.client* (dashboard, jobs, job, loads, tickets, act, dispute, documents, download, contacts)   // SA1: +4 portal.attest{List,View,Sign,Decline}   // v22.10: + invoices, invoiceView, invoiceAccept // v21.17: + quotes, quote acceptance, change-order authorization, RFI answers
     for (const name of external) expect(EXTERNAL_PROCEDURE_PERMISSIONS, name).toHaveProperty(name);
     expect(Object.keys(EXTERNAL_PROCEDURE_PERMISSIONS).sort()).toEqual([...external].sort());
     // And no internal router mounts an external procedure.
     expect(countBuilders(OPERATIONAL_SOURCES, "externalProcedure")).toBe(0);
+  });
+
+  it("0245 — the tracking router uses only trackingProcedure, every call site is mapped, and no other router mounts one", () => {
+    // A link recipient is not a domain-role user and not a portal identity: the tracking router
+    // must never mount a role or an external procedure, and the tracking gate must never appear
+    // outside it.
+    expect(countBuilders(trackingRouter, "roleProcedure")).toBe(0);
+    expect(countBuilders(trackingRouter, "externalProcedure")).toBe(0);
+    expect(countBuilders(trackingRouter, "protectedProcedure")).toBe(0);
+    expect(countBuilders(trackingRouter, "publicProcedure")).toBe(0);
+    const tracking = [...trackingRouter.matchAll(/trackingProcedure\("([^"]+)"\)/g)].map(m => m[1]);
+    expect(tracking.length).toBe(11);   // CP2: resolve; CP3: status, loads, documents, documentDownload, openTicket; CP6: acknowledge, approve, dispute, comment, sign
+    for (const name of tracking) expect(TRACKING_PROCEDURE_PERMISSIONS, name).toHaveProperty(name);
+    expect(Object.keys(TRACKING_PROCEDURE_PERMISSIONS).sort()).toEqual([...tracking].sort());
+    expect(countBuilders(OPERATIONAL_SOURCES, "trackingProcedure")).toBe(0);
+    expect(countBuilders(portalRouter, "trackingProcedure")).toBe(0);
+    // The client-services router is roles only.
+    expect(countBuilders(clientServicesRouter, "protectedProcedure")).toBe(0);
+    expect(countBuilders(clientServicesRouter, "externalProcedure")).toBe(0);
+    expect(countBuilders(clientServicesRouter, "trackingProcedure")).toBe(0);
   });
 
   it("has no bare protectedProcedure in the insurance surface", () => {
