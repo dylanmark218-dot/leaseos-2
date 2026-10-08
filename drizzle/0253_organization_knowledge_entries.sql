@@ -1,8 +1,9 @@
--- 0250 — AIL-1B: company intelligence as governed organization records.
+-- 0253 — AIL-1B: company intelligence as governed organization records.
 --
 -- Slot: written as 0214 on 2026-10-01; renumbered to 0246 on merging main on 2026-10-04, when main held
--- 0214 (Sign & Attest) and the remotes claimed through 0244, and to 0250 on merging main on 2026-10-08,
--- when another open branch held 0246. It follows this branch's 0249; nothing anywhere held it at the scan.
+-- 0214 (Sign & Attest) and the remotes claimed through 0244, and to 0253 on merging main on 2026-10-08
+-- (after 0248 and 0250, both local and never pushed), when 0245–0251 were all held on main or an open
+-- branch. It follows this branch's 0252; nothing anywhere held it at the pre-push scan.
 -- docs/architecture/MIGRATION_COLLISION_REGISTER.md records it. The SQL below is unchanged.
 --
 -- What a company "knows" (its terminology and shorthand, SOP knowledge, facility and customer

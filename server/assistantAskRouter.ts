@@ -23,7 +23,7 @@
  * "insufficient evidence" needs to be able to show it said so, and one that
  * answered from a retired revision needs to be findable afterwards.
  */
-import { checkAssistantPassageUse } from "./_core/knowledge/sourceGate";
+import { checkAssistantPassageUse, reproductionNoticeFor } from "./_core/knowledge/sourceGate";
 import { TRPCError } from "@trpc/server";
 import { createHash } from "crypto";
 import { z } from "zod";
@@ -269,6 +269,7 @@ export const assistantAskRouter = router({
       /* One signal decides both order and admission to the answer. Ranking by
          the database's relevance and gating on a different number meant the
          eight most relevant by one measure were judged by another. */
+      const sourceOfPassage = new Map(candidates.map(c => [c.passageRef, c.sourceId] as const));
       const passages = admittedPassages
         .sort((a2, b2) => b2.score - a2.score)
         .slice(0, MAX_PASSAGES);
@@ -368,10 +369,13 @@ export const assistantAskRouter = router({
         retrievalQuality: quality.grade,
         retrievalCaveat: caveat.caveat,
         probesOnFile: probeCount,
-        /* The answer is the passages. Quoted, not paraphrased. */
+        /* The answer is the passages. Quoted, not paraphrased. A passage from a source whose licence
+           permits redisplay only with a notice (SI/97-5: "not represented as an official version")
+           carries that notice, read from the licence record by the passage's stamped sourceId. */
         passages: claimVerdict.support.map(p => ({
           passageRef: p.passageRef, documentTitle: p.documentTitle, section: p.section,
           page: p.page, revision: p.revision, text: p.text,
+          reproductionNotice: reproductionNoticeFor(sourceOfPassage.get(p.passageRef)),
         })),
         rejected: claimVerdict.rejected,
         sources: answer.sources,

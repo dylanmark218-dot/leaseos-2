@@ -759,7 +759,7 @@ describe("GAP C — AI proposal, alias and learning tenancy", () => {
 
   it("CURRENT GUARANTEE (AIL-1A): an AI proposal names its organization, and says how that was established", () => {
     expect(Object.keys(columns(assistantProposals))).toContain("tenantId");
-    // Nullable only together with `legacy_unresolved` (a CHECK in 0249): a legacy row nobody proved the
+    // Nullable only together with `legacy_unresolved` (a CHECK in 0252): a legacy row nobody proved the
     // owner of, which every read's strict equality leaves visible to nobody.
     expect(columns(assistantProposals).tenantId?.notNull).toBe(false);
     expect(columns(assistantProposals).tenantDerivedFrom?.notNull).toBe(true);
@@ -788,7 +788,7 @@ describe("GAP C — AI proposal, alias and learning tenancy", () => {
   it("CURRENT GUARANTEE (AIL-1B): organization terminology is its own ORGANIZATION-scoped record, never null and never global", () => {
     expect(columns(organizationKnowledgeEntries).tenantId?.notNull).toBe(true);
     expect(columns(organizationKnowledgeEntries).proposedByUserId?.notNull).toBe(true);
-    expect(columns(organizationKnowledgeEntries).reviewedByUserId?.notNull).toBe(false);   // NULL exactly while proposed (0250 CHECK)
+    expect(columns(organizationKnowledgeEntries).reviewedByUserId?.notNull).toBe(false);   // NULL exactly while proposed (0253 CHECK)
   });
   it("CURRENT GUARANTEE (AIL-1B): company knowledge is written by one router, and only its review step approves", () => {
     expect(productionFilesMentioning(/\.(insert|update)\(organizationKnowledgeEntries\)/)).toEqual(["server/companyKnowledgeRouter.ts"]);

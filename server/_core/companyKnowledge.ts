@@ -1,7 +1,7 @@
 /**
  * AIL-1B — company intelligence: the rules, with no database.
  *
- * What an organization "knows" is a governed record (`organizationKnowledgeEntries`, 0250), never
+ * What an organization "knows" is a governed record (`organizationKnowledgeEntries`, 0253), never
  * model memory (R-1). This file decides the shape of an entry and the moves its lifecycle may make;
  * the router (`server/companyKnowledgeRouter.ts`) decides ownership and provenance against the
  * database. Nothing here, and nothing in the router, approves an entry on its own: there is no

@@ -639,6 +639,25 @@ d("reproduced text records why it may be reproduced, and who said so", () => {
       .rejects.toThrow(/rag_ingestion and commercial_redisplay are not authorized for gov-ab-511/);
   });
 
+  it("admits the federal HOS regulation under SI/97-5, and every quote from it carries the unofficial-version notice", async () => {
+    const safety = await withRole("safety");
+    const driver = await withRole("driver");
+    const t = token();
+    const fed = await load(safety, brakeText(t), {
+      documentTitle: "Commercial Vehicle Drivers Hours of Service Regulations", jurisdiction: "CA-FEDERAL",
+      reproductionBasis: "licensed_source", sourceId: "ca-justice-sor-2005-313", rightsAssertion: undefined,
+    });
+    expect(fed).toMatchObject({ basis: "licensed_source", authorizedBy: "LIC-CA-SOR-2005-313-2026-10-08" });
+    const own = await load(safety, `${t}: our own pushrod travel limit is checked at every pre-trip.`);
+
+    const r = await caller(driver).assistantAsk.ask({ question: t, asOf: AT });
+    const quoted = r.passages.find(p => p.passageRef === fed.passageRef);
+    // The licence permits showing this text only if it is not presented as official.
+    expect(quoted?.reproductionNotice).toMatch(/^Reproduced from the Justice Laws Website under the Reproduction of Federal Law Order \(SI\/97-5\)\. This is not an official version\./);
+    // The organization's own manual carries no such condition.
+    for (const p of r.passages.filter(p => p.passageRef === own.passageRef)) expect(p.reproductionNotice).toBeNull();
+  });
+
   it("refuses a source nobody has assessed — an unknown licence is not a permissive one", async () => {
     const safety = await withRole("safety");
     await expect(load(safety, brakeText(token()), { reproductionBasis: "licensed_source", sourceId: `nobody-assessed-${rnd()}`, rightsAssertion: undefined }))

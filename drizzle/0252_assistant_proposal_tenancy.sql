@@ -1,10 +1,11 @@
--- 0249 — AIL-1A: an assistant proposal names the organization it belongs to.
+-- 0252 — AIL-1A: an assistant proposal names the organization it belongs to.
 --
 -- Slot: written as 0185 (taken by SEC-004), renumbered to 0210 on the first merge of main, to 0245 on
 -- merging main again on 2026-10-04, when main held 0210 (driver portfolio) and the remotes claimed through
--- 0244, and to 0249 on merging main on 2026-10-08: main had taken 0245 (Client Services Portal), open
--- branches held 0245–0246 (sign & attest), 0247 (billing; also work calendar) and 0248 (T3's rule
--- proposals). Nothing on main, any branch or any pull-request head held 0249 or above at the scan.
+-- 0244, and to 0252 on merging main on 2026-10-08 (after 0247 and 0249, both local and never pushed):
+-- main had taken 0245 (Client Services Portal), 0247 (billing) and 0250–0251 (source profiles), and open
+-- branches held 0246, 0248 (T3's rule proposals) and 0249 (platform architecture). Nothing on main, any
+-- branch or any pull-request head held 0252 or above at the pre-push scan.
 -- docs/architecture/MIGRATION_COLLISION_REGISTER.md records it. The SQL below is unchanged.
 --
 -- Until now a proposal had no owner. Its organization was inferred from whichever of jobId, tripId or

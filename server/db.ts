@@ -999,7 +999,7 @@ export async function assistantTargetsInScope(
 /**
  * An assistant proposal the scope may see. Both must hold:
  *
- *  - AIL-1A: its own `tenantId` (0249, stamped at draft from the acting scope) is the caller's organization,
+ *  - AIL-1A: its own `tenantId` (0252, stamped at draft from the acting scope) is the caller's organization,
  *    by strict equality. A legacy row whose owner was never proved (`tenantId` NULL, `legacy_unresolved`)
  *    belongs to nobody, and a missing row is "not found" like any other. An unanchored proposal is its
  *    organization's (it carries its owner), not the single tenant's.
