@@ -46,7 +46,7 @@ Client → site → tank/source profile does **not exist** (Integration Checkpoi
 - `locationIdentities` and `siteAccessPoints` carry no customer key;
 - `loadProfiles` hangs off `jobId`.
 
-Checkpoint 2 adds it; see its record below. The map above stays as it was at `a183b1a`.
+Checkpoint 2 adds it; see its record below. The map above stays as it was at `a183b1a`. Since then, `main` v23.32 (#152, `cf6181e3`) added a billing UI: `/billing`, `/billing/jobs/:jobId`, `/invoices/:invoiceNumber` and `/receivables`, Billing and Receivables menu items, and 38 `billing.*` procedures. The Billing, Invoicing and AR rows above predate it, and Checkpoint 3 should plan from current `main`, not from those rows.
 
 There is no separate driver app. The driver experience is the `field_workforce` workspace of `/portal`.
 
@@ -63,13 +63,13 @@ The baseline gate on `a183b1a` ran on a fresh, uniquely named disposable databas
 | Bare procedures | 0 |
 | Gate 7a | PASS |
 
-One latent, order-dependent failure exists on `main`:
+One latent, order-dependent failure existed on `main` at that baseline. It has since been fixed on `main` by `ac79a1e1` (#154): the test now looks for its own delivery by event id. As recorded then:
 - **The test:** `server/integrationGateway.test.ts`, "subscribes a webhook … goes dead".
 - **The cause:** it subscribes to `test.*` and asserts that the last body posted is its own event. `server/outboxLease.test.ts` leaves an undelivered `test.event` row in the shared outbox.
 - **When it fails:** whenever `outboxLease` runs first against the same database. That happens when vitest's duration cache orders it first.
 - **Reproduced on unmodified `main`:** `vitest run server/outboxLease.test.ts`, then `vitest run server/integrationGateway.test.ts`, on one fresh database, fails the same assertion. The suite run alone on a fresh database passes.
 
-It is left for its own change. A fix does not belong in an integration checkpoint.
+It was left for its own change, because a fix does not belong in an integration checkpoint, and #154 was that change.
 
 ## Development scoreboard
 
@@ -218,7 +218,7 @@ A fact names an evidence record by its number, and `evidenceInScope` checks the 
 - In the web app no runtime is mounted (`mountBrowserFallbackRuntime` has no caller), and the evidence surface does not file one either.
 - On a device, the outbox queues only captures that relate to a job or unit (`Outbox.queue`), so a source document would stay a local draft.
 
-So today a fact links to an evidence record that already holds the document. Filing source documents through capture means extending the seam, so that a capture can relate to a source profile and the server seals it. That is a decision for the owner, and this checkpoint does not make it.
+So today a fact links to an evidence record that already holds the document. Filing source documents through capture means extending the seam, so that a capture can relate to a source profile and the server seals it. That is a decision for the owner, and this checkpoint does not make it. Since `main`'s sync re-check (`a4f58c9c`, #149), `sync.receivePackage` re-checks every packaged item against `CAPTURE_POLICY` by the capture kind the server sealed, and refuses an undeclared kind or an unsealed item. An extended seam must therefore keep a declared kind with a server seal. `scanned_document`, the kind this screen uses, is declared and allowed offline.
 
 **What the page offers follows the server.** `sourceProfile.list` and `.get` return `viewer` flags, decided by `authorize` in the acting organization (the `seesRates` idiom):
 - `canWrite`: `source_profile.write`;

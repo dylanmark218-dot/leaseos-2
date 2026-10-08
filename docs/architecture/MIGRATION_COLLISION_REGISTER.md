@@ -683,3 +683,9 @@ At the 2026-10-08 scan of `main` and all 163 remote branches the highest slot he
 (`claude/relaxed-carson-qfcopf`, `claude/leaseos-sign-attest-design-5993ar`).
 
 **Next free number for new work: `0247`** (re-check with the scan before committing).
+
+* **2026-10-08 (Integration Checkpoint 2, merge of `main` `92890fd`)**: the source-profile migrations, drafted as
+  `0247`–`0248`, moved unchanged apart from their headers to `0250`–`0251` (see "Claim: 0250–0251" above): `main`
+  took `0247` (billing), and open branches hold `0248` (`claude/axle-rule-entry-t3`) and `0249`
+  (`claude/leaseos-platform-architecture-uyd8gs`). The `0247` pointer just above is superseded.
+  **Next free number for new work: `0252`** (re-check with the scan before committing).
