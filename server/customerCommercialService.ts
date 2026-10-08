@@ -18,7 +18,7 @@ import {
   chargeDefinitions, commercialAuditEvents, commercialDocumentLinks, commercialDocuments, customerAccounts, customerContactRoles, customerContacts, customerContractTerms, customerContracts,
   customerPurchaseOrders, dispatchPostings, dispatchRoles, domainEventOutbox, jobCommercialContexts, jobCommercialParties, jobCommercialReferences, jobCommercialSnapshots, jobs, operators, rateSheetVersions, rateSheets,
 } from "../drizzle/schema";
-import { getDb, jobInScope } from "./db";
+import { getDb, jobInScope, operatorForUserInScope, type TenantScope } from "./db";
 import { financeScopeFor, notFound, type MoneyScope } from "./_core/entityScope";
 import type { Db, DbOrTx, Tx } from "./_core/dbTypes";
 import { buildOutboxRow } from "./_core/eventEmitter";
@@ -63,7 +63,7 @@ export async function commercialScope(userId: number, resolve: typeof financeSco
 const inScope = (s: CommercialScope, col: MySqlColumn) => (s.entityIds.length ? inArray(col, s.entityIds) : sql`1 = 0`);
 
 /** The change ledger row, in the caller's transaction. */
-async function audit(tx: DbOrTx, e: { financialEntityId: number; subjectType: (typeof commercialAuditEvents.$inferInsert)["subjectType"]; subjectRef: string; subjectId?: number | null; eventType: string; fromStatus?: string | null; toStatus?: string | null; changes?: Record<string, { from: unknown; to: unknown }> | null; relatedRef?: string | null; jobId?: number | null; reason?: string | null; actor: Actor; at: Date }) {
+export async function audit(tx: DbOrTx, e: { financialEntityId: number; subjectType: (typeof commercialAuditEvents.$inferInsert)["subjectType"]; subjectRef: string; subjectId?: number | null; eventType: string; fromStatus?: string | null; toStatus?: string | null; changes?: Record<string, { from: unknown; to: unknown }> | null; relatedRef?: string | null; jobId?: number | null; reason?: string | null; actor: Actor; at: Date }) {
   await tx.insert(commercialAuditEvents).values({
     eventRef: ref("CAE"), financialEntityId: e.financialEntityId, subjectType: e.subjectType, subjectRef: e.subjectRef, subjectId: e.subjectId ?? null, eventType: e.eventType,
     fromStatus: e.fromStatus ?? null, toStatus: e.toStatus ?? null, changesJson: e.changes && Object.keys(e.changes).length ? JSON.stringify(e.changes) : null,
@@ -71,7 +71,7 @@ async function audit(tx: DbOrTx, e: { financialEntityId: number; subjectType: (t
   });
 }
 /** A domain event on the outbox, in the caller's transaction (the drizzle handle, so it lives or dies with the change). */
-async function emit(tx: DbOrTx, e: { tenantId: string; type: string; entityType: string; entityId: string; actor: Actor; jobId?: number | null; payload: Record<string, unknown>; at: Date }) {
+export async function emit(tx: DbOrTx, e: { tenantId: string; type: string; entityType: string; entityId: string; actor: Actor; jobId?: number | null; payload: Record<string, unknown>; at: Date }) {
   const row = buildOutboxRow({ type: e.type, actor: { userId: String(e.actor.userId), source: "human" }, subject: { entityType: e.entityType, entityId: e.entityId }, tenantId: e.tenantId, jobId: e.jobId != null ? String(e.jobId) : null, payload: e.payload, occurredAt: e.at }, e.at);
   await tx.insert(domainEventOutbox).values({ ...row, actorSource: "human" });
 }
@@ -949,9 +949,15 @@ export async function jobCommercialFieldSummary(s: CommercialScope, jobId: numbe
   if (!snap) return { jobId: job.id, jobCode: job.jobCode, snapshotRef: null, note: "No commercial basis has been frozen for this job yet" };
   return fieldSubsetOf({ snapshotRef: snap.snapshotRef, payloadHash: snap.payloadHash, payload: JSON.parse(snap.payloadJson) as SnapshotPayload });
 }
-/** Is this user's operator assigned to the job (a dispatch role or the legacy driver string)? For field-role callers. */
-export async function callerAssignedToJob(d: DbOrTx, userId: number, jobId: number): Promise<boolean> {
-  const me = (await d.select({ id: operators.id, name: operators.name }).from(operators).where(eq(operators.userId, userId)).limit(1))[0];
+/**
+ * Is this user's operator assigned to the job (a dispatch role or the legacy driver string)? For
+ * field-role callers. The operator is the caller's own record in the acting organization; another
+ * organization's record, or one of two, is not assigned to anything here.
+ */
+export async function callerAssignedToJob(d: DbOrTx, userId: number, jobId: number, scope: TenantScope): Promise<boolean> {
+  const mine = await operatorForUserInScope(userId, scope);
+  if (mine.kind !== "resolved") return false;
+  const me = (await d.select({ id: operators.id, name: operators.name }).from(operators).where(eq(operators.id, mine.operatorId)).limit(1))[0];
   if (!me) return false;
   const postings = await d.select({ id: dispatchPostings.id }).from(dispatchPostings).where(eq(dispatchPostings.jobId, jobId));
   if (postings.length) { const r = (await d.select({ id: dispatchRoles.id }).from(dispatchRoles).where(and(inArray(dispatchRoles.postingId, postings.map(p => p.id)), eq(dispatchRoles.assignedOperatorId, me.id))).limit(1))[0]; if (r) return true; }

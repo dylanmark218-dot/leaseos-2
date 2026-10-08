@@ -14,9 +14,12 @@ import { z } from "zod";
 import { storageKeyInput } from "./_core/storageKey";
 import { commercialApprovalPolicies, commercialCategoryTypes, commercialNumberingPolicies, commercialRoleTypes, commercialSettings, facilities, jobs, organizationCommercialRoles, organizationRecordLinks, organizations, userRoleAssignments, vendors, disposalTickets, facilityStatements, facilityStatementLines, units, customerAccounts, customerCredits, customerPayments, invoices, paymentAllocations, commercialApprovals, commercialApprovalSignatures, vendorBills, commercialGlAccounts, commercialGlMappings, invoiceLines, contractorPayables, commercialJobChains, commercialDocuments, commercialDocumentLinks, commercialDocumentDeliveries, evidenceRecords, fieldTicketDocuments, retentionPolicies, documentDefinitions } from "../drizzle/schema";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
+import { ledgerSubjectRef } from "./billingNumbers";
 import { financeScopeFor, requireOwnedEntity } from "./_core/entityScope";
 import { approvalDecision, approvalRequirementFor, layerFor, numberingPolicyFor, type ApprovalPolicyRow } from "./_core/commercialPolicy";
 import { nextTrackingNumber } from "./_core/trackingNumbers";
+import { verifyDisposalTicket } from "./_core/disposalVerification";
+import { DocumentControlRefusal } from "./_core/documentRegisterService";
 import { matchFacilityStatementLine, type DisposalTicketLite } from "./_core/facilityStatements";
 import { aging, type ArInvoice } from "./_core/accountsReceivable";
 import { derivability, empty, finish, type Dimension, type Figures } from "./_core/profitability";
@@ -336,7 +339,8 @@ export const commercialOfficeRouter = router({
   /**
    * P7.3 — disposal reconciliation. The facility's statement is evidence; each line is
    * matched to a disposal ticket, outcomes are match / match_with_variance / unmatched /
-   * ambiguous, and a person resolves the rest. Nothing here edits a disposal ticket.
+   * ambiguous, and a person resolves the rest. Statement matching never edits a disposal ticket;
+   * the only write to one here is `verifyTicket` (DC-G), and only to its verification columns.
    */
   disposal: router({
     statementImport: roleProcedure("commercialOffice.facilityStatementImport")
@@ -429,6 +433,22 @@ export const commercialOfficeRouter = router({
         await db.update(facilityStatements).set({ status: "closed", closedByUserId: ctx.user.id, closedAt: new Date() }).where(eq(facilityStatements.id, st.id));
         return { statementRef: input.statementRef, status: "closed" as const };
       }),
+    /**
+     * DC-G (0244) — the verifier's act, and the one procedure here that writes a disposal ticket: its own
+     * verification columns only, against the facility's paper confirmed in the register. In scope through
+     * the record's job; another business's record is not found. See _core/disposalVerification.ts.
+     */
+    verifyTicket: roleProcedure("commercialOffice.disposalTicketVerify")
+      .input(z.object({ ticketNumber: z.string().min(1).max(64), outcome: z.enum(["verified", "rejected"]), note: z.string().max(400).nullable().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, bookOrgRef } = await bookFor(ctx.user.id);
+        try {
+          return await verifyDisposalTicket(db as never, { book: { bookOrgRef }, actorUserId: ctx.user.id, ticketNumber: input.ticketNumber, outcome: input.outcome, note: input.note ?? null });
+        } catch (e) {
+          if (e instanceof DocumentControlRefusal) throw new TRPCError({ code: e.code, message: e.message });
+          throw e;
+        }
+      }),
   }),
 
   /**
@@ -466,8 +486,11 @@ export const commercialOfficeRouter = router({
     approvalLedger: roleProcedure("commercialOffice.approvalLedger")
       .input(z.object({ subjectType: z.string().min(1).max(40), subjectRef: z.string().min(1).max(64) }))
       .query(async ({ ctx, input }) => {
-        const { db } = await bookFor(ctx.user.id);
-        const row = (await db.select().from(commercialApprovals).where(and(eq(commercialApprovals.subjectType, input.subjectType), eq(commercialApprovals.subjectRef, input.subjectRef))).limit(1))[0];
+        const { db, bookOrgRef } = await bookFor(ctx.user.id);
+        // v23.32 — a credit number is per organization, so its ledger row is keyed `<ref>@<org>` (billingNumbers.ledgerSubjectRef);
+        // the caller names the number as printed. And the row must be the caller's own book's: a ledger is never read across books.
+        const refs = Array.from(new Set([input.subjectRef, ledgerSubjectRef(input.subjectRef, bookOrgRef ?? SINGLE_TENANT_ID)]));
+        const row = (await db.select().from(commercialApprovals).where(and(eq(commercialApprovals.subjectType, input.subjectType), inArray(commercialApprovals.subjectRef, refs), bookOrgRef == null ? isNull(commercialApprovals.bookOrgRef) : eq(commercialApprovals.bookOrgRef, bookOrgRef))).limit(1))[0];
         if (!row) return null;
         const signatures = await db.select().from(commercialApprovalSignatures).where(eq(commercialApprovalSignatures.commercialApprovalId, row.id)).orderBy(commercialApprovalSignatures.sequence);
         return { ...row, requirement: typeof row.requirement === "string" ? JSON.parse(row.requirement) : row.requirement, signatures: signatures.map(x => ({ ...x, rolesAtApproval: jsonArray<string>(x.rolesAtApproval) })) };
@@ -665,9 +688,11 @@ export const commercialOfficeRouter = router({
     deliveryUpdate: roleProcedure("commercialOffice.documentDeliveryUpdate")
       .input(z.object({ deliveryRef: z.string().min(1), status: z.enum(["sent", "delivered", "failed", "bounced", "acknowledged"]), deliveryEvidence: z.string().max(300).optional(), failureReason: z.string().max(500).optional() }))
       .mutation(async ({ ctx, input }) => {
-        const { db } = await bookFor(ctx.user.id);
+        const { db, bookOrgRef } = await bookFor(ctx.user.id);
         const d = (await db.select().from(commercialDocumentDeliveries).where(eq(commercialDocumentDeliveries.deliveryRef, input.deliveryRef)).limit(1))[0];
-        if (!d) throw new TRPCError({ code: "NOT_FOUND", message: "Delivery not found" });
+        // SEC-1: a delivery is its document's, and the document is a book's — the check deliveryRecord already makes.
+        const doc = d ? (await db.select({ bookOrgRef: commercialDocuments.bookOrgRef }).from(commercialDocuments).where(eq(commercialDocuments.id, d.documentId)).limit(1))[0] : undefined;
+        if (!d || !doc || (bookOrgRef ? doc.bookOrgRef !== bookOrgRef : doc.bookOrgRef !== null)) throw new TRPCError({ code: "NOT_FOUND", message: "Delivery not found" });
         if ((input.status === "failed" || input.status === "bounced") && !input.failureReason) throw new TRPCError({ code: "BAD_REQUEST", message: "A failed or bounced delivery needs the reason" });
         await db.update(commercialDocumentDeliveries).set({ status: input.status, sentAt: d.sentAt ?? new Date(), sentByUserId: d.sentByUserId ?? ctx.user.id, deliveredAt: input.status === "delivered" || input.status === "acknowledged" ? new Date() : d.deliveredAt, deliveryEvidence: input.deliveryEvidence ?? d.deliveryEvidence, failureReason: input.failureReason ?? d.failureReason }).where(eq(commercialDocumentDeliveries.id, d.id));
         return { deliveryRef: input.deliveryRef, status: input.status };

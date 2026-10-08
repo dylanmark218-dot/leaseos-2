@@ -72,8 +72,10 @@ describe("a crossing is ambiguous, and names both sides", () => {
     expect(decideJurisdiction({ path: outAndBack, boundaries: [EAST, WEST] }).confidence).toBe("ambiguous");
   });
 
-  it("catches a crossing hidden between two vertices by sampling edge midpoints", () => {
-    // Both vertices in AB; the midpoint at -115.0 is in BC.
+  it("keeps a segment wholly inside one province confirmed when its edge midpoints are sampled too", () => {
+    // Both vertices and every sampled midpoint lie in AB (x = -113.0 / -113.5): sampling midpoints
+    // adds no false crossing. (A crossing *between* vertices is the out-and-back case above; with
+    // convex test boundaries a straight segment between two points in one province cannot leave it.)
     const spanning: [number, number][] = [[-113.0, 53.0], [-113.0, 53.1]];
     expect(decideJurisdiction({ path: spanning, boundaries: [EAST, WEST] }).confidence).toBe("confirmed");
     const wide: [number, number][] = [[-113.5, 53.0], [-113.5, 53.1]];
