@@ -16,10 +16,14 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["server/**/*.test.ts", "server/**/*.spec.ts", "client/src/**/*.dom.test.tsx"],
-    // B28 client suites render under jsdom; every server suite stays on node.
-    environmentMatchGlobs: [["client/src/**/*.dom.test.tsx", "jsdom"]],
     setupFiles: ["client/src/test/setup.ts"],
+    // B28 client suites render under jsdom; every server suite stays on node. Two projects, because
+    // vitest 4 removed `environmentMatchGlobs` (an unknown key is ignored, so the client suites would
+    // silently run under node). Each project inherits everything else here, fileParallelism included.
+    projects: [
+      { extends: true, test: { name: "server", environment: "node", include: ["server/**/*.test.ts", "server/**/*.spec.ts"] } },
+      { extends: true, test: { name: "client", environment: "jsdom", include: ["client/src/**/*.dom.test.tsx"] } },
+    ],
     // The database-backed suites all share ONE schema, so running test files in
     // parallel makes them contend for the same rows. The sharpest case is the
     // outbox: workflowEndToEnd.test.ts starts a real drain worker whose claim
