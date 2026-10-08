@@ -28,6 +28,7 @@ import CommercialOffice from "./pages/CommercialOffice";
 import Customers from "./pages/Customers";
 import Contract from "./pages/Contract";
 import RateSheet from "./pages/RateSheet";
+import Marketplace from "./pages/Marketplace";
 import CommunicationsPackage from "./pages/CommunicationsPackage";
 import TransmitCheck from "./pages/TransmitCheck";
 import CommunicationsPackageStatus from "./pages/CommunicationsPackageStatus";
@@ -37,6 +38,8 @@ import AssistantCalibration from "./pages/AssistantCalibration";
 import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
 import DispatchJobDetail from "./dispatch/DispatchJobDetail";
+import { TrackingPage } from "./tracking/TrackingPage";
+import { ClientPortal } from "./portal/client/ClientPortal";
 import FileManager from "./records/FileManager";
 
 function DashboardRoute({ children }: { children: ReactNode }) {
@@ -59,6 +62,11 @@ function Router() {
       <Route path="/portal/:portal/*?" component={() => <PortalShell />} />
       {/* v21.13 — the customer's portal, on external procedures only. */}
       <Route path="/customer" component={() => <CustomerPortal />} />
+      {/* 0245 — the one-time tracking link: no session, no account; the token in the path is the whole credential. */}
+      <Route path="/t/:token" component={() => <TrackingPage />} />
+      {/* 0245 — the client services portal: the account's jobs, tickets, documents and people, on external procedures only. */}
+      <Route path="/client" component={() => <ClientPortal />} />
+      <Route path="/client/:section" component={() => <ClientPortal />} />
       <Route path="/hos-verification" component={() => <HosVerificationConsole />} />
       <Route path="/widgets" component={() => <WidgetBoardPage />} />
       {/* Analytics Checkpoint C — metrics over existing records, each drillable to its rows. Read-only. */}
@@ -127,6 +135,7 @@ function Router() {
       <Route path="/customers/:accountRef">{(p: { accountRef: string }) => <DashboardRoute><Customers accountRef={p.accountRef} /></DashboardRoute>}</Route>
       <Route path="/contracts/:contractRef">{(p: { contractRef: string }) => <DashboardRoute><Contract contractRef={p.contractRef} /></DashboardRoute>}</Route>
       <Route path="/rate-sheets/:rateSheetRef">{(p: { rateSheetRef: string }) => <DashboardRoute><RateSheet rateSheetRef={p.rateSheetRef} /></DashboardRoute>}</Route>
+      <Route path="/marketplace" component={() => <DashboardRoute><Marketplace /></DashboardRoute>} />
       <Route path="/trip-operations" component={() => <Redirect to="/showcase/trips" />} />
       <Route path="/training-academy" component={() => <DashboardRoute><TrainingAcademy /></DashboardRoute>} />
       <Route path="/404" component={NotFound} />
