@@ -225,24 +225,24 @@ export function enrolmentPlatform(p: ClientPlatform): { platform: EnrolmentPlatf
 // ---------------------------------------------------------------------------
 
 /**
- * Who a session is and which company it acts for, as the SERVER resolved it
- * (`server/_core/actingScope.ts`). A client never sends a company; it receives
- * this and keys everything it stores by it.
+ * Who a session is and which company it acts for: the organization key
+ * (`orgRef`, or `default` for the historical single tenant) and the person, as
+ * the SERVER resolved them (`server/_core/actingScope.ts`). A client never
+ * sends a company; it receives this and keys what it stores by it.
+ *
+ * The one device-side scope vocabulary. `client/src/runtime/contracts.ts`
+ * re-exports it as the scope stamped on each board capture, and compares with
+ * `sameScope` there; the sync engine binds evidence to it at enrolment.
  */
-export type SessionScope = {
-  userRef: string;
-  tenantId: string;
-  derivedFrom: "membership" | "single_tenant_fallback";
-};
+export type CaptureScope = { orgKey: string; userId: number };
 
 /**
  * The namespace a device stores cached records and queued work under. Two
  * users on one tablet, or one user in two companies, never share a namespace,
  * so nothing queued by one can be uploaded under the other.
  */
-export function localNamespace(scope: Pick<SessionScope, "userRef" | "tenantId">): string {
-  const safe = (s: string) => encodeURIComponent(s);
-  return `leaseos:${safe(scope.tenantId)}:${safe(scope.userRef)}`;
+export function localNamespace(scope: CaptureScope): string {
+  return `leaseos:${encodeURIComponent(scope.orgKey)}:${scope.userId}`;
 }
 
 /**
@@ -265,13 +265,13 @@ export type ScopeTransition = "keep" | "switch" | "hold" | "revoked";
 
 /** What the device learned when it asked the server who it is. */
 export type SessionObservation =
-  | { state: "confirmed"; scope: Pick<SessionScope, "userRef" | "tenantId"> }
+  | { state: "confirmed"; scope: CaptureScope }
   | { state: "unconfirmed"; why: "sign_in" | "choose_organization" }
   | { state: "unreachable" }
   | { state: "revoked" };
 
 export function scopeTransition(
-  cached: Pick<SessionScope, "userRef" | "tenantId"> | null,
+  cached: CaptureScope | null,
   current: SessionObservation,
 ): ScopeTransition {
   if (current.state === "revoked") return "revoked";
@@ -294,7 +294,7 @@ export function scopeTransition(
  */
 export function observeSession(ctx: {
   state: "unauthenticated" | "no_membership" | "organization_required" | "no_workspace" | "ready";
-  user: { id: number | string } | null;
+  user: { id: number } | null;
   activeOrganization: { orgRef: string } | null;
 }): SessionObservation {
   switch (ctx.state) {
@@ -306,9 +306,9 @@ export function observeSession(ctx: {
       return { state: "revoked" };
     case "ready":
     case "no_workspace":
-      // A state that claims an organization but carries none is not a confirmation.
-      if (!ctx.user || !ctx.activeOrganization) return { state: "unconfirmed", why: "sign_in" };
-      return { state: "confirmed", scope: { userRef: String(ctx.user.id), tenantId: ctx.activeOrganization.orgRef } };
+      // A state that claims an organization or a person but carries none is not a confirmation.
+      if (!ctx.user || !Number.isInteger(ctx.user.id) || ctx.user.id <= 0 || !ctx.activeOrganization?.orgRef) return { state: "unconfirmed", why: "sign_in" };
+      return { state: "confirmed", scope: { orgKey: ctx.activeOrganization.orgRef, userId: ctx.user.id } };
   }
 }
 

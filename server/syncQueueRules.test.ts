@@ -172,7 +172,7 @@ describe("the sync engine applies the queue rules", () => {
 });
 
 describe("the sync engine sends a queue only under the person and company it was captured for", () => {
-  const as = (userRef: string, tenantId: string) => ({ state: "confirmed" as const, scope: { userRef, tenantId } });
+  const as = (userId: number, orgKey: string) => ({ state: "confirmed" as const, scope: { orgKey, userId } });
 
   function scoped(initial: SessionObservation) {
     let observed: SessionObservation | Error = initial;
@@ -180,23 +180,44 @@ describe("the sync engine sends a queue only under the person and company it was
     return { ...r, set: (o: SessionObservation | Error) => { observed = o; } };
   }
 
-  it("binds the queue to the first confirmed session, and keeps sending under it", async () => {
-    const r = scoped(as("7", "acme"));
+  it("binds the device's evidence to whoever enrols it, before anything is captured", async () => {
+    const r = scoped(as(7, "acme"));
+    await r.engine.enroll();
+    expect(await r.engine.boundScope()).toEqual({ orgKey: "acme", userId: 7 });
+    // Someone else signs in before the first send: the work captured under the enrolment is not theirs.
+    await r.queue(1);
+    r.set(as(8, "acme"));
+    expect(await r.engine.syncOnce()).toMatchObject({ attempted: false, scope: "switch" });
+    expect(r.calls.uploads).toBe(0);
+  });
+
+  it("binds a device enrolled before binding existed at its first confirmed session", async () => {
+    const r = scoped({ state: "unreachable" });
+    await r.engine.enroll();                                   // could not confirm: nothing bound
+    expect(await r.engine.boundScope()).toBeNull();
+    r.set(as(7, "acme"));
+    await r.queue(1);
+    expect(await r.engine.syncOnce()).toMatchObject({ synchronized: 1 });
+    expect(await r.engine.boundScope()).toEqual({ orgKey: "acme", userId: 7 });
+  });
+
+  it("keeps sending under the bound session", async () => {
+    const r = scoped(as(7, "acme"));
     await r.engine.enroll();
     await r.queue(1);
     expect(await r.engine.syncOnce()).toMatchObject({ synchronized: 1 });
-    expect(await r.engine.boundScope()).toEqual({ userRef: "7", tenantId: "acme" });
+    expect(await r.engine.boundScope()).toEqual({ orgKey: "acme", userId: 7 });
     await r.queue(1);
     expect(await r.engine.syncOnce()).toMatchObject({ synchronized: 1 });
   });
 
   it("never sends one person's or company's queue under another sign-in", async () => {
-    const r = scoped(as("7", "acme"));
+    const r = scoped(as(7, "acme"));
     await r.engine.enroll();
     await r.queue(1);
     await r.engine.syncOnce();
     await r.queue(2);
-    for (const other of [as("8", "acme"), as("7", "other-co")]) {
+    for (const other of [as(8, "acme"), as(7, "other-co")]) {
       r.set(other);
       const out = await r.engine.syncOnce({ force: true });
       expect(out).toMatchObject({ attempted: false, scope: "switch" });
@@ -204,8 +225,8 @@ describe("the sync engine sends a queue only under the person and company it was
     }
     expect(r.calls.uploads).toBe(1);
     expect((await r.outbox.status()).counts.queued).toBe(2);
-    expect(await r.engine.boundScope()).toEqual({ userRef: "7", tenantId: "acme" }); // not re-bound
-    r.set(as("7", "acme"));
+    expect(await r.engine.boundScope()).toEqual({ orgKey: "acme", userId: 7 }); // not re-bound
+    r.set(as(7, "acme"));
     expect(await r.engine.syncOnce({ force: true })).toMatchObject({ synchronized: 2 });
   });
 
@@ -225,7 +246,7 @@ describe("the sync engine sends a queue only under the person and company it was
   });
 
   it("stops on withdrawn access and keeps the queue", async () => {
-    const r = scoped(as("7", "acme"));
+    const r = scoped(as(7, "acme"));
     await r.engine.enroll();
     await r.queue(1);
     await r.engine.syncOnce();
@@ -238,8 +259,9 @@ describe("the sync engine sends a queue only under the person and company it was
 
   it("does not ask the server when there is nothing to send", async () => {
     let asked = 0;
-    const { engine } = rig({}, async () => { asked++; return as("7", "acme"); });
-    await engine.enroll();
+    const { engine } = rig({}, async () => { asked++; return as(7, "acme"); });
+    await engine.enroll();                                     // enrolment asks once, to bind
+    asked = 0;
     expect(await engine.syncOnce()).toMatchObject({ reason: "Nothing to sync" });
     expect(asked).toBe(0);
   });

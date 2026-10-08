@@ -33,11 +33,13 @@ import {
   retryDelayMs,
   scopeTransition,
   type SendFailure,
+  type CaptureScope as SharedCaptureScope,
   type SupportedContracts,
 } from "@shared/clientContract";
 import { contractGateDecision, trpcPathsFromUrlPath } from "./_core/clientContractGate";
 import { appRouter } from "./routers";
 import type { SessionContext } from "./_core/workspaceAccess";
+import type { CaptureScope } from "../client/src/runtime/contracts";
 import { readFileSync } from "node:fs";
 
 const withDrain: SupportedContracts = { minMajor: 3, maxMajor: 3, maxMinorOfMaxMajor: 2, drainOnlyMajors: [2] };
@@ -116,15 +118,15 @@ describe("client identity", () => {
 });
 
 describe("company scope", () => {
-  const a = { userRef: "u1", tenantId: "acme" };
+  const a = { orgKey: "acme", userId: 1 };
   it("namespaces by company and user, and escapes the separator", () => {
-    expect(localNamespace(a)).toBe("leaseos:acme:u1");
-    expect(localNamespace({ userRef: "b:c", tenantId: "a" })).not.toBe(localNamespace({ userRef: "c", tenantId: "a:b" }));
+    expect(localNamespace(a)).toBe("leaseos:acme:1");
+    expect(localNamespace({ orgKey: "a:1", userId: 2 })).not.toBe(localNamespace({ orgKey: "a", userId: 12 }));
   });
   it("keeps, switches, holds or revokes — never merges", () => {
     expect(scopeTransition(a, { state: "confirmed", scope: a })).toBe("keep");
-    expect(scopeTransition(a, { state: "confirmed", scope: { ...a, tenantId: "other" } })).toBe("switch");
-    expect(scopeTransition(a, { state: "confirmed", scope: { ...a, userRef: "u2" } })).toBe("switch");
+    expect(scopeTransition(a, { state: "confirmed", scope: { ...a, orgKey: "other" } })).toBe("switch");
+    expect(scopeTransition(a, { state: "confirmed", scope: { ...a, userId: 2 } })).toBe("switch");
     expect(scopeTransition(null, { state: "confirmed", scope: a })).toBe("switch");
     expect(scopeTransition(a, { state: "unreachable" })).toBe("hold");
     expect(scopeTransition(a, { state: "unconfirmed", why: "sign_in" })).toBe("hold");
@@ -136,7 +138,7 @@ describe("company scope", () => {
 describe("observeSession reads the existing session.context handshake", () => {
   const org = { orgRef: "acme" };
   it("maps every session state", () => {
-    expect(observeSession({ state: "ready", user: { id: 7 }, activeOrganization: org })).toEqual({ state: "confirmed", scope: { userRef: "7", tenantId: "acme" } });
+    expect(observeSession({ state: "ready", user: { id: 7 }, activeOrganization: org })).toEqual({ state: "confirmed", scope: { orgKey: "acme", userId: 7 } });
     expect(observeSession({ state: "no_workspace", user: { id: 7 }, activeOrganization: org })).toMatchObject({ state: "confirmed" });
     expect(observeSession({ state: "organization_required", user: { id: 7 }, activeOrganization: null })).toEqual({ state: "unconfirmed", why: "choose_organization" });
     expect(observeSession({ state: "unauthenticated", user: null, activeOrganization: null })).toEqual({ state: "unconfirmed", why: "sign_in" });
@@ -144,6 +146,13 @@ describe("observeSession reads the existing session.context handshake", () => {
   });
   it("does not treat a ready state with no organization as a confirmation", () => {
     expect(observeSession({ state: "ready", user: { id: 7 }, activeOrganization: null }).state).toBe("unconfirmed");
+    expect(observeSession({ state: "ready", user: { id: 0 }, activeOrganization: { orgRef: "acme" } }).state).toBe("unconfirmed");
+  });
+  it("is the same scope type the board queue stamps on its captures", () => {
+    // Type-level: one scope vocabulary on the device. A second shape stops this compiling.
+    const same: CaptureScope = {} as SharedCaptureScope;
+    const back: SharedCaptureScope = same;
+    expect(back).toBeDefined();
   });
   it("accepts what session.context actually returns", () => {
     // Type-level: if the server's SessionContext drifts from what observeSession reads, this stops compiling.

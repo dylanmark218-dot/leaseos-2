@@ -51,8 +51,11 @@ through authentication and permissions.
 
 ### 2. Company scope
 
-The client never sends a company. It receives `SessionScope { userRef, tenantId, derivedFrom }`
-and stores cached records and queued work under `localNamespace(scope)`.
+The client never sends a company. It receives a `CaptureScope { orgKey, userId }`, the server's
+answer, and stores cached records and queued work under `localNamespace(scope)`. There is one scope
+type on the device. It is defined in the shared contract and re-exported by
+`client/src/runtime/contracts.ts`, which stamps it on each board capture and compares it with
+`sameScope`.
 `scopeTransition(cached, current)` decides what happens on sign-in / reconnect:
 
 - `keep` — same user and company.
@@ -69,11 +72,21 @@ second one. `observeSession(context)` maps its states: `ready` / `no_workspace` 
 in; `no_membership` → revoked. A test ties its input type to the server's `SessionContext`, so a
 drift fails to compile.
 
-**Wired into `SyncEngine`** through an optional `session` dependency. Before a pass sends anything,
-it asks. The first confirmed session binds the queue (`boundScope()`); from then on only that
-person, in that company, can hand it over. Any other sign-in gets `scope: "switch"`, and the queue
-waits for its owner. The shell opens a separate store for the new sign-in under `localNamespace`. It
-asks only when something is queued.
+**Two senders, one rule.**
+
+- **Board captures** (`BoardQueue`) carry their own `scope`, stamped when written, and are listed
+  and sent only under it.
+- **Evidence captures** are deliberately unstamped; the device's enrolment scopes them. So
+  `SyncEngine` binds the device to the session that **enrols** it (`boundScope()`). From then on,
+  only that person, in that company, can hand its evidence over. Any other sign-in gets
+  `scope: "switch"`, and the queue waits for its owner while the shell opens a separate store under
+  `localNamespace`. A device enrolled before binding existed is bound by its first confirmed session.
+- The engine takes the session through an optional `session` dependency and asks only when
+  something is queued.
+
+`BoardQueue` uses the same queue rules (`classifySendFailure` → `queueDisposition`). A message
+whose sender's session expired, or whose app is too old, is held and resent with the same mutation
+id. It is not marked refused, and it is not retried forever. Its flush reports `held`.
 
 ### 3. Record versions
 
@@ -135,7 +148,6 @@ visibly instead of retrying forever.
 - **No shell passes `session` yet.** `mountBrowserFallbackRuntime(transport, session)` accepts it,
   but nothing mounts that runtime today. Each installed shell must pass
   `() => observeSession(await session.context())`.
-- **The queue is bound at the first confirmed send, not at capture.** Captures queued on a device
-  that has never confirmed a session go to whoever confirms first. Binding at capture time needs
-  the outbox to know the session, which is a shell concern. Until the shells do that, they should
-  confirm the session before allowing a capture.
+- **A device enrolled before binding existed** is bound by its first confirmed session, so evidence
+  it captured beforehand goes to whoever confirms first. A device enrolled with a session source has
+  no such gap.

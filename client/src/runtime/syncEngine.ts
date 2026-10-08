@@ -20,8 +20,8 @@
  * mark them too.
  */
 
-import { classifySendFailure, queueDisposition, retryDelayMs, scopeTransition, type QueueDisposition, type ScopeTransition, type SessionObservation, type SessionScope } from "@shared/clientContract";
-import { isDirectCapture, type CaptureKind, type Clock, type Connectivity, type FileVault, type Keystore, type LocalCapture, type LocalStore, type Transport } from "./contracts";
+import { classifySendFailure, queueDisposition, retryDelayMs, scopeTransition, type QueueDisposition, type ScopeTransition, type SessionObservation } from "@shared/clientContract";
+import { isDirectCapture, type CaptureKind, type CaptureScope, type Clock, type Connectivity, type FileVault, type Keystore, type LocalCapture, type LocalStore, type Transport } from "./contracts";
 import { canonicalJson, sha256Hex, sha256HexOfString, toBase64 } from "./crypto";
 import { Outbox } from "./outbox";
 
@@ -155,33 +155,41 @@ export class SyncEngine {
     if (latest?.syncState === "syncing") await this.deps.store.putCapture({ ...latest, syncState: "queued", lastError: reason, updatedAt: this.deps.clock.now().toISOString() });
   }
 
-  /** The person and company this device's queue was captured under, once bound. */
-  async boundScope(): Promise<Pick<SessionScope, "userRef" | "tenantId"> | null> {
-    const userRef = await this.deps.store.getMeta("scopeUserRef");
-    const tenantId = await this.deps.store.getMeta("scopeTenantId");
-    return userRef && tenantId ? { userRef, tenantId } : null;
+  /**
+   * The person and company this device's evidence belongs to. Evidence captures carry no per-capture
+   * scope (board captures do — `LocalCapture.scope`); the device's enrolment scopes them, so the
+   * binding is made when the device enrols. A device enrolled before the binding existed is bound by
+   * its first confirmed session instead.
+   */
+  async boundScope(): Promise<CaptureScope | null> {
+    const orgKey = await this.deps.store.getMeta("scopeOrgKey");
+    const userId = Number(await this.deps.store.getMeta("scopeUserId"));
+    return orgKey && Number.isInteger(userId) && userId > 0 ? { orgKey, userId } : null;
+  }
+
+  private async bind(scope: CaptureScope): Promise<void> {
+    await this.deps.store.setMeta("scopeOrgKey", scope.orgKey);
+    await this.deps.store.setMeta("scopeUserId", String(scope.userId));
+  }
+
+  private async observe(): Promise<SessionObservation> {
+    try { return await this.deps.session!(); }
+    catch (e) { return classifySendFailure(e) === "unauthenticated" ? { state: "unconfirmed", why: "sign_in" } : { state: "unreachable" }; }
   }
 
   /**
-   * Null when the pass may send. The first confirmed session binds the queue;
-   * from then on only that person in that company can hand it over. Another
-   * sign-in gets `switch` — the shell opens a separate store for it under
-   * `localNamespace` — and this queue waits for its owner. It is never
-   * re-attributed by sending it under whoever is signed in now.
+   * Null when the pass may send. Only the person and company the device's evidence is bound to can
+   * hand it over. Another sign-in gets `switch` — the shell opens a separate store for it under
+   * `localNamespace` — and this queue waits for its owner. It is never re-attributed by sending it
+   * under whoever is signed in now.
    */
   private async checkScope(): Promise<{ transition: Exclude<ScopeTransition, "keep">; reason: string; next: SyncOutcome["next"] } | null> {
     if (!this.deps.session) return null;
-    let observed: SessionObservation;
-    try { observed = await this.deps.session(); }
-    catch (e) { observed = classifySendFailure(e) === "unauthenticated" ? { state: "unconfirmed", why: "sign_in" } : { state: "unreachable" }; }
+    const observed = await this.observe();
     const bound = await this.boundScope();
     const transition = scopeTransition(bound, observed);
     if (transition === "keep") return null;
-    if (transition === "switch" && !bound && observed.state === "confirmed") {
-      await this.deps.store.setMeta("scopeUserRef", observed.scope.userRef);
-      await this.deps.store.setMeta("scopeTenantId", observed.scope.tenantId);
-      return null;
-    }
+    if (transition === "switch" && !bound && observed.state === "confirmed") { await this.bind(observed.scope); return null; }
     if (transition === "revoked") return { transition, reason: "Your access to this company was withdrawn — captures stay on the device for an administrator and are not sent", next: null };
     if (transition === "switch") return { transition, reason: "These captures were made under another sign-in or company — they wait for that person and are not sent under this one", next: null };
     const why = observed.state === "unconfirmed" ? observed.why : "unreachable";
@@ -199,6 +207,8 @@ export class SyncEngine {
     const r = await this.deps.transport.enroll({ platform: this.deps.platform, publicKeySpkiBase64: await this.deps.keystore.publicKeySpkiBase64(), keystoreAttestation: await this.deps.keystore.attestation(), displayName });
     await this.deps.store.setMeta("deviceRef", r.deviceRef);
     await this.deps.store.setMeta("deviceStatus", r.status);
+    // The person who enrols the device, in the company they enrolled it for, owns its evidence.
+    if (this.deps.session) { const o = await this.observe(); if (o.state === "confirmed") await this.bind(o.scope); }
     return r;
   }
 

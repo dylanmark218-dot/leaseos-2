@@ -19,6 +19,8 @@
  * native binding and is exercised only on a device.
  */
 
+import type { CaptureScope } from "@shared/clientContract";
+
 export type SyncState = "saved_locally" | "queued" | "syncing" | "synchronized" | "failed" | "conflict";
 
 /** What the device knew at the moment of capture. This is historical evidence, not server authorization. */
@@ -91,8 +93,8 @@ export type LocalCapture = {
   scope?: CaptureScope | null;
 };
 
-/** The organization key (`orgRef`, or `default` for the historical single tenant) and the person. */
-export type CaptureScope = { orgKey: string; userId: number };
+/** The organization key (`orgRef`, or `default` for the historical single tenant) and the person. Defined once, in the shared client contract. */
+export type { CaptureScope } from "@shared/clientContract";
 export const sameScope = (a: CaptureScope | null | undefined, b: CaptureScope | null | undefined): boolean =>
   !!a && !!b && a.orgKey === b.orgKey && a.userId === b.userId;
 

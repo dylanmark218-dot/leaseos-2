@@ -43,6 +43,7 @@
  * restart; over the browser fallback's memory store it lasts as long as the page, and the screen says
  * so. This class behaves the same over both, which is what the restart tests exercise.
  */
+import { classifySendFailure, queueDisposition } from "@shared/clientContract";
 import { Outbox } from "./outbox";
 import { isDirectCapture, sameScope, type CaptureScope, type Clock, type Connectivity, type FileVault, type LocalCapture, type LocalStore } from "./contracts";
 
@@ -56,9 +57,6 @@ export interface BoardTransport {
   respond(input: { postRef: string; response: ShiftResponse; note?: string; deviceCreatedAt: Date; deviceId: string; clientMutationId: string }): Promise<{ recorded: boolean; replayed?: boolean }>;
 }
 
-/** Codes a server uses to say no. Anything without one is a transport failure, and is retried. */
-const REFUSALS = new Set(["BAD_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "PRECONDITION_FAILED", "PAYLOAD_TOO_LARGE", "UNPROCESSABLE_CONTENT"]);
-
 /** The tRPC error code on an error, wherever the client put it; null when the server never answered. */
 export function errorCode(e: unknown): string | null {
   const x = e as { data?: { code?: unknown } | null; code?: unknown } | null;
@@ -68,7 +66,11 @@ export function errorCode(e: unknown): string | null {
 
 const ORDER: Record<string, number> = { board_acknowledgement: 0, board_message: 1, shift_response: 2 };
 
-export type FlushOutcome = { attempted: boolean; reason: string; sent: number; requeued: number; failed: number; conflicts: number };
+export type FlushOutcome = {
+  attempted: boolean; reason: string; sent: number; requeued: number; failed: number; conflicts: number;
+  /** Set when the flush stopped because the person must sign in again, or the app must update. */
+  held?: "reauth" | "upgrade";
+};
 export type HydrateOutcome = { restored: number; interrupted: number; refused: number };
 
 /** What a capture found mid-send after a restart is told. */
@@ -229,20 +231,27 @@ export class BoardQueue {
         await this.outbox.markSynchronized(c.localId);
         out.sent++;
       } catch (e) {
+        // HS5 — one set of queue rules for every sender (shared/clientContract.ts).
         const code = errorCode(e);
         const message = scrub((e as Error)?.message ?? String(e), c);
-        if (code === "CONFLICT") { await this.outbox.markConflict(c.localId, message); out.conflicts++; }
-        else if (code && REFUSALS.has(code)) { await this.outbox.markFailed(c.localId, `${code}: ${message}`); out.failed++; }
+        const disposition = queueDisposition(classifySendFailure(e));
+        if (disposition === "needs_person") { await this.outbox.markConflict(c.localId, message); out.conflicts++; }
+        else if (disposition === "failed") { await this.outbox.markFailed(c.localId, code ? `${code}: ${message}` : message); out.failed++; }
         else {
-          // No answer: the connection dropped, or the server faulted. Retried with the same id.
+          // No answer (the connection dropped, the server faulted or was busy), or nothing can be sent
+          // until the person signs in again or the app updates. Not refused: kept, and resent with the
+          // same id. A message is not failed because its sender's token expired.
           await this.outbox.requeue(c.localId, message);
           out.requeued++;
-          // The link is down; the rest would fail the same way and each would count an attempt.
+          if (disposition === "reauth") out.held = "reauth";
+          if (disposition === "upgrade") out.held = "upgrade";
+          // The rest would fail the same way and each would count an attempt.
           break;
         }
       }
     }
-    out.reason = `${out.sent} sent${out.requeued ? `, ${out.requeued} waiting for a connection` : ""}${out.failed ? `, ${out.failed} refused and kept` : ""}${out.conflicts ? `, ${out.conflicts} need attention` : ""}`;
+    const waitingFor = out.held === "reauth" ? "you to sign in again" : out.held === "upgrade" ? "the app to update" : "a connection";
+    out.reason = `${out.sent} sent${out.requeued ? `, ${out.requeued} waiting for ${waitingFor}` : ""}${out.failed ? `, ${out.failed} refused and kept` : ""}${out.conflicts ? `, ${out.conflicts} need attention` : ""}`;
     return out;
   }
 

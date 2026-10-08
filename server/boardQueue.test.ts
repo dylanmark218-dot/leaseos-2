@@ -156,6 +156,36 @@ describe("a refusal is kept, not dropped", () => {
     expect((await r.queue.list())[0]!.syncState).toBe("conflict");
   });
 
+  // HS5 — the board follows the same queue rules as evidence (shared/clientContract.ts).
+  it("holds a message whose sender must sign in again, rather than refusing it", async () => {
+    const r = await rig();
+    await r.queue.acknowledge({ messageRef: "MSG-STOP-WORK" });
+    await r.queue.message({ channelRef: "CH-1", body: "on site" });
+    r.server.failNext(trpcError("UNAUTHORIZED", "Please login (10001)"));
+    const out = await r.queue.flush();
+    expect(out).toMatchObject({ sent: 0, requeued: 1, failed: 0, held: "reauth" });
+    expect(out.reason).toMatch(/waiting for you to sign in again/);
+    expect((await r.queue.list()).map(c => c.syncState).sort()).toEqual(["queued", "queued"]);
+    expect(r.server.calls).toHaveLength(1);                   // stopped: the rest would be refused the same way
+    // Signed in again: the same records go, with the same mutation ids.
+    expect(await r.queue.flush()).toMatchObject({ sent: 2, failed: 0 });
+  });
+
+  it("holds the queue for an app update on 426, rather than retrying it forever", async () => {
+    const r = await rig();
+    await r.queue.message({ channelRef: "CH-1", body: "x" });
+    r.server.failNext(Object.assign(new Error("Upgrade Required"), { name: "TRPCClientError", data: null, meta: { response: { status: 426 } } }));
+    expect(await r.queue.flush()).toMatchObject({ requeued: 1, failed: 0, held: "upgrade" });
+    expect((await r.queue.list())[0]!.syncState).toBe("queued");
+  });
+
+  it("keeps a message a busy server could not take, and refuses nothing", async () => {
+    const r = await rig();
+    await r.queue.message({ channelRef: "CH-1", body: "x" });
+    r.server.failNext(trpcError("TOO_MANY_REQUESTS", "slow down"));
+    expect(await r.queue.flush()).toMatchObject({ requeued: 1, failed: 0 });
+  });
+
   it("reads the code wherever the client put it, and none from a transport failure", () => {
     expect(errorCode(trpcError("NOT_FOUND", "x"))).toBe("NOT_FOUND");
     expect(errorCode({ code: "CONFLICT" })).toBe("CONFLICT");
