@@ -134,6 +134,10 @@ log with before/after.
 
 ## 6. A defect the package's own rules forbid, already in production
 
+> **Fixed (interim rule) — see `LISO_00_ARCHITECTURE_LOCK.md` §7.** Name lookup is now confined to the client's
+> organization and resolves only on exactly one match; two or more is refused as ambiguous. LISO-01 removes name
+> resolution entirely.
+
 The legacy inbound ELD feed matches the driver **by name**, globally, first row:
 `eq(operators.name, String(p.operatorRef))).limit(1)` (`server/integrationRouter.ts:286`), and writes a
 `dutyRecords` row. Package §14 ("fuzzy matching … must not silently establish a regulated identity

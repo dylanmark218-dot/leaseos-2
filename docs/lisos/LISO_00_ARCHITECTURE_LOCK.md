@@ -121,17 +121,26 @@ Each checkpoint: survey first, additive migrations numbered from a fresh claim s
 collision register in the same commit, one authoritative gate on a clean database, no PR or merge without the
 owner.
 
-## 7. LISO-01 decisions needed before code
+## 7. Decisions recorded (owner, LISO-00 sign-off)
 
-1. **Breaking change for integrations.** Today an integration client can send a driver name as `operatorRef`.
-   After LISO-01 that event is quarantined until the client sends a confirmed identifier. Acceptable, or should
-   a name create a *proposed* link (never a resolution) during a transition period?
-2. **Who confirms identity links** — dispatch, safety, management, or a new permission?
-3. **Evidence `orgRef` backfill.** Existing evidence is scoped through its job or capturer. LISO-01 adds the
-   column nullable and writes it going forward; backfilling history is a separate reviewed step (no blind
-   backfill). Agreed?
-4. Still open from the survey: tax-rule verifiers and sources, recording returns as filed, external reviewer
-   access, payroll remittances/T4 scope.
+**Defect first, as a bug fix.** The legacy `eld_duty_status` feed resolved a driver by `operators.name` with
+`limit(1)`: the first row the database returned won, and an org check after the match only rejected
+cross-company hits — duplicate names inside one organization still resolved silently to an arbitrary driver.
+Fixed ahead of LISO-01 (it does not wait on any decision below): the name is looked up only among the client
+organization's operators, and resolves only when exactly one carries it; two or more is refused as ambiguous,
+attributed to nobody, and kept as a rejected inbound event. This is the interim rule. LISO-01 removes name
+resolution entirely.
+
+| # | Decision | Recorded |
+|---|---|---|
+| 1 | Name-only integrations | **No transition mode in code.** Integration senders are notified now that name-only feeds stop resolving; the day LISO-01 lands, the lock's rule is enforced (a name may only propose; zero or many → quarantine). The transition is advance notice, not weaker code. |
+| 2 | Who confirms identity links | **A new dedicated permission** (working name `identity.link.confirm`), granted to safety roles by default. Not dispatch (time pressure invites rubber-stamping — the failure mode being fixed); not management (bottleneck). Sensitive (fail-closed audit). |
+| 3 | `orgRef` on existing evidence | **Going forward only; no blind backfill** of a security-boundary field. Follow-up, not blocking: how org-scoped queries treat existing org-less evidence (exclude vs flag). |
+| 4 | Order | Defect fix → LISO-01. Tax/commercial reviewability is larger and does not conflict with LISO-01. |
+| 5 | Tax-rule sources | Named people to be supplied by the owner. Sources: CRA (GST/HST, CCA classes), provincial finance ministries (PST), IFTA Inc. quarterly tables (fuel tax rates). Two-person verification. |
+| 6 | Filed returns | **Recorded**, with the filing confirmation number; a return without one is an incomplete record. |
+| 7 | External reviewers | **Released files first** (the hashed, two-person release model). Scoped external access is a new auth domain; revisit only if a regulator requires direct access. |
+| 8 | Payroll remittances / T4 | **Separate piece of work**, outside the ELD/auditor scope. |
 
 ## 8. Scope note
 
