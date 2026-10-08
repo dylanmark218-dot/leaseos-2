@@ -122,13 +122,19 @@ describe("the real tree", () => {
     // slot is empty: 0210–0212 were the driver portfolio's claim and landed with #16.
     expect(files).toContain("0213_runtime_instances.sql");
     expect(files.filter(f => f.startsWith("0213_"))).toEqual(["0213_runtime_instances.sql"]);
-    // AIL-1A's assistant tenancy (written as 0185, then 0210, then 0245) and AIL-1B's organization knowledge (written
-    // as 0214, then 0246) took 0247 and 0248 on merging main d70ec1b on 2026-10-08: main had taken 0245 (the Client
-    // Services Portal, above), another open branch holds 0245-0246, and nothing anywhere held 0247 or above. The
-    // register records the scan.
-    expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0247_assistant_proposal_tenancy.sql"]);
-    expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0248_organization_knowledge_entries.sql"]);
-    expect(headSlot(files)).toBe("0248");
+    // Document Control G (manual) holds 0244, the disposal record's verification columns: claimed when main's head was
+    // 0241 and 0242–0243 were the fleet branches'; the Client Services Portal then moved to 0245 because this branch held
+    // 0244, so 0244 sits below the head and applies by name. It asserts only what it owns.
+    expect(files).toContain("0244_disposal_ticket_verification.sql");
+    expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
+    // AIL-1A's assistant tenancy (written as 0185, then 0210, 0245 and 0247) and AIL-1B's organization knowledge (written
+    // as 0214, then 0246 and 0248) took 0249 and 0250 on merging main 73410b0 on 2026-10-08. main took 0245 (the Client
+    // Services Portal, above); open branches hold 0245-0246 (sign & attest) and 0247 (billing, #152); 0248 is another
+    // checkpoint's planned number. A scan of every branch and PR head found nothing at or above 0248. The register
+    // records the scans.
+    expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0249_assistant_proposal_tenancy.sql"]);
+    expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0250_organization_knowledge_entries.sql"]);
+    expect(headSlot(files)).toBe("0250");
   });
 
   it("keeps the reserved slots empty", () => {

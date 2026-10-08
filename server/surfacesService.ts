@@ -55,7 +55,7 @@ export const purchaseRequestInScope = (scope: TenantScope) => ownedBy(scope, [ow
   [purchaseAuthorizations.unitId, ownerOf.unit(purchaseAuthorizations.unitId)],
   [purchaseAuthorizations.jobId, ownerOf.job(purchaseAuthorizations.jobId)],
 ]);
-/** A pending question is its proposal's (0247 proved owner). A question on an unresolved proposal is nobody's. */
+/** A pending question is its proposal's (0249 proved owner). A question on an unresolved proposal is nobody's. */
 export const questionInScope = (scope: TenantScope) => ownedBy(scope, [ownerOf.proposal(assistantQuestions.proposalId)]);
 /**
  * A sync conflict is the device's that uploaded it (stamped at enrolment); the package it came in, if

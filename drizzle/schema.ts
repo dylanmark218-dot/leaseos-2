@@ -1129,6 +1129,10 @@ export const disposalTickets = mysqlTable("disposalTickets", {
     .notNull(),
   evidenceRefs: text("evidenceRefs"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  // 0244 (DC-G) — the verifier's act: who checked this record against the facility's paper, and when.
+  verifiedByUserId: int("verifiedByUserId"),
+  verifiedAt: timestamp("verifiedAt"),
+  verificationNote: varchar("verificationNote", { length: 400 }),
 });
 
 // Several loads can roll into one facility batch — the system must never
@@ -2288,7 +2292,7 @@ export const assistantProposals = mysqlTable("assistantProposals", {
   operatorId: int("operatorId"),
   createdByUserId: int("createdByUserId"),
   /**
-   * AIL-1A (0247) — the organization this proposal belongs to, stamped at draft time from the
+   * AIL-1A (0249) — the organization this proposal belongs to, stamped at draft time from the
    * server's acting scope and never from input. NULL only together with `legacy_unresolved` (a CHECK
    * enforces it): a legacy row nobody could prove the owner of, visible to nobody. NULL never means
    * global; there is no global proposal.
@@ -7760,7 +7764,7 @@ export const retrievalMeasurements = mysqlTable("retrievalMeasurements", {
 export type RetrievalMeasurementRow = typeof retrievalMeasurements.$inferSelect;
 
 /**
- * 0248 — AIL-1B: company intelligence as governed organization records (R-1, R-2). One organization
+ * 0250 — AIL-1B: company intelligence as governed organization records (R-1, R-2). One organization
  * per row (never NULL, never GLOBAL); proposed by a person, effective only once a different person
  * approves; provenance from a person's statement, a correction made on a committed record, or the
  * organization's own company document — never a raw assistant conversation. Superseded or retired,

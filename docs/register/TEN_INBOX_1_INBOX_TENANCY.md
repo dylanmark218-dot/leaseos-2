@@ -76,6 +76,11 @@ Its work reaches its own people and no organization's. Before this checkpoint, t
   - An account or book that doesn't exist gets no alert.
   - The portal lists, counts and acknowledges only alerts stamped with that owner. An alert carrying
     the identity's role string but another organization's stamp is invisible to it.
+  - No caller supplies the owner. `main`'s Client Services Portal (0245, #103) added two callers that
+    passed the acting scope's `tenantId` (tracking link created, document ready). On merging `main`
+    (2026-10-08) those arguments were dropped and the book decides, as above. `main`'s own
+    `customerEvents.db.test.ts` still expects those alerts under the organization that owns the
+    account's book.
 - **Writers refuse rather than guess:**
   - the requirement licence task needs its revision's `orgRef` (the `"default"` fallback was
     unreachable, and is now a refusal);
