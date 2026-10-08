@@ -129,6 +129,16 @@ export const SECRETARY_TOOLS: readonly ToolDefinition[] = [
       "aloud; it cannot write new safety content, because there is no tool that writes any.",
     requiresIdempotencyKey: false,
   },
+  {
+    key: "read.sourceProfile",
+    category: "read",
+    procedure: "sourceProfile.get",
+    description:
+      "One client source's profile (Integration Checkpoint 2): what the client said, what a machine suggested and what " +
+      "a second person verified, each labelled as such. There is no tool that records or verifies a fact, so the " +
+      "Secretary can say what is known and what is missing, never make a UN number, class or SDS true.",
+    requiresIdempotencyKey: false,
+  },
 
   /* --- propose (all land pending, each pinned to one form) ------------- */
   {
@@ -197,6 +207,7 @@ export const PROPOSE_TOOLS_NOT_POSSIBLE_YET: readonly { tool: string; needs: str
   { tool: "propose.dutyEvent", needs: "a duty_event form in FORMS; hours by voice are a proposal into the HOS engine, never the legal log" },
   { tool: "propose.workOrder", needs: "a work_order form in FORMS" },
   { tool: "propose.billingLine", needs: "a billing_line form in FORMS" },
+  { tool: "propose.sourceProfileFact", needs: "a source_profile_fact form in FORMS; a value read from a document lands through sourceProfile.factRecord as machine_extracted, with the document, and only a second person's factReview verifies it" },
 ];
 
 export class ToolNotAllowed extends Error {}

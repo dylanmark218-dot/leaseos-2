@@ -1,4 +1,4 @@
-# Data permission requests — 511 Alberta, AER ST107, Saskatchewan IRIS / Manitoba Petroleum Branch, Saskatchewan Highway Hotline, the other 511s, and the Ontario 511 logo
+# Data permission requests — 511 Alberta, AER ST107 and Directives 047/058, Saskatchewan IRIS / Manitoba Petroleum Branch, Saskatchewan Highway Hotline, the other 511s, the Ontario 511 logo, and two alberta.ca pages
 
 **Purpose.** Three of the eleven P6 items are blocked on a written answer from a data authority:
 P6.3 (511 Alberta), P6.8 (AER ST107), P6.9 (Saskatchewan IRIS and Manitoba Petroleum Branch). These
@@ -62,13 +62,34 @@ cannot store is silence.
 
 ---
 
-## 2 — Alberta Energy Regulator, ST107
+## 2 — Alberta Energy Regulator: ST107, and Directives 047 and 058
 
-**To:** Alberta Energy Regulator — data and information services
-**Re:** Mirroring ST107 (well and facility licence status) in a commercial product
-**Source record:** not yet seeded · currently the directory stores the WM approval number and links out
+**To:** Alberta Energy Regulator — Integrated Communications, **media@aer.ca** (Suite 1000, 250 – 5
+Street SW, Calgary, Alberta T2P 0R4; 403-297-8311). This is the contact the AER Copyright and Disclaimer
+(aer.ca/node/2584) names for permission to reproduce AER material for commercial purposes.
+**Re:** Mirroring ST107 (AER Approved Oilfield Waste Management Facilities), and quoting the text of
+Directives 047 and 058, in a commercial product
+**Source records:** `aer_st107` in `externalDataSources` (imports; not yet seeded — the directory stores
+the WM approval number and links out). `aer-directive-047`, `aer-directive-058` and `aer-st107` in the
+knowledge registry (`sourceGate.ts`), assessed 2026-10-08 as linking and metadata only.
 
-> Subject: Written permission request — mirroring ST107 data in a commercial operations platform
+Notes for the sender (revised 2026-10-08):
+
+- **One letter for everything AER.** The ST107 data ask and the directive-text ask rest on the same
+  clause and go to the same office. Two letters would invite two reviews and two chances to stall.
+- **ST107 is AER's list of Approved Oilfield Waste Management Facilities** (first- and third-party
+  receivers). The earlier "Re" line called it "well and facility licence status". The body was already
+  about facility approvals; only the label was wrong. `externalSourceSeeds.ts` carries the same wrong
+  label ("AER ST107 — Well and Facility Licence Status") and should be corrected separately.
+- **The AER terms apply to everything on aer.ca, ST107 included.** The operative clause: *"Reproduction
+  of multiple copies of materials on this site, in whole or in part, for the purposes of commercial
+  redistribution is prohibited except with prior written permission of the AER."* Non-commercial and
+  educational reproduction is free. The letter quotes the clause, so it is plain we have read it.
+- **Part B is new.** It covers the directives' text, which the Intelligence Engine would store and
+  quote. Each use is a separate row, so a "yes to quoting, no to storing" answer is recordable as
+  exactly that.
+
+> Subject: Written permission request — ST107 data, and Directive 047 and 058 text, in a commercial operations platform
 >
 > Hello,
 >
@@ -80,7 +101,12 @@ cannot store is silence.
 > nobody relies on a copy of your record that may have gone stale. That is safe and it is slow: a
 > driver at a lease with no signal cannot follow a link.
 >
-> We would like written confirmation of which of the following are permitted.
+> We have read the AER Copyright and Disclaimer. It permits non-commercial reproduction and requires
+> prior written permission for "reproduction … for the purposes of commercial redistribution". Because
+> LeaseOS is a paid product, we are asking for that permission. We would like written confirmation of
+> which of the following are permitted.
+>
+> **A. ST107 — AER Approved Oilfield Waste Management Facilities**
 >
 > | # | Use | Permitted? |
 > |---|---|---|
@@ -94,11 +120,28 @@ cannot store is silence.
 > record is what the regulator's data said **on the day**, not what it says now. We would keep those
 > extracts as evidence rather than presenting them as current.
 >
-> We are not asking to republish ST107, to offer it as a dataset, or to present our copy as
-> authoritative. Anything we display would be attributed to AER and marked with the extract date, and
-> our product would continue to direct anyone needing the authoritative status to AER.
+> **B. The text of Directive 047 (Waste Reporting Requirements for Oilfield Waste Management
+> Facilities) and Directive 058 (Oilfield Waste Management Requirements for the Upstream Petroleum
+> Industry)**
 >
-> If mirroring is not permitted, please say so and we will keep the link-out approach.
+> Carriers' staff ask us practical questions these directives answer. We would like to answer by
+> quoting the directive itself, rather than paraphrasing it.
+>
+> | # | Use | Permitted? |
+> |---|---|---|
+> | 6 | Retrieve the directive pages and documents from aer.ca on a schedule, with an identified crawler that respects robots.txt, to notice when a new edition is released | |
+> | 7 | Store their text on our own servers | |
+> | 8 | Answer a customer's question by quoting the relevant section verbatim, with the directive number, edition, release and effective dates, and a link to the AER page | |
+> | 9 | Show those quoted passages to our commercial customers inside our product | |
+>
+> We are not asking to republish ST107 or either directive, to offer any of them as a dataset or
+> document, or to present our copy as authoritative or as an official version. We will not modify
+> quoted text, will not use it to train machine-learning models, and will not use the AER logo.
+> Anything we display would be attributed to AER and marked with its extract date or edition, and our
+> product would continue to direct anyone needing the authoritative version to AER.
+>
+> If mirroring or quoting is not permitted, please say so. We will keep linking to AER, and our system
+> will record the answer rather than leave the question open.
 >
 > With thanks,
 > [name, title, company, contact]
@@ -329,6 +372,71 @@ not resolve that conflict by assumption.
 
 ---
 
+## 8 — Government of Alberta: two alberta.ca carrier guidance pages
+
+**To:** Government of Alberta — Alberta Communications and Public Engagement. Submit online through the
+alberta.ca general inquiries form, choosing **"Copyright permission"** from the topics list, or by mail
+to: Alberta Communications and Public Engagement, Attn: Director, Alberta.ca, 10th Floor, 108 Street
+Building, 9942 108 Street, Edmonton, Alberta T5K 2J5. This is the contact the alberta.ca *Disclaimer
+and copyright* page names.
+**Re:** Quoting the text of two alberta.ca guidance pages in a commercial product
+**Source records:** `ab-tec-commercial-carriers` and `ab-tec-carrier-requirements` in the knowledge
+registry (`sourceGate.ts`), assessed 2026-10-08 as linking and metadata only.
+
+Notes for the sender:
+
+- **This is separate from letter 1 (511 Alberta).** Letter 1 asks the 511 programme about the 511 API
+  and its data. This letter asks the office that grants copyright permission for alberta.ca about the
+  text of two pages. Keep them apart: an answer from the wrong office settles neither.
+- **The King's Printer permission for statutes and regulations does not cover these pages.** They are
+  guidance, not enactments.
+- **The operative clause**, which the letter quotes: *"This website (and materials on it) may not be
+  copied and/or distributed for commercial purposes without prior written permission from
+  Communications and Public Engagement."* Non-commercial reproduction is free.
+- **The letter also asks** whether the same requirements are published under the **Open Government
+  Licence – Alberta**. If they are, that licence may answer the question faster than a permission.
+
+> Subject: Copyright permission request — quoting two alberta.ca commercial carrier pages in a commercial product
+>
+> Hello,
+>
+> We operate LeaseOS, a commercial-vehicle operations platform used by trucking and oilfield carriers
+> working in Alberta. Carriers' staff ask us practical questions about their obligations, and two
+> alberta.ca pages answer many of them:
+>
+> - Commercial carriers — https://www.alberta.ca/commercial-carriers
+> - Commercial carrier requirements in Alberta — https://www.alberta.ca/commercial-carrier-requirements-alberta
+>
+> We have read the alberta.ca Disclaimer and copyright terms. They permit non-commercial reproduction,
+> and say the site's materials "may not be copied and/or distributed for commercial purposes without
+> prior written permission from Communications and Public Engagement". LeaseOS is a paid product, so we
+> would like written confirmation of which of the following are permitted.
+>
+> | # | Use | Permitted? |
+> |---|---|---|
+> | 1 | Retrieve the two pages on a schedule, with an identified crawler that respects robots.txt, so we notice when the requirements change | |
+> | 2 | Store their text on our own servers | |
+> | 3 | Answer a customer's question by quoting the relevant passage verbatim, with the page title, the date we retrieved it, and a link to the page | |
+> | 4 | Show those quoted passages to our commercial customers inside our product | |
+>
+> We will not republish the pages, modify the quoted text, present it as an official version, or
+> suggest it is made in affiliation with or endorsed by the Government of Alberta. We will not use
+> Government of Alberta trademarks or official marks, and we will not use the text to train
+> machine-learning models. Wherever the text appears we will identify the Government of Alberta as the
+> source. Unless you direct otherwise, that would read: "Source: Government of Alberta, alberta.ca,
+> [page title], retrieved [date] — not an official version", with a link to the page.
+>
+> If these pages, or a publication covering the same requirements, are available under the Open
+> Government Licence – Alberta, please point us to it and we will work from that instead.
+>
+> A written answer either way would help us greatly. Our system will not use a source whose
+> permissions are unrecorded, so a documented decline is as useful to us as a permission.
+>
+> With thanks,
+> [name, title, company, contact]
+
+---
+
 ## Recording the answers
 
 Whatever comes back — grant, partial grant, decline, or a pointer to a different licence tier — is
@@ -347,3 +455,17 @@ that cannot be stored is silence, which is why these letters ask for a no as exp
 
 **Silence is not consent.** If an authority does not reply, the source stays `unknown` and the gate
 stays shut. No amount of elapsed time converts an unanswered question into a permission.
+
+**Two registries, and an AER answer goes in both.** `externalDataSources` governs imports (letters
+1–7). The knowledge registry, `server/_core/knowledge/sourceGate.ts` mirrored to `knowledgeSources`,
+governs the Intelligence Engine's stored text and the assistant's quotations (letters 2B and 8). A
+permission recorded in the wrong one leaves the real gate shut while it reads as open (v23.11). An AER
+reply to letter 2 must be recorded against **both** `aer_st107` (the import) and `aer-st107` (the
+corpus): they are different keys, in different gates, for the same publication.
+
+In the knowledge registry, a grant replaces the source's record with the output of
+`authorizeCommercialUse`. The record is scoped to **exactly** the rows answered yes, with the reply's
+stored document id as `permission_document_id`. Any condition the reply sets goes into `obligations`,
+as SI/97-5's two conditions are on the federal HOS regulation (`CA_SOR_2005_313`). Then
+`scripts/knowledge-ingest.ts --as <userId> --seed` mirrors it to `knowledgeSources`. A decline stays
+`blocked_pending_written_permission`, with the decline quoted in `reasons`.

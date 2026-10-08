@@ -42,6 +42,7 @@ import { Building2,
   Timer,
   GraduationCap,
   Store,
+  Cylinder,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -60,6 +61,7 @@ const menuItems = [
   { icon: CloudOff, label: "Offline vault", path: "/offline-vault" },
   { icon: DollarSign, label: "Billing & unit safety", path: "/billing-safety" },
   { icon: Building2, label: "Customers", path: "/customers" },
+  { icon: Cylinder, label: "Source profiles", path: "/source-profiles" },
   { icon: DollarSign, label: "Billing", path: "/billing" },
   { icon: DollarSign, label: "Receivables", path: "/receivables" },
   { icon: Navigation, label: "Route safety", path: "/route-safety" },

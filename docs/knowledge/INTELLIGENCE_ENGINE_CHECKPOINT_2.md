@@ -8,6 +8,22 @@ All six seed sources are still unassessed. Running the pipeline today refuses ev
 
 Builds on [Checkpoint 1](INTELLIGENCE_ENGINE_CHECKPOINT_1.md).
 
+> **Update 2026-10-08: the six seeds are assessed** (`server/_core/knowledge/sourceGate.ts`).
+>
+> - **Federal HOS regulation** (`CA_SOR_2005_313`): authorized under the Reproduction of Federal Law
+>   Order, SI/97-5, for linking, metadata, storing text, and commercial redisplay. Model training is
+>   explicitly excluded. The Order's two conditions are enforced as obligations:
+>   - Every passage the assistant quotes from it carries an unofficial-version notice, and the page
+>     renders that notice with the quote.
+>   - Accuracy is held by the person-verification rule in `promotionLedger`.
+> - **The two Alberta pages and three AER items**: linking and metadata only, pending written
+>   permission. They are fetched and fingerprinted for change detection, but no text or bytes are
+>   kept.
+>
+> The permission requests are drafted (not sent) in `docs/P6_DATA_PERMISSION_REQUESTS.md`, letters
+> 2 and 8. Some statements below that say every seed is refused describe the state before this
+> update.
+
 ---
 
 ## 1. What a run does

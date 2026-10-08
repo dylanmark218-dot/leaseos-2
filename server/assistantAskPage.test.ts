@@ -37,6 +37,18 @@ describe("what it refuses to soften", () => {
     expect(caveat).toBeLessThan(headline);
   });
 
+  it("shows a passage's licence notice with the passage, never in a separate place", () => {
+    // SI/97-5 permits showing federal text only if it is not presented as official; the notice is
+    // that condition, so it renders inside the same figure as the quote it qualifies.
+    const quote = page.indexOf("{passage.text}</blockquote>");
+    const end = page.indexOf("</figure>", quote);
+    const figure = page.slice(quote, end);
+    expect(quote).toBeGreaterThan(-1);
+    // Rendered, not merely referenced: the notice's text is an element's content in the figure,
+    // under a guard on the notice itself and nothing else.
+    expect(figure).toMatch(/\{passage\.reproductionNotice && \(\s*<p\b[^>]*>\{passage\.reproductionNotice\}<\/p>/);
+  });
+
   it("names the retrieval quality and the probe count", () => {
     expect(page).toContain("answer.retrievalQuality");
     expect(page).toContain("answer.probesOnFile");
