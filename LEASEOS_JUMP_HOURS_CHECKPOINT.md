@@ -34,7 +34,7 @@
 | 6 | `pnpm test` (full `vitest run`, serial) | **Incomplete.** It was stopped by the 10-minute background limit before the summary printed. See "Test results" |
 | 7 | `pnpm exec vitest run server/_core/eldDutyDay.test.ts server/fieldroute.test.ts server/canadianTransportProviders.test.ts` | 3 files failed: **18 failed / 52 passed (70)**. Details below |
 | 8 | `pnpm exec tsx <scratch probe>` calling `applyIncrement` | Confirmed `applyIncrement(0, 500, "up")` returns `-0` (audit §2.3 item 9) |
-| 9 | `pnpm exec vitest run --reporter=json` (full suite, 2 h limit) | See "Full-suite rerun" below |
+| 9 | `pnpm exec vitest run --reporter=json` (full suite, 2 h limit) | **Completed.** 6,666 passed / 65 failed / 2,416 skipped. See "Full-suite rerun" below |
 
 **Not run:**
 - `pnpm build`
@@ -68,7 +68,31 @@ These are recorded as **pre-existing baseline failures in this environment**. JH
 
 ### Full-suite rerun (command 9)
 
-_Pending at time of first commit; updated below when it completes._
+**Completed.** Run window 2026-10-08 22:06:48Z → 22:20:20Z (about 13.5 min, serial). Vitest exit code 1.
+
+| Measure | Count |
+|---|---|
+| Test files | 584 (537 without failures, of which 115 skipped entirely; **47** with failures) |
+| Tests | 9,155 total: **6,666 passed**, **65 failed**, 2,416 skipped, 8 todo |
+
+**Failures by category:**
+
+- **43 `.db.test.ts` files: 43 failures, every one the "runs against a real database" precondition.** This is expected with no `DATABASE_URL`. No other DB-suite assertion failed; the rest were skipped.
+- **4 non-DB files: 22 failures.**
+
+| File | Failed / total | Cause |
+|---|---|---|
+| `server/fieldroute.test.ts` | 14 / 15 | `UNAUTHORIZED: No authenticated user`. Not diagnosed |
+| `server/transportDateContract.test.ts` | 4 / 17 | tz database: asserts "tz 2026c or later (British Columbia's permanent UTC−7)"; the runtime has 2025b |
+| `server/_core/eldDutyDay.test.ts` | 3 / 23 | tz database: 2026c expected, 2025b present |
+| `server/canadianTransportProviders.test.ts` | 1 / 32 | tz database (November-2026 offset) |
+
+Total: 43 + 14 + 4 + 3 + 1 = **65**, which matches the reported failed count.
+
+**Conclusion:**
+- 21 of the 22 non-DB failures (`transportDateContract`, `eldDutyDay`, `canadianTransportProviders`) trace to running Node 22.22.0 / tz 2025b instead of the pinned `.nvmrc` 22.23.3 / tz 2026c. They should be re-checked on the pinned runtime.
+- `fieldroute.test.ts` remains an open, undiagnosed baseline failure in this environment.
+- JH-0 introduced none of these, because no code was changed.
 
 ---
 
