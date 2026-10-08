@@ -27,6 +27,7 @@ import DisposalDirectory from "./pages/DisposalDirectory";
 import DisposalFinder from "./pages/DisposalFinder";
 import CommercialOffice from "./pages/CommercialOffice";
 import Customers from "./pages/Customers";
+import SourceProfiles from "./pages/SourceProfiles";
 import Contract from "./pages/Contract";
 import RateSheet from "./pages/RateSheet";
 import Marketplace from "./pages/Marketplace";
@@ -146,6 +147,9 @@ function Router() {
       />
       <Route path="/customers" component={() => <DashboardRoute><Customers /></DashboardRoute>} />
       <Route path="/customers/:accountRef">{(p: { accountRef: string }) => <DashboardRoute><Customers accountRef={p.accountRef} /></DashboardRoute>}</Route>
+      {/* Integration Checkpoint 2 — the client → site → tank/source profile (real data, sourceProfile.*). */}
+      {/* One route for the list and a selected source, so choosing a source keeps the page (and its customer filter) mounted. */}
+      <Route path="/source-profiles/:profileRef?">{(p: { profileRef?: string }) => <DashboardRoute><SourceProfiles profileRef={p.profileRef} /></DashboardRoute>}</Route>
       <Route path="/contracts/:contractRef">{(p: { contractRef: string }) => <DashboardRoute><Contract contractRef={p.contractRef} /></DashboardRoute>}</Route>
       <Route path="/rate-sheets/:rateSheetRef">{(p: { rateSheetRef: string }) => <DashboardRoute><RateSheet rateSheetRef={p.rateSheetRef} /></DashboardRoute>}</Route>
       <Route path="/marketplace" component={() => <DashboardRoute><Marketplace /></DashboardRoute>} />

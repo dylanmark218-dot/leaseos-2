@@ -398,6 +398,10 @@ export type Permission =
   // billing lifecycle. Managing a link, releasing a document and moving a ticket's billing state
   // each change what a customer may see or owe, and each fails closed without its audit row.
   | "client_services.read" | "client_services.link.manage" | "client_services.document.release" | "client_services.ticket.manage"
+  // Integration Checkpoint 2 (0250) — the client → site → tank/source profile. Reading and recording what the client,
+  // a machine or staff said is office work; verifying a fact makes it what dispatch and the driver are told, so it is a
+  // second person's act (never the recorder's), held by the roles that already verify locations and facilities, and sensitive.
+  | "source_profile.read" | "source_profile.write" | "source_profile.verify"
   // 0212 — Driver Portfolio. The `_own` three are universal and self-scoped in the router: they read
   // the operator linked to ctx.user.id and take no operator id. Reading another driver's portfolio is
   // safety/HR/management's; managing requirements is safety's and management's. Verification reuses
@@ -547,6 +551,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   dispatcher: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -879,6 +886,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "fleet.component.manage",
   ],
   safety: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
+    "source_profile.verify",
     "portfolio.read",
     "portfolio.requirement.manage",
     // 0233 — safety runs the facility directory's regulator imports: it proposes and configures a source,
@@ -1039,6 +1050,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.triage",
   ],
   office: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -1253,6 +1267,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.send_to_shop",
   ],
   management: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
+    "source_profile.verify",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -1687,6 +1705,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "closeout.terms.approve",
   ],
   auditor: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
     "client_services.read",
     // 0233 — the source registry, read-only: what is approved, by whom, and how it is answering.
     "source.directory.read", "source.health.review",
@@ -1912,6 +1932,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   controller: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
     "client_services.read",
@@ -2541,6 +2563,8 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "client_services.link.manage",
   "client_services.document.release",
   "client_services.ticket.manage",
+  // Integration Checkpoint 2 — verifying a source-profile fact makes it what dispatch and the driver are told.
+  "source_profile.verify",
   // 0199 — a cancelled work order can leave a defect unrepaired. It may not happen unrecorded.
   "maintenance.workorder.cancel",
   // 0200 — a hold placed or released decides whether a unit may move; a verified meter reading counts.
@@ -4110,6 +4134,13 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "clientServices.jobCustomerAssign": "client_services.link.manage",
   "clientServices.auditTrail": "client_services.read",
   "clientServices.auditVerify": "client_services.read",
+
+  /* ---- Integration Checkpoint 2 (0250): client → site → tank/source profile ---- */
+  "sourceProfile.list": "source_profile.read",
+  "sourceProfile.get": "source_profile.read",
+  "sourceProfile.create": "source_profile.write",
+  "sourceProfile.factRecord": "source_profile.write",
+  "sourceProfile.factReview": "source_profile.verify",
 
   /* ---- 0212: Driver Portfolio API ---- */
   "driverPortfolio.myWallet": "portfolio.read_own",

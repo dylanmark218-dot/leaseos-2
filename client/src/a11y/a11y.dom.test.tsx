@@ -43,6 +43,8 @@ import { presentOpenWork } from "../portal/boardModel";
 import { HosLogbookView, type SchedulesOnRecord } from "../showcase/hos/HosLogbookView";
 import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/hos/hosDemoLedger";
 import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
+import { SourceProfilesView } from "../pages/SourceProfilesView";
+import { sourceProfileProps } from "../test/sourceProfileFixtures";
 
 /** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
 const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
@@ -375,6 +377,11 @@ const surfaces = [
   { name: "customers — empty list, nothing selected", render: () => render(<CustomersView {...customers({ selected: null, list: { kind: "empty", note: "No customer matches." } })} />) },
   { name: "customers — read refused", render: () => render(<CustomersView {...customers({ list: { kind: "unauthorized" }, profile: { kind: "unauthorized" } })} />) },
   { name: "customers — read failed", render: () => render(<CustomersView {...customers({ list: { kind: "failed", message: "Database unavailable" }, profile: { kind: "loading" } })} />) },
+  { name: "source profiles — every standing, a reviewer with the forms", render: () => render(<SourceProfilesView {...sourceProfileProps()} />) },
+  { name: "source profiles — read-only, verification not held", render: () => render(<SourceProfilesView {...sourceProfileProps({ canWrite: false, canVerify: false })} />) },
+  { name: "source profiles — empty list, nothing selected, offline", render: () => render(<SourceProfilesView {...sourceProfileProps({ offline: true, selected: null, list: { kind: "empty", note: "No source is recorded yet." } })} />) },
+  { name: "source profiles — read refused", render: () => render(<SourceProfilesView {...sourceProfileProps({ list: { kind: "unauthorized" }, profile: { kind: "unauthorized" }, canWrite: false })} />) },
+  { name: "source profiles — a writer who cannot read the customer list, a truncated list", render: () => render(<SourceProfilesView {...sourceProfileProps({ canChooseCustomer: false, customers: [], truncated: true })} />) },
   { name: "contract — active, frozen by a job", render: () => render(<ContractView {...contractProps()} />) },
   { name: "contract — awaiting approval", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "pending_approval", usedOperationallyAt: null, approvedAt: null, approvedByUserId: null, documents: [], jobs: [], rateSheets: [] }) } })} />) },
   { name: "contract — suspended", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "suspended", suspensionReason: "insurance lapsed" }) } })} />) },
