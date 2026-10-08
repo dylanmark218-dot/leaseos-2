@@ -108,7 +108,9 @@ d("terms complete the closeout", () => {
     expect(corGet.missing.map(m => m.itemKind)).not.toContain("written_program");
     expect(corGet.missing.map(m => m.itemKind)).not.toContain("incident");
     const [prov] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO insuranceProviders (providerRef, name, role, status, createdAt) VALUES (?, ?, 'insurer', 'active', NOW())", [key("PRV").slice(0, 40), key("Insurer").slice(0, 60)]);
-    await pool.execute("INSERT INTO insurancePolicies (policyRef, financialEntityId, policyType, insurerId, policyNumber, effectiveAt, expiresAt, status, annualPremium, coverageVerificationStatus, createdAt) VALUES (?, ?, 'commercial_auto', ?, 'CA-2026-771', '2026-01-01', '2026-12-31', 'active', 42000, 'coverage_verified', NOW())", [key("POL").slice(0, 40), entityId, Number(prov.insertId)]);
+    // Expiry relative to the clock, like every other policy fixture: a fixed 2026-12-31 drifted inside the Exception
+    // Centre's 90-day renewal window on 2026-10-02 and leaked a renewal exception into later suites (surfaces.test.ts).
+    await pool.execute("INSERT INTO insurancePolicies (policyRef, financialEntityId, policyType, insurerId, policyNumber, effectiveAt, expiresAt, status, annualPremium, coverageVerificationStatus, createdAt) VALUES (?, ?, 'commercial_auto', ?, 'CA-2026-771', DATE_SUB(NOW(), INTERVAL 60 DAY), DATE_ADD(NOW(), INTERVAL 300 DAY), 'active', 42000, 'coverage_verified', NOW())", [key("POL").slice(0, 40), entityId, Number(prov.insertId)]);
     const ins = await callerFor(safety).audit.packagePrepare({ kind: "insurance", subjectRef: String(entityId), periodFrom: from, periodTo: to, recipient: "Broker — renewal", purpose: "Renewal submission" });
     const insGet = await callerFor(safety).audit.packageGet({ packageRef: ins.packageRef });
     const pol = insGet.items.find(i => i.itemKind === "policy")!;

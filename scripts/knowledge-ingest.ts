@@ -4,17 +4,22 @@
  *   LEASEOS_CRAWLER_CONTACT=https://… pnpm exec tsx scripts/knowledge-ingest.ts --as <userId> [--seed] [--force] [--source <id> …]
  *
  *   --as <userId>   the person running it; recorded on every document and snapshot. Required.
- *   --seed          (re)register the seed catalogue first. Never touches a licence column.
+ *   --seed          (re)register the seed catalogue first, then mirror each seed's licence assessment
+ *                   from the registry (sourceGate) into its row, recorded as assessed by --as. The
+ *                   catalogue write never touches a licence column; the assessment write never
+ *                   touches a catalogue column.
  *   --source <id>   limit the run; repeatable. Default: every seed source.
  *   --force         ignore each source's refresh interval.
  *
  * What it will actually do depends on the licence assessments, not on this script. A source with
- * none is refused before any request is made — which is every seed until a person assesses it — so
- * running this today makes zero network requests and prints why. A crawler contact is required; an
- * anonymous crawler does not run.
+ * none is refused before any request is made. Since 2026-10-08 the federal HOS regulation is
+ * authorized (SI/97-5) and is stored and chunked; the Alberta and AER seeds are linking-and-metadata
+ * only, so they are fetched and fingerprinted for change detection but no text or bytes are kept.
+ * A crawler contact is required; an anonymous crawler does not run.
  */
 import { SEED_CATALOGUE } from "../server/_core/knowledge/sourceCatalogue";
-import { registerCatalogueEntry } from "../server/_core/knowledge/repository";
+import { registerCatalogueEntry, registerSource } from "../server/_core/knowledge/repository";
+import { licenceFor } from "../server/_core/knowledge/sourceGate";
 import { crawlerIdentity } from "../server/_core/knowledge/collectors";
 import { ingestSource } from "../server/_core/knowledge/ingestion";
 
@@ -32,6 +37,10 @@ if (flag("--seed")) {
   for (const e of SEED_CATALOGUE) {
     const r = await registerCatalogueEntry(e);
     console.log(`catalogue ${e.sourceId}: ${r.written ? "registered" : `${r.code} — ${r.reason}`}`);
+    const assessment = licenceFor(e.sourceId);
+    if (!assessment) { console.log(`  licence ${e.sourceId}: no assessment on record — every use refused`); continue; }
+    await registerSource(assessment, operator);
+    console.log(`  licence ${e.sourceId}: ${assessment.status} (${assessment.assessment_id})`);
   }
 }
 

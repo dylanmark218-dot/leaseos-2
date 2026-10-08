@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { handleSyncRefusal, type SyncRefusalCode, DEVICE_SIGNATURE_MAX_SKEW_MS, canonicalDevicePackage, fingerprintP256Spki, signatureFreshness, verifyP256PackageSignature } from "./_core/deviceSignature";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { storageRead } from "./storage";
+import { syncConflictInScope } from "./surfacesService";
 import {
   admitPackage, applyOperationPolicy, detectConflict, recordTypeOfSealManifest, verifyPackageItems, type FieldDeviceRecord, type KeyEvent,
 } from "./_core/fieldDevice";
@@ -430,7 +431,10 @@ export const syncRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const rows = await db.select().from(syncConflicts).where(eq(syncConflicts.conflictRef, input.conflictRef)).limit(1);
+      // TEN-EXC-1: the Exception Centre links here, so the same ownership rule applies — another
+      // organization's conflict (or one whose device proves no organization) is "not found".
+      const scope = { tenantId: (await resolveActingScope(db, ctx.user.id)).tenantId };
+      const rows = await db.select().from(syncConflicts).where(and(eq(syncConflicts.conflictRef, input.conflictRef), syncConflictInScope(scope))).limit(1);
       const c = rows[0];
       // SEC-1: a conflict is the device's that raised it, and the device is an organization's.
       const dev = c ? (await db.select({ orgRef: fieldDevices.orgRef }).from(fieldDevices).where(eq(fieldDevices.id, c.fieldDeviceId)).limit(1))[0] : undefined;

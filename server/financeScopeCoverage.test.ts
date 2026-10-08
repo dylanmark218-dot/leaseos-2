@@ -235,11 +235,20 @@ describe("F1.1 — every shop procedure is classified, and the unowned ones fail
 const PLATFORM_GOVERNED: Record<string, "global_target"> = {
   "dispatch.enforcementSet": "global_target",
   "dispatch.enforcementGet": "global_target",
+  // The safety program library every organization reads: modules, LeaseOS templates, regulatory references.
+  "safetyProgram.syncCatalog": "global_target",
+  "safetyProgram.syncContent": "global_target",
+  "safetyProgram.referenceUpsert": "global_target",
+  "safetyProgram.referenceVerify": "global_target",
 };
 /** BOOTSTRAP: the only exception to platform governance, and what ends it. Nothing else may carry one. */
 const BOOTSTRAP: Record<string, "zero_organizations"> = {
   "dispatch.enforcementSet": "zero_organizations",
   "dispatch.enforcementGet": "zero_organizations",
+  "safetyProgram.syncCatalog": "zero_organizations",
+  "safetyProgram.syncContent": "zero_organizations",
+  "safetyProgram.referenceUpsert": "zero_organizations",
+  "safetyProgram.referenceVerify": "zero_organizations",
 };
 /**
  * SCHEMA_BLOCKED: rows with no owner; refused (OWNERSHIP_UNRESOLVED) once organizations exist. A procedure
@@ -253,6 +262,10 @@ const SCHEMA_BLOCKED = [
 /** The global tables and the only procedures that may write them. */
 const GLOBAL_TABLES: Record<string, string[]> = {
   dispatchEnforcementSettings: ["dispatch.enforcementSet"],
+  // policyRegulatoryLinks is not here: policyCreate links an organization's own policy to its references.
+  safetyProgramModules: ["safetyProgram.syncCatalog"],
+  policyTemplates: ["safetyProgram.syncCatalog", "safetyProgram.syncContent"],
+  regulatoryReferences: ["safetyProgram.referenceUpsert", "safetyProgram.referenceVerify", "safetyProgram.syncCatalog"],
 };
 
 function serverSources(dir = "server"): string[] {
