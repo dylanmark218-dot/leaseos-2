@@ -12280,3 +12280,62 @@ export const externalSourceEvents = mysqlTable("externalSourceEvents", {
   source: index("externalSourceEvents_source_idx").on(t.externalDataSourceId, t.id),
 }));
 export type ExternalSourceEventRow = typeof externalSourceEvents.$inferSelect;
+
+/* ---------------------------------------------------------------------------------------------------------
+ * 0250 — Integration Checkpoint 2: the client → site → tank/source profile.
+ * A profile is one source (a tank, a container, a pit) for one customer account at one site; what is known
+ * about it lives in facts, one row per statement, never edited. CHECK constraints and the 0251 triggers hold
+ * the rules in the database: a machine-extracted value names its document and extractor, an SDS fact and any
+ * verified regulatory fact name a document, a fact is reviewed once by someone other than who recorded it,
+ * and nothing is rewritten or deleted. Vocabulary: shared/sourceProfileVocabulary.ts (held equal by a test).
+ * --------------------------------------------------------------------------------------------------------- */
+export const sourceProfiles = mysqlTable("sourceProfiles", {
+  id: int("id").autoincrement().primaryKey(),
+  profileRef: varchar("profileRef", { length: 40 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  customerAccountId: int("customerAccountId").notNull(),
+  locationIdentityId: int("locationIdentityId"),
+  facilityId: int("facilityId"),
+  sourceKind: mysqlEnum("sourceKind", ["tank", "container", "vessel", "pit", "sump", "other"]).notNull(),
+  label: varchar("label", { length: 160 }).notNull(),
+  clientIdentifier: varchar("clientIdentifier", { length: 80 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  customer: index("sourceProfiles_customer_idx").on(t.financialEntityId, t.customerAccountId),
+  location: index("sourceProfiles_location_idx").on(t.locationIdentityId),
+  facility: index("sourceProfiles_facility_idx").on(t.facilityId),
+}));
+export type SourceProfileRow = typeof sourceProfiles.$inferSelect;
+
+export const sourceProfileFacts = mysqlTable("sourceProfileFacts", {
+  id: int("id").autoincrement().primaryKey(),
+  factRef: varchar("factRef", { length: 40 }).notNull().unique(),
+  sourceProfileId: int("sourceProfileId").notNull(),
+  factKey: mysqlEnum("factKey", ["material_name", "waste_stream_code", "sds_document", "tdg_status", "un_number", "proper_shipping_name", "dg_class", "packing_group"]).notNull(),
+  value: varchar("value", { length: 255 }).notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["client_supplied", "machine_extracted", "staff_recorded"]).notNull(),
+  suppliedByContactId: int("suppliedByContactId"),
+  suppliedByName: varchar("suppliedByName", { length: 160 }),
+  extractorRef: varchar("extractorRef", { length: 120 }),
+  confidence: mysqlEnum("confidence", ["low", "medium", "high"]),
+  evidenceRecordId: int("evidenceRecordId"),
+  evidenceSection: varchar("evidenceSection", { length: 160 }),
+  revisionLabel: varchar("revisionLabel", { length: 80 }),
+  revisionDate: date("revisionDate", { mode: "string" }),
+  effectiveFrom: date("effectiveFrom", { mode: "string" }),
+  expiresOn: date("expiresOn", { mode: "string" }),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  recordedAt: timestamp("recordedAt").defaultNow().notNull(),
+  verificationStatus: mysqlEnum("verificationStatus", ["unverified", "verified", "rejected"]).default("unverified").notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  reviewedAt: timestamp("reviewedAt"),
+  reviewNote: varchar("reviewNote", { length: 500 }),
+  supersedesFactId: int("supersedesFactId"),
+  supersededByFactId: int("supersededByFactId"),
+  supersededAt: timestamp("supersededAt"),
+}, t => ({
+  profile: index("sourceProfileFacts_profile_idx").on(t.sourceProfileId, t.factKey, t.id),
+  evidence: index("sourceProfileFacts_evidence_idx").on(t.evidenceRecordId),
+}));
+export type SourceProfileFactRow = typeof sourceProfileFacts.$inferSelect;

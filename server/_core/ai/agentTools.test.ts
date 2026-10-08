@@ -61,6 +61,7 @@ describe("every tool names a procedure that exists", () => {
       "propose.dutyEvent",
       "propose.workOrder",
       "propose.billingLine",
+      "propose.sourceProfileFact",
     ]);
     for (const missing of PROPOSE_TOOLS_NOT_POSSIBLE_YET) {
       expect(Object.keys(FORMS)).not.toContain(missing.tool.replace("propose.", ""));

@@ -159,6 +159,7 @@ import { auditRouter } from "./auditRouter";
 import { spatialRouter } from "./spatialRouter";
 import { closeoutRouter } from "./closeoutRouter";
 import { clientServicesRouter } from "./clientServicesRouter";
+import { sourceProfileRouter } from "./sourceProfileRouter";
 import { trackingRouter } from "./trackingRouter";
 import { insuranceRouter } from "./insuranceRouter";
 import { eldRouter } from "./eldRouter";
@@ -434,6 +435,8 @@ export const appRouter = router({
   clientServices: clientServicesRouter,
   // … and the one-time link gate (server/trackingRouter.ts): its own gate, never roles, never portal identities.
   tracking: trackingRouter,
+  // Integration Checkpoint 2 (0250) — the client → site → tank/source profile: facts kept apart by who said them, verified by a second person.
+  sourceProfile: sourceProfileRouter,
   // SA1 — Sign & Attest: the signing foundation (docs/sign-attest/SA1_OWNER_RULING.md).
   attest: attestRouter,
   portalAdmin: portalAdminRouter,
