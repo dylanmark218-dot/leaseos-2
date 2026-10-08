@@ -21,7 +21,7 @@ import { SK_FACILITIES } from "./_core/arcgisImport";
 const DB_URL = process.env.DATABASE_URL;
 const d = DB_URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let seq = 360_000_000 + Math.floor(Math.random() * 50_000);
+let seq = 700_000_000 + Math.floor(Math.random() * 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9);
 beforeAll(() => { if (DB_URL) pool = mysql.createPool({ uri: DB_URL, connectionLimit: 2 }); });
 afterAll(async () => { setSourceRegistryEdges(null); await pool?.end(); });

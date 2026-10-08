@@ -43,6 +43,17 @@
  * collides on a primary key exactly as a shared user window collides on
  * `activeGrantKey`. A band must also fit in a signed INT column, which is what
  * every id it feeds is stored in.
+ *
+ * **What it reads (widened 2026-10-08): fixture modules too.** Suites do not
+ * only draw ids themselves. `boardFixtures.ts` hands nine of them user ids from
+ * a window thirty million wide, and it is not a test file, so this guard never
+ * read it. Its own comment said as much — it had already sat on
+ * `tenantScopeMoney`'s band once, unseen — and by the time it was looked at
+ * again five suites (`payrollP0`, `driverPortfolioApi`, `credentialVerification`,
+ * `driverPortfolioHardening`, `marketplace`) had taken bands inside its
+ * 300,000,000 window with the guard green. A test-only fixture module — one in a
+ * `fixtures/` directory or named `*Fixtures.ts` — is now read like a test file,
+ * and a band anywhere else under the roots fails here rather than going unread.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -66,12 +77,20 @@ const stripComments = (body: string) =>
 const SELF = "server/testIdBands.test.ts";
 const ROOTS = ["server", "client/src"];
 
-/** Every test file under the roots, at any depth. */
-function testFiles(): string[] {
+/** A test-only fixture module: in a `fixtures/` directory, or named `*Fixtures.ts`. Suites draw ids from these too. */
+const FIXTURE = /(^|[\\/])fixtures[\\/][^\\/]+\.tsx?$|Fixtures\.tsx?$/;
+
+/** Every source file under the roots, at any depth. */
+function allSources(): string[] {
   const walk = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap(e =>
       e.isDirectory() ? (e.name === "node_modules" ? [] : walk(join(dir, e.name))) : [join(dir, e.name)]);
-  return ROOTS.flatMap(walk).filter(f => /\.(test|spec)\.tsx?$/.test(f) && f !== SELF);
+  return ROOTS.flatMap(walk).filter(f => /\.tsx?$/.test(f) && f !== SELF);
+}
+
+/** Every test file and test-only fixture module under the roots: the files whose bands are read. */
+function testFiles(): string[] {
+  return allSources().filter(f => /\.(test|spec)\.tsx?$/.test(f) || FIXTURE.test(f));
 }
 
 /** The bands declared in one source text. Exported shape, tested below on fixtures. */
@@ -108,6 +127,26 @@ describe("test id bands — the scanner sees what it claims to", () => {
     const variables = new Set(bands().map(b => b.variable));
     for (const v of ["seq", "userSeq", "nextId", "assetId"]) expect(variables, v).toContain(v);
   });
+
+  it("reads the fixture modules the suites draw ids from", () => {
+    const board = join("server", "boardFixtures.ts");
+    const qualify = join("server", "fixtures", "marketplaceQualify.ts");
+    expect(testFiles()).toEqual(expect.arrayContaining([board, qualify]));
+    const seen = bands().map(b => `${b.file}:${b.variable}`);
+    expect(seen).toEqual(expect.arrayContaining([`${board}:seq`, `${qualify}:userSeq`]));
+  });
+
+  it("leaves no band in a file it does not read", () => {
+    const read = new Set(testFiles());
+    const unread = allSources()
+      .filter(f => !read.has(f))
+      .flatMap(f => bandsIn(f, readFileSync(f, "utf8")).map(b => `${f}:${b.variable} (${b.base}+${b.width})`));
+    expect(
+      unread,
+      "an id band outside a test file or a fixture module is invisible to the checks below — " +
+        "move it into a fixture module (a fixtures/ directory or a *Fixtures.ts file) so it is read"
+    ).toEqual([]);
+  });
 });
 
 describe("test id bands", () => {
@@ -137,14 +176,16 @@ describe("test id bands", () => {
     // Distinct bases are not enough on their own: a base 20,000,000 window
     // 60,000 wide reaches 20,060,000, and a neighbour starting at 20,030,000
     // would overlap while looking distinct.
+    // Each band is held against the furthest-reaching band before it, not only its neighbour: a window
+    // thirty million wide (boardFixtures.ts) can swallow several bands, and every one of them is named.
     const all = bands();
     const overlaps: string[] = [];
-    for (let i = 0; i + 1 < all.length; i++) {
-      const a = all[i];
-      const b = all[i + 1];
-      if (a.base + a.width > b.base) {
-        overlaps.push(`${a.file}:${a.variable} (${a.base}+${a.width}) reaches into ${b.file}:${b.variable} (${b.base})`);
+    let widest: Band | undefined;
+    for (const b of all) {
+      if (widest && widest.base + widest.width > b.base) {
+        overlaps.push(`${widest.file}:${widest.variable} (${widest.base}+${widest.width}) reaches into ${b.file}:${b.variable} (${b.base})`);
       }
+      if (!widest || b.base + b.width > widest.base + widest.width) widest = b;
     }
     expect(overlaps).toEqual([]);
   });
