@@ -116,7 +116,10 @@ describe("the real tree", () => {
     // (document-control-g-disposal), so it moved to 0245, the first slot free everywhere.
     expect(files).toContain("0245_client_services_portal.sql");
     expect(files.filter(f => f.startsWith("0175_") && f !== "0175_session_families.sql")).toEqual([]);
-    expect(headSlot(files)).toBe("0245");
+    // T3 rule proposals (owner ruling T3-D1) took 0248: a scan of main and all 158 remote branches found
+    // 0245–0247 held by open branches (0247: billing-invoicing-ar) and nothing above.
+    expect(files).toContain("0248_rule_proposals.sql");
+    expect(headSlot(files)).toBe("0248");
     // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
     // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
     // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring

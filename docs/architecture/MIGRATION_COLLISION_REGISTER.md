@@ -404,6 +404,26 @@ number free everywhere.
 
 **Next free number for new work: `0210`** at that time (superseded above: `0213`).
 
+## Claim: 0248 (T3 rule proposals, 2026-10-08)
+
+Scanned with the command at the top of this file against `main` = `d70ec1b` (head **`0245_client_services_portal.sql`**)
+and all 158 remote branches:
+
+| Number | Migration file | Branch | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|
+| 0242, 0243 | `0242_fleet_asset_identity.sql`, `0243_fleet_component_guards.sql` | `claude/fleet-equipment-portfolio-design-3d13d5` | open | none (below main's head) | — |
+| 0244 | `0244_disposal_ticket_verification.sql` | `claude/document-control-g-disposal` | open | none (below main's head) | — |
+| 0245 | `0245_assistant_proposal_tenancy.sql` | `claude/relaxed-carson-qfcopf` | open | **with main** (`0245_client_services_portal`) and sign-attest | its author renumbers at rebase |
+| 0245 | `0245_sign_attest_layouts.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | **with main** and relaxed-carson | its author renumbers at rebase |
+| 0246 | `0246_organization_knowledge_entries.sql`, `0246_sign_attest_layout_guards.sql` | relaxed-carson, sign-attest | open | two-way | first to merge keeps it |
+| 0247 | `0247_billing_invoicing_ar.sql` | `claude/leaseos-billing-invoicing-ar` | open | none | keeps 0247 |
+| 0248 | `0248_rule_proposals.sql` | `claude/axle-rule-entry-t3` (T3, owner ruling T3-D1) | this branch | none | keeps 0248 |
+
+Nothing held a number above `0247`, so T3 takes `0248`: one file, tables and their append-only triggers
+together, as 0198 did.
+
+**Next free number for new work: `0249`** (re-check with the scan before committing).
+
 ## Change log (continued)
 
 * **2026-10-01 (P0-A2.1)**: claimed `0209` (`operatingZones.orgRef`, nullable; NULL = the historical single
@@ -619,3 +639,5 @@ own `0175` (`sessionFamilies`, B23.2) was touched.
 
 * **2026-10-04 (Client Services Portal merge)**: `0175_client_services_portal.sql` renumbered `0245` on
   merging `main` (`251f758`); `main`'s own `0175_session_families.sql` kept its number. Next free `0246`.
+* **2026-10-08 (T3)**: `0248_rule_proposals.sql` claimed on `claude/axle-rule-entry-t3`; `0245`/`0246` are double-claimed
+  by relaxed-carson and sign-attest, and `0245` also collides with `main`. Next free `0249`.

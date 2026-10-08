@@ -4327,6 +4327,60 @@ export const requirementVerificationEvents = mysqlTable("requirementVerification
 }));
 export type RequirementVerificationEventRow = typeof requirementVerificationEvents.$inferSelect;
 
+/**
+ * 0248 (T3, owner ruling T3-D1) — a proposed revision of a ledger rule outside the requirement family,
+ * held until other people verify it. Immutable (triggers). `ruleRef` is derived by the server from the
+ * jurisdiction and the proposer's organization, never taken from input; widths match `hosRuleLimitHistory`.
+ */
+export const ruleProposals = mysqlTable("ruleProposals", {
+  id: int("id").autoincrement().primaryKey(),
+  proposalRef: varchar("proposalRef", { length: 64 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  ruleFamily: varchar("ruleFamily", { length: 40 }).notNull(),
+  ruleRef: varchar("ruleRef", { length: 160 }).notNull(),
+  jurisdiction: varchar("jurisdiction", { length: 64 }).notNull(),
+  domain: varchar("domain", { length: 40 }).notNull(),
+  dispatchEffect: varchar("dispatchEffect", { length: 16 }).notNull(),
+  payloadJson: text("payloadJson").notNull(),
+  authorityType: varchar("authorityType", { length: 40 }).notNull(),
+  instrumentTitle: varchar("instrumentTitle", { length: 400 }).notNull(),
+  issuingAuthority: varchar("issuingAuthority", { length: 200 }).notNull(),
+  sourceSection: varchar("sourceSection", { length: 200 }).notNull(),
+  citationUrl: varchar("citationUrl", { length: 1000 }).notNull(),
+  instrumentVersion: varchar("instrumentVersion", { length: 120 }),
+  targetLevel: varchar("targetLevel", { length: 32 }).notNull(),
+  sourceRevisionRef: varchar("sourceRevisionRef", { length: 64 }),
+  effectiveFrom: timestamp("effectiveFrom"),
+  effectiveUntil: timestamp("effectiveUntil"),
+  correctsPromotionRef: varchar("correctsPromotionRef", { length: 64 }),
+  /** sha256 of everything above that the verifiers check. Every event repeats it. */
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  proposedByUserId: int("proposedByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  orgRuleIdx: index("ruleProposals_org_rule_idx").on(t.orgRef, t.ruleFamily, t.ruleRef),
+}));
+export type RuleProposalRow = typeof ruleProposals.$inferSelect;
+
+/** 0248 (T3) — every step after a rule proposal: approvals, rejections, the promotion. Append-only (triggers). */
+export const ruleProposalEvents = mysqlTable("ruleProposalEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
+  proposalId: int("proposalId").notNull(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  eventType: mysqlEnum("eventType", ["approved", "rejected", "promoted", "withdrawn"]).notNull(),
+  step: tinyint("step"),
+  actorUserId: int("actorUserId").notNull(),
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  reason: text("reason"),
+  promotionRef: varchar("promotionRef", { length: 64 }),
+  verifierUserIdsJson: text("verifierUserIdsJson"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  proposalIdx: index("ruleProposalEvents_proposal_idx").on(t.proposalId),
+}));
+export type RuleProposalEventRow = typeof ruleProposalEvents.$inferSelect;
+
 /** 0198 (C1b-2b) — citation allowed, or source document required, by authority / domain / jurisdiction. Append-only. */
 export const sourceVerificationPolicies = mysqlTable("sourceVerificationPolicies", {
   id: int("id").autoincrement().primaryKey(),
