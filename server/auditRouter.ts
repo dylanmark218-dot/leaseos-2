@@ -101,8 +101,9 @@ async function capabilityPictureItems(
  * made the hash depend on which index the database chose, and that choice follows the planner's
  * estimates, which background InnoDB work (purging superseded index entries, recalculating
  * statistics) moves at moments nobody controls. Two prepares of one vendor package 48 ms apart in a
- * full run listed its bills in two orders and hashed differently; commercialOffice.db.test.ts
- * reproduces it by forcing each plan.
+ * full run listed its bills in two orders and hashed differently. auditPackageOrder.test.ts keeps every
+ * read here ordered; commercialOffice.db.test.ts proves the hash no longer follows the plan by forcing
+ * each one.
  */
 async function gather(fs: FinanceScope, kind: PackageKind, subjectRef: string, from: Date | null, to: Date | null): Promise<{ subjectType: string; items: RawItem[] }> {
   const db = await dbOrThrow();
