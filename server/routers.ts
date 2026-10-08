@@ -62,6 +62,7 @@ import { deviceRouter, syncRouter } from "./deviceRouter";
 import { complianceRouter } from "./complianceRouter";
 import { calibrationRouter, requirementRouter } from "./requirementRouter";
 import { surfacesRouter } from "./surfacesRouter";
+import { analyticsRouter } from "./analyticsRouter";
 import { widgetsRouter, type WidgetDeps } from "./widgetsRouter";
 import { manifestCustodyRouter } from "./manifestCustodyRouter";
 import { resolveActingScope } from "./_core/actingScope";
@@ -122,6 +123,7 @@ import { commercialRouter, portalAdminRouter } from "./commercialRouter";
 import { commercialSetupRouter } from "./commercialSetupRouter";
 import { customerCommercialRouter } from "./customerCommercialRouter";
 import { invoicingRouter } from "./invoicingRouter";
+import { billingRouter } from "./billingRouter";
 import { geoRouter } from "./geoRouter";
 import { commsRouter } from "./commsRouter";
 import { enforcementRouter } from "./enforcementRouter";
@@ -143,6 +145,7 @@ import { fleetPortfolioRouter } from "./fleetPortfolioRouter";
 import { assetRouter } from "./assetRouter";
 import { projectRouter } from "./projectRouter";
 import { inboundRouter, integrationRouter } from "./integrationRouter";
+import { integrationHubRouter } from "./integrationHubRouter";
 import { telematicsRouter } from "./telematicsRouter";
 import { workforceRouter } from "./workforceRouter";
 import { trainingAcademyRouter } from "./trainingAcademyRouter";
@@ -151,10 +154,14 @@ import { decideComplianceCredential, recordCredentialEntry } from "./credentialV
 import { dbOrThrow } from "./driverPortfolioService";
 import { isMedicalDocType } from "./_core/compliancePassport";
 import { contractorOperationsRouter } from "./contractorOperationsRouter";
+import { marketplaceRouter } from "./marketplaceRouter";
 import { auditRouter } from "./auditRouter";
 import { spatialRouter } from "./spatialRouter";
 import { closeoutRouter } from "./closeoutRouter";
+import { clientServicesRouter } from "./clientServicesRouter";
+import { trackingRouter } from "./trackingRouter";
 import { insuranceRouter } from "./insuranceRouter";
+import { eldRouter } from "./eldRouter";
 import { publicProcedure, roleProcedure, router } from "./_core/trpc";
 import { storagePut } from "./storage";
 import {
@@ -384,6 +391,8 @@ export const appRouter = router({
   hos: hosRouter,
   // B23.2 — who belongs to this organization and what they may do here.
   people: peopleRouter,
+  // 0220 — the canonical ELD event ledger; a device appends, the office reads its chain.
+  eld: eldRouter,
   records: recordsRouter,
   payroll: payrollRouter,
   payrollCompensation: payrollCompensationRouter,
@@ -391,6 +400,7 @@ export const appRouter = router({
   sourceRegistry: sourceRegistryRouter,
   contractors: contractorRouter,
   contractorOperations: contractorOperationsRouter,
+  marketplace: marketplaceRouter,
   finance: financeRouter,
   portals: portalsRouter,
   funding: fundingRouter,
@@ -404,6 +414,7 @@ export const appRouter = router({
   requirement: requirementRouter,
   calibration: calibrationRouter,
   surfaces: surfacesRouter,
+  analytics: analyticsRouter,
   dispatch: dispatchGateRouter,
   ifta: iftaRouter,
   fuel: fuelOpsRouter,
@@ -415,8 +426,14 @@ export const appRouter = router({
   commercialSetup: commercialSetupRouter,
   customerCommercial: customerCommercialRouter,
   invoicing: invoicingRouter,
+  // v23.32 — Billing, Invoicing & AR: the billing workspace, billing invoices and receivables (0247).
+  billing: billingRouter,
   geo: geoRouter,
   closeout: closeoutRouter,
+  // 0245 — client services: tracking links, releases, open-ticket billing (roles) …
+  clientServices: clientServicesRouter,
+  // … and the one-time link gate (server/trackingRouter.ts): its own gate, never roles, never portal identities.
+  tracking: trackingRouter,
   // SA1 — Sign & Attest: the signing foundation (docs/sign-attest/SA1_OWNER_RULING.md).
   attest: attestRouter,
   portalAdmin: portalAdminRouter,
@@ -430,6 +447,7 @@ export const appRouter = router({
   asset: assetRouter,
   project: projectRouter,
   integration: integrationRouter,
+  integrationHub: integrationHubRouter,
   telematics: telematicsRouter,
   workforce: workforceRouter,
   academy: trainingAcademyRouter,
@@ -556,7 +574,9 @@ export const appRouter = router({
             category: z.string().min(1).max(80),
             fileName: z.string().min(1).max(220),
             mimeType: z.string().min(1).max(120),
-            dataBase64: z.string().min(1),
+            // 15 MiB of bytes is exactly this many base64 characters. Refusing
+            // here stops an oversized upload before it is decoded into memory.
+            dataBase64: z.string().min(1).max(20_971_520),
             latitude: z.number().optional(),
             longitude: z.number().optional(),
             notes: z.string().optional(),

@@ -12,11 +12,14 @@
 import express, { type Express } from "express";
 import { createServer, type Server } from "http";
 import { registerApi } from "./api";
+import { registerIntegrationHubInboundRoute } from "../integrationHubInbound";
 import { startProductionWorker } from "./productionWorker";
 import { ENV, assertProductionSecrets } from "./env";
 import { bootstrapSecretKeys } from "./secretKeys";
+import { registerThisRuntime } from "./runtimeRegistry";
 import { listenOnPort, resolveListenPort } from "./listen";
 import { createReadinessState, registerHealthRoutes } from "./health";
+import { securityHeaders, trustProxySetting } from "./httpHardening";
 
 /** How the client is served: the built bundle, or Vite over this server (development). */
 export type Frontend = (app: Express, server: Server) => void | Promise<void>;
@@ -50,7 +53,28 @@ export async function startServer(frontend: Frontend): Promise<void> {
   const keys = await bootstrapSecretKeys();
   console.log(`[secrets] key provider: ${keys.source}${keys.backend ? ` (${keys.backend})` : ""}`);
 
+  // S2-FLEET-A: identify this build and register this process before it can take work. In
+  // production an unbuilt process, a missing database or a rejected registration throws here —
+  // the port is never bound and `/readyz` never says ready — because an instance the fleet
+  // observation cannot see must not serve. The heartbeat starts with the registration and the
+  // instance is marked stopped at the end of shutdown. The worker entrypoint does the same.
+  const runtime = await registerThisRuntime("server", { production: !isDevelopment });
+
   const worker = await startProductionWorker();
+  // The HTTP edge (#19): no framework banner, the proxy hops this deployment trusts, and the
+  // security headers on every response. Applied here so both entrypoints get them.
+  app.disable("x-powered-by");
+  const trustProxy = trustProxySetting(process.env);
+  if (trustProxy !== null) app.set("trust proxy", trustProxy);
+  app.use(
+    securityHeaders({
+      hsts: !isDevelopment,
+      frameAncestors: process.env.LEASEOS_FRAME_ANCESTORS?.trim() || null,
+    })
+  );
+  // Integration Hub — the signed inbound edge reads the raw body, so it is mounted before
+  // registerApi's express.json() parser.
+  registerIntegrationHubInboundRoute(app);
   // Body parsers, the OAuth callback and the tRPC mount — one registration, shared with the HTTP
   // regression so the test drives the production mounting (P0-B).
   registerApi(app);
@@ -92,6 +116,9 @@ export async function startServer(frontend: Frontend): Promise<void> {
     readiness.markNotReady();
     if (worker) await worker.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
+    // Last: the instance stays live in the registry while it drains, and reads as stopped — not
+    // merely stale — once nothing is in flight.
+    if (runtime) await runtime.close();
   };
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);

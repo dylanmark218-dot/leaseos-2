@@ -23,6 +23,7 @@ import type { ExceptionSources } from "./_core/exceptionCentre";
 import { complianceRequirementValidity } from "./_core/complianceDocumentValidity";
 import { loadUngatedAssignments } from "./dispatchEnforcementService";
 import { loadFuelLineFindings } from "./periodCloseService";
+import { loadIntegrationHubExceptions } from "./integrationHubService";
 
 const DAY = 86_400_000;
 
@@ -173,6 +174,7 @@ export async function loadExceptionSources(fs: FinanceScope, now = new Date()): 
     inspectorRequests: inspector.map(r => ({ requestRef: r.requestRef, issuingAuthority: r.issuingAuthority, dueAt: r.dueAt, state: r.state, irrecoverable: !!r.irrecoverable })),
     securityIncidents: await loadOpenSecurityIncidents(db, fs),
     facilityDirectory: await loadFacilityDirectoryExceptions(db),
+    integrationHub: await loadIntegrationHubExceptions(db, { now }),
     criticalDefects: defects.map(d => ({ id: d.id, unitId: d.unitId, unitNumber: d.unitNumber ?? null, title: d.title, reportedAt: d.reportedAt, status: d.status })),
     roadsideOpen: roadside.map(r => ({ id: r.id, eventRef: r.eventRef, unitNumber: r.unitNumber ?? null, eventType: r.eventType, occurredAt: r.occurredAt, vendorAssigned: r.assignedVendorId != null })),
     vendorBills: bills.map(b => ({ id: b.id, billRef: b.billRef, vendorName: b.vendorName ?? null, total: b.totalCents / 100, status: b.status, matchOutcome: b.matchOutcome, receivedAt: b.receivedAt, dueAt: b.dueAt })),
@@ -294,7 +296,7 @@ export async function searchEverything(q: string, scope: FinanceScope): Promise<
   for (const x of t) hits.push({ entityType: "trip", entityId: x.id, label: x.tripNumber, status: x.status, deepLink: { portal: "dispatch_operations", route: `/trips/${x.id}` }, readPermission: "trip.read" });
   for (const x of l) hits.push({ entityType: "load", entityId: x.id, label: x.loadNumber ?? `Load #${x.id}`, status: x.chainState, deepLink: { portal: "dispatch_operations", route: `/loads/${x.id}` }, readPermission: "load.read" });
   for (const x of d) hits.push({ entityType: "disposalTicket", entityId: x.id, label: `${x.ticketNumber}${x.facilityTicketNumber ? ` (facility ${x.facilityTicketNumber})` : ""}`, status: x.verificationStatus, deepLink: { portal: "office_administration", route: `/disposal/${x.id}` }, readPermission: "evidence.read_job_operational" });
-  for (const x of i) hits.push({ entityType: "invoice", entityId: x.id, label: x.invoiceNumber, status: x.status, deepLink: { portal: "finance_billing", route: `/invoices/${x.id}` }, readPermission: "billing.read" });
+  for (const x of i) hits.push({ entityType: "invoice", entityId: x.id, label: x.invoiceNumber, status: x.status, deepLink: { portal: "finance_billing", route: `/invoices/${encodeURIComponent(x.invoiceNumber)}` }, readPermission: "billing.read" });
   for (const x of wo) hits.push({ entityType: "workOrder", entityId: x.id, label: x.workOrderNumber, status: x.status, deepLink: { portal: "fleet_maintenance", route: `/work-orders/${x.id}` }, readPermission: "maintenance.read_defect" });
   for (const x of pa) hits.push({ entityType: "purchaseAuthorization", entityId: x.id, label: x.authorizationRef, status: x.status, deepLink: { portal: "management", route: `/purchasing/${x.authorizationRef}` }, readPermission: "purchasing.request" });
   for (const x of vb) hits.push({ entityType: "vendorBill", entityId: x.id, label: `${x.billRef} (${x.vendorInvoiceNumber})`, status: x.status, deepLink: { portal: "finance_billing", route: `/ap/bills/${x.billRef}` }, readPermission: "vendor.bill.review" });
