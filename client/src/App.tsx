@@ -35,6 +35,7 @@ import RoutePreview from "./pages/RoutePreview";
 import AssistantAsk from "./pages/AssistantAsk";
 import AssistantCalibration from "./pages/AssistantCalibration";
 import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
+import HosLogbookWorkspace from "./showcase/hos/HosLogbookWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
 import DispatchJobDetail from "./dispatch/DispatchJobDetail";
 import { TrackingPage } from "./tracking/TrackingPage";
@@ -98,6 +99,8 @@ function Router() {
       <Route path="/showcase/billing-safety" component={() => <ShowcaseFrame title="Billing and safety"><BillingSafetyWorkspace /></ShowcaseFrame>} />
       <Route path="/showcase/compliance-engine" component={() => <ShowcaseFrame title="Compliance engine"><ComplianceEngine /></ShowcaseFrame>} />
       <Route path="/showcase/offline-vault" component={() => <ShowcaseFrame title="Offline vault"><OfflineVault /></ShowcaseFrame>} />
+      {/* Integration checkpoint 1 — the real HOS engine over a demonstration ledger, in memory; one read-only server call. */}
+      <Route path="/showcase/hos" component={() => <ShowcaseFrame title="Hours of service and ELD logbook"><HosLogbookWorkspace /></ShowcaseFrame>} />
       <Route path="/fleet" component={() => <Redirect to="/showcase/fleet" />} />
       <Route path="/locations" component={() => <Redirect to="/showcase/locations" />} />
       <Route path="/compliance-engine" component={() => <Redirect to="/showcase/compliance-engine" />} />
