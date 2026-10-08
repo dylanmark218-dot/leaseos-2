@@ -9,7 +9,7 @@ here can be added rather than read.
 | Release | **v23.32** | `LEASEOS_RELEASE` (or explicit argument 1) |
 | Tables | **521** | `mysqlTable(` declarations in `drizzle/schema.ts` |
 | Migrations | **229** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
-| Role-authorized procedures | **1048** | `roleProcedure(` call sites across all routers |
+| Role-authorized procedures | **1044** | `roleProcedure(` call sites across all routers |
 | Externally-gated procedures (portal) | **50** | `externalProcedure(` call sites in `server/portalRouter.ts` |
 | Integration-gated procedures (machines) | **2** | `integrationProcedure(` call sites in `server/integrationRouter.ts` |
 | Tracking-gated procedures (one-time links) | **11** | `trackingProcedure(` call sites in `server/trackingRouter.ts` |

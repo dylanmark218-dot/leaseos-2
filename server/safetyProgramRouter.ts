@@ -17,7 +17,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { AnyMySqlColumn } from "drizzle-orm/mysql-core";
-import { roleProcedure, router } from "./_core/trpc";
+import { assertGovernedTarget, platformOrOrganizationProcedure, roleProcedure, router } from "./_core/trpc";
 import { evidenceInScope, getDb, orgScopeWhere, ownershipScopeWhere, userInScope } from "./db";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { financialEntities } from "../drizzle/schema";
@@ -121,10 +121,14 @@ async function requireOverlaysInScope(db: Db, overlayRefs: readonly string[], or
   const missing = overlayRefs.find(r => !found.has(r));
   if (missing) notFound(`Overlay ${missing}`);
 }
-/** Regulatory references are platform-wide: every organization reads them, so no single organization writes or verifies them. */
-function requirePlatformScope(orgRef: string | null, act: string) {
-  if (orgRef != null) refuse(`Regulatory references are shared by every organization; they are ${act} from the platform scope, not by one organization for all the others`);
-}
+/**
+ * The library — modules, LeaseOS templates and the regulatory references every organization cites — is
+ * shared by every organization, so its writers are platform-governed (#61, F1.3): platform authority
+ * (`users.role = "admin"`, read from the users row) or, while no organization exists, the domain
+ * permission (bootstrap). An organization role is never platform authority. Every target is global.
+ */
+const SHARED_LIBRARY = "The safety program library (modules, LeaseOS templates, regulatory references)";
+const allTargetsGlobal = () => true;
 
 async function policyInScope(db: Db, policyRef: string, orgRef: string | null) {
   const [p] = await db.select().from(companyPolicies).where(and(eq(companyPolicies.policyRef, policyRef), scopeWhere(companyPolicies.orgRef, orgRef))).limit(1);
@@ -250,7 +254,8 @@ export const safetyProgramRouter = router({
   }),
 
   /** Re-asserts the library from code. Idempotent: a changed seed becomes a new template version; company templates are untouched. */
-  syncCatalog: roleProcedure("safetyProgram.syncCatalog").mutation(async ({ ctx }) => {
+  syncCatalog: platformOrOrganizationProcedure("safetyProgram.syncCatalog", SHARED_LIBRARY, allTargetsGlobal).mutation(async ({ ctx }) => {
+    assertGovernedTarget(ctx.authority, true, SHARED_LIBRARY);
     const db = await dbOrThrow();
     let modulesUpserted = 0, templatesInserted = 0, templatesRevised = 0, referencesInserted = 0;
     for (const m of SAFETY_PROGRAM_MODULES) {
@@ -293,7 +298,8 @@ export const safetyProgramRouter = router({
    * changed in code is re-issued as a new template version; a template a person has REVIEWED is never
    * overwritten, and is listed as skipped. Packs load per category so a company can see which are in.
    */
-  syncContent: roleProcedure("safetyProgram.syncContent").input(z.object({ packRef: z.string().max(120).optional() }).default({})).mutation(async ({ ctx, input }) => {
+  syncContent: platformOrOrganizationProcedure("safetyProgram.syncContent", SHARED_LIBRARY, allTargetsGlobal).input(z.object({ packRef: z.string().max(120).optional() }).default({})).mutation(async ({ ctx, input }) => {
+    assertGovernedTarget(ctx.authority, true, SHARED_LIBRARY);
     const db = await dbOrThrow();
     const packs = CONTENT_PACKS.filter(p => !input.packRef || p.packRef === input.packRef);
     if (input.packRef && packs.length === 0) return notFound(`Content pack ${input.packRef}`);
@@ -731,11 +737,11 @@ export const safetyProgramRouter = router({
     return db.select().from(regulatoryReferences).where(input.jurisdiction ? eq(regulatoryReferences.jurisdiction, input.jurisdiction) : sql`1=1`).orderBy(regulatoryReferences.jurisdiction, regulatoryReferences.referenceKey);
   }),
 
-  referenceUpsert: roleProcedure("safetyProgram.referenceUpsert")
+  referenceUpsert: platformOrOrganizationProcedure("safetyProgram.referenceUpsert", SHARED_LIBRARY, allTargetsGlobal)
     .input(z.object({ referenceKey: z.string().min(3).max(120).regex(/^[a-z0-9_.]+$/), jurisdiction: z.string().min(2).max(40), authority: z.string().min(2).max(160), instrument: z.string().min(2).max(220), provision: z.string().max(160).nullable().optional(), title: z.string().min(3).max(240), url: z.string().url().max(500).nullable().optional(), summary: z.string().max(5000).optional() }))
     .mutation(async ({ ctx, input }) => {
+      assertGovernedTarget(ctx.authority, true, SHARED_LIBRARY);
       const db = await dbOrThrow();
-      requirePlatformScope(await orgOf(db, ctx.user.id), "recorded");
       const [existing] = await db.select({ id: regulatoryReferences.id, verificationStatus: regulatoryReferences.verificationStatus }).from(regulatoryReferences).where(eq(regulatoryReferences.referenceKey, input.referenceKey)).limit(1);
       const values = { jurisdiction: input.jurisdiction, authority: input.authority, instrument: input.instrument, provision: input.provision ?? null, title: input.title, url: input.url ?? null, summary: input.summary ?? null };
       if (existing) {
@@ -748,11 +754,11 @@ export const safetyProgramRouter = router({
       return { referenceKey: input.referenceKey, verificationStatus: "unverified" as const };
     }),
 
-  referenceVerify: roleProcedure("safetyProgram.referenceVerify")
+  referenceVerify: platformOrOrganizationProcedure("safetyProgram.referenceVerify", SHARED_LIBRARY, allTargetsGlobal)
     .input(z.object({ referenceKey: z.string().min(3).max(120), verificationNote: z.string().min(3).max(400), sourceSnapshotHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(), status: z.enum(["verified", "superseded"]).default("verified") }))
     .mutation(async ({ ctx, input }) => {
+      assertGovernedTarget(ctx.authority, true, SHARED_LIBRARY);
       const db = await dbOrThrow();
-      requirePlatformScope(await orgOf(db, ctx.user.id), "verified");
       const [r] = await db.select().from(regulatoryReferences).where(eq(regulatoryReferences.referenceKey, input.referenceKey)).limit(1);
       if (!r) return notFound(`Reference ${input.referenceKey}`);
       if (r.recordedByUserId === ctx.user.id) return refuse("The person who recorded a reference cannot verify it");
