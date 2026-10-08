@@ -229,6 +229,6 @@ JH tests must therefore:
 | Phase | Must stay green |
 |---|---|
 | JH-1 | `pnpm check`; the new pure suites; `pnpm test` unchanged otherwise; test-file ratchet at 0 |
-| JH-2 | All of JH-1, plus: `server/migrationSlots.test.ts` (head pin → `0254`), `scripts/verify-parity.sh`, `server/columnParity.test.ts` (DB), `server/procedureAuthorization.test.ts` (count bumped with comment), `scripts/procedure-census.ts --enforce`, `server/currentStateMetrics.test.ts` after `bash scripts/current-state.sh`, `scripts/verify-fixture-isolation.sh` |
+| JH-2 | All of JH-1, plus: `server/migrationSlots.test.ts` (head pin → the slot JH-2 actually takes), `scripts/verify-parity.sh`, `server/columnParity.test.ts` (DB), `server/procedureAuthorization.test.ts` (count bumped with comment), `scripts/procedure-census.ts --enforce`, `server/currentStateMetrics.test.ts` after `bash scripts/current-state.sh`, `scripts/verify-fixture-isolation.sh` |
 | JH-3/4 | All of the above, plus `server/billing.db.test.ts`, `server/financeScopeCoverage.test.ts`, the payroll suites (`payrollP0`, `payrollCompensation`, `payrollSchedule`, `payrollApiAuthorization`) |
 | JH-5 | Full `scripts/ci-gate.sh` on MariaDB 10.11, then `pnpm build`, then the runtime smoke test |

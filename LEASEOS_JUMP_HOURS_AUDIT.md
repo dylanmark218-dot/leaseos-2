@@ -174,7 +174,10 @@ Original timestamps are protected by convention and by the hashed revision snaps
   - Satisfy the procedure census pin (`server/_core/procedureCensus.pin.json`).
 - **Migrations** (`LEASEOS_MIGRATION_POLICY.md`).
   - The filename is the registry.
-  - **The first free slot across all 164 remote branches is `0254`**: the highest slot on any remote branch is `0253`, and slots 0248/0249 are taken on side lineages.
+  - **Slot: not fixed here. Rescan at write time.**
+    - **Correction:** the JH-0 scan (about 21:56Z on 2026-10-08) reported `0254` as free. That was stale within minutes. `claude/leaseos-records-file-manager-bqgyjk` was pushed at 22:09Z (`821264a`) with `drizzle/0254_records_file_manager_indexes.sql`.
+    - A rescan after that push puts the first free slot at **`0255`**.
+    - JH-2 must rescan all lineages immediately before creating its file; first writer wins. The name `<NNNN>` is used below for that reason.
   - Update the `headSlot` pin in `server/migrationSlots.test.ts` (L152).
   - Keep `schema.ts` in parity: `scripts/verify-parity.sh`, and `server/columnParity.test.ts` on the DB.
 - **Generated state.** Any new table, migration, procedure or permission requires re-running `bash scripts/current-state.sh` and committing `LEASEOS_CURRENT_STATE.md`. `server/currentStateMetrics.test.ts` and gate 8 enforce this.
@@ -251,7 +254,7 @@ Billing and payroll both read the **same validated actual segments**, each appli
 - **Severity:** `material` when overlap ≥ a configurable tolerance (default 1 minute, owner-set); otherwise `informational`.
 - **It never mutates input.**
 
-### 4.4 JH-2 persistence (migration `0254_ticket_time_reconciliation.sql`, additive)
+### 4.4 JH-2 persistence (migration `<NNNN>_ticket_time_reconciliation.sql`, slot rescanned at write time, additive)
 
 The Exception Centre stores nothing, and LISO-02/05 are unbuilt, so a minimal durable record is required:
 
@@ -338,7 +341,7 @@ The Exception Centre stores nothing, and LISO-02/05 are unbuilt, so a minimal du
 ## 7. Recommended implementation sequence
 
 1. **JH-1:** `ticketTime.ts` + `ticketTimeOverlap.ts` + pure tests. Also add pure jump-pricing tests against the existing `priceQuantity`. No DB, no procedures, no migration.
-2. **JH-2:** migration `0254`, schema, exception and decision tables, permissions, procedures, tenancy and authorization DB tests, generated docs.
+2. **JH-2:** migration `<NNNN>` (rescan; `0255` at last check), schema, exception and decision tables, permissions, procedures, tenancy and authorization DB tests, generated docs.
 3. **JH-3:** billing readiness blocker, single-minimum reconciliation, measured/billed columns and customer document, `sliceCharge` fix.
 4. **JH-4:**
    - `payrollOvertime.ts` with verified rule profiles and a workweek anchor;

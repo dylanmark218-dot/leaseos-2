@@ -28,7 +28,7 @@
 |---|---|---|
 | 1 | `git status`, `git branch --show-current`, `git rev-parse HEAD`, `git log --oneline -10` | Clean tree, SHA above |
 | 2 | `git fetch origin '+refs/heads/*:refs/remotes/origin/*'` | 164 remote branches |
-| 3 | Per-branch `git ls-tree … drizzle/` slot scan (`LEASEOS_MIGRATION_POLICY.md` step 2) | Highest slot on any lineage is `0253`. **Next free slot: `0254`** |
+| 3 | Per-branch `git ls-tree … drizzle/` slot scan (`LEASEOS_MIGRATION_POLICY.md` step 2) | Highest slot on any lineage was `0253`, so `0254` was reported free. **Superseded:** `0254` was taken at 22:09Z (see Corrections) |
 | 4 | `pnpm install --frozen-lockfile` | OK. The lockfile and tree were unchanged |
 | 5 | `pnpm check` (`tsc --noEmit`) | **PASS**, exit 0, 1m25s |
 | 6 | `pnpm test` (full `vitest run`, serial) | **Incomplete.** It was stopped by the 10-minute background limit before the summary printed. See "Test results" |
@@ -96,6 +96,16 @@ Total: 43 + 14 + 4 + 3 + 1 = **65**, which matches the reported failed count.
 
 ---
 
+## Corrections (after owner review)
+
+- **Migration slot.**
+  - The scan in command 3 reported `0254` as free. It was stale. `claude/leaseos-records-file-manager-bqgyjk` was pushed at 2026-10-08T22:09:04Z (`821264a`) and holds `drizzle/0254_records_file_manager_indexes.sql`.
+  - A rescan after that push shows `0254` occupied on 1 lineage, so the first free slot is **`0255`**.
+  - JH-2 must rescan every lineage immediately before writing its migration; first writer wins. The documents now say `<NNNN>` rather than fixing a number.
+- **Toolchain.**
+  - Fix the Node runtime before the JH-5 real-DB gate run. The 21 tz failures come from Node 22.22.0 / tz 2025b; the repository pins 22.23.3 / tz 2026c.
+  - Track the 14 `fieldroute.test.ts` `UNAUTHORIZED` failures separately as pre-existing noise.
+
 ## Deliverables
 
 - `LEASEOS_JUMP_HOURS_AUDIT.md`: components, gaps, design, risks, rollback and owner decisions.
@@ -111,7 +121,7 @@ A check of every test that reads root markdown found that none of them needs a r
 | Phase | Paths |
 |---|---|
 | JH-1 | `server/_core/ticketTime.ts`, `server/_core/ticketTimeOverlap.ts`, `server/_core/ticketTime.test.ts`, `server/_core/ticketTimeOverlap.test.ts`, `server/_core/jumpPricing.test.ts`; `-0` normalisation in `server/_core/rateResolution.ts` `applyIncrement` |
-| JH-2 | `drizzle/0254_ticket_time_reconciliation.sql`, `drizzle/schema.ts`, `server/ticketTimeRouter.ts` + service, `server/_core/recordsAuthorization.ts`, `server/procedureAuthorization.test.ts`, `server/migrationSlots.test.ts`, `PROCEDURE_AUTHORIZATION_INVENTORY.md`, regenerated `LEASEOS_CURRENT_STATE.md`, `server/ticketTimeReconciliation.db.test.ts`, `server/tenantScopeTicketTime.db.test.ts` |
+| JH-2 | `drizzle/<NNNN>_ticket_time_reconciliation.sql` (slot rescanned at write time), `drizzle/schema.ts`, `server/ticketTimeRouter.ts` + service, `server/_core/recordsAuthorization.ts`, `server/procedureAuthorization.test.ts`, `server/migrationSlots.test.ts`, `PROCEDURE_AUTHORIZATION_INVENTORY.md`, regenerated `LEASEOS_CURRENT_STATE.md`, `server/ticketTimeReconciliation.db.test.ts`, `server/tenantScopeTicketTime.db.test.ts` |
 | JH-3 | `server/_core/billingEngine.ts` (blocker), `server/billingService.ts`, `server/customerCommercialService.ts` (`validateLine`), `server/_core/linePricing.ts`, `server/ticketTimeGates.db.test.ts` |
 | JH-4 | `server/_core/payrollOvertime.ts` + tests, rule-profile tables (a later slot), `server/payrollRouter.ts` / `payrollService.ts` gates, `server/hosWritePaths.test.ts` |
 | JH-5 | Full `scripts/ci-gate.sh` on MariaDB 10.11, `pnpm build`, checkpoint ZIP + SHA-256 |
