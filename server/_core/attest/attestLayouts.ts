@@ -9,7 +9,7 @@
  * `templateRevisionRef` is Document Control's template revision reference, held as a string with no
  * foreign key (design §3.8: "so the checkpoint compiles before DC merges"). Document Control's template
  * revisions are not on main; until they are, the reference names the form family and version the
- * preparer says this layout is for, and the layout's own version and released-immutable guard (0246)
+ * preparer says this layout is for, and the layout's own version and released-immutable guard (0250)
  * carry the "issued documents are never mutated" rule by themselves.
  *
  * The organization is the caller's; another organization's layout is "not found".
@@ -126,7 +126,7 @@ export async function createLayout(db: Db, caller: Caller, input: { templateRevi
   });
 }
 
-/** A draft's fields are replaced whole. A released layout refuses here and, beneath the service, in the database (0246). */
+/** A draft's fields are replaced whole. A released layout refuses here and, beneath the service, in the database (0250). */
 export async function updateLayout(db: Db, caller: Caller, layoutRef: string, input: { name?: string; pageCount?: number; fields: FieldInput[] }): Promise<LayoutView> {
   return db.transaction(async tx => {
     const row = await lockLayout(tx, caller, layoutRef);

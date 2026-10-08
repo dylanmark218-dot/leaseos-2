@@ -103,7 +103,7 @@ the rest of the field runtime is proven today).
 ## Checkpoint SA3 — templates, layouts, PDF
 
 **Status: built 2026-10-04** on the branch after SA2's closure (`main` `d41407f` merged in) under the
-owner's SA3 ruling (`docs/sign-attest/SA3_OWNER_RULING.md`); migrations `0245`–`0246`; record in
+owner's SA3 ruling (`docs/sign-attest/SA3_OWNER_RULING.md`); migrations `0249`–`0250` (built as `0245`–`0246`, moved on merging `main`); record in
 `docs/sign-attest/checkpoints/SA_IMPLEMENTATION_RECORD.md`. Built: layouts on a string
 `templateRevisionRef`, opening from a released layout, the finalized signed PDF (sealed JPEG pages
 embedded unchanged with vector marks, then a certificate; certificate only for other subjects) produced

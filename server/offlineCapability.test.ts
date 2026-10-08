@@ -3,9 +3,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  actionable, classRiskDisagreements, ClassRiskMismatch, DeviceAuthorityRefused,
-  envelopeFor, freshnessOf, offlineClassOf, runtimeAvailability, validateCapability,
-  type DeviceOperation, type LocalRecord,
+  actionable, classRiskDisagreements, ClassRiskMismatch,
+  freshnessOf, offlineClassOf, runtimeAvailability, validateCapability,
+  type DeviceOperation,
 } from "./_core/offlineCapability";
 import type { CapabilityMatrix } from "@shared/hardwareCapability";
 
@@ -88,35 +88,6 @@ describe("losing signal is not a way around the server", () => {
     const r = offlineOutcome(cap({ key: "billing.issueInvoice", riskLevel: "approval_required", requiresOnline: true }), { online: true, draftable: false });
     expect(r).toMatchObject({ outcome: "prepare_and_queue", reason: "server_decides" });
     expect(r.note).toContain("sent to the server now; nothing is done here");
-  });
-});
-
-describe("what syncs is evidence, never a verdict", () => {
-  const record = (o: Partial<LocalRecord> = {}): LocalRecord => ({
-    recordRef: "LR-1", capability: "safety.recordObservation", offlineClass: "local_capture",
-    observation: { note: "steer tire has wire showing", unit: "U-318" },
-    capturedAt: AT, deviceId: "TAB-9", ...o,
-  });
-
-  it("packages an observation as evidence", () => {
-    const e = envelopeFor(record(), null);
-    expect(e.kind).toBe("evidence");
-    expect(e.observation).toMatchObject({ unit: "U-318" });
-  });
-
-  it("carries the device's assessment as a claim with its basis, not as an answer", () => {
-    const e = envelopeFor(record(), { claim: "route appears legal", basis: "cached bridge limits, package of 2026-09-01" });
-    expect(e.deviceAssessment).toMatchObject({ claim: "route appears legal" });
-    // "The local model thought it was legal" and "it is legal" read the same to
-    // a column and entirely differently to a regulator.
-    expect(e.note).toContain("The server's engines decide; this is not their answer");
-  });
-
-  it("refuses to record a server-authoritative capability as done by a device", () => {
-    expect(() => envelopeFor(record({ capability: "oos.release", offlineClass: "server_authoritative" }), null))
-      .toThrow(DeviceAuthorityRefused);
-    expect(() => envelopeFor(record({ capability: "oos.release", offlineClass: "server_authoritative" }), null))
-      .toThrow(/Prepare it and let the server decide/);
   });
 });
 

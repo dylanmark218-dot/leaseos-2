@@ -515,11 +515,14 @@ d("SA2 closure review — replay, supersede, authority at submit, key rotation",
     const s2 = await signOffline(T2, o2);
     const other = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ type: "spki", format: "der" }).toString("base64");
     await callerFor(driver).device.rotateKey({ deviceRef: T2.deviceRef, newPublicKeySpkiBase64: other, reason: "reissued by the office" });
-    expect((await sync(T2)).synchronized).toBe(2);   // marks land under the just-retired key (inside the grace window); the envelope's connection drops
+    const droppedT2 = await sync(T2);
+    expect(droppedT2.synchronized).toBe(2);   // marks land under the just-retired key (inside the grace window); the envelope's connection drops
+    expect(droppedT2).toMatchObject({ next: "retry", retryAt: expect.any(String) });   // a lost connection backs the queue off (HS5), sessions as captures
     await pool.execute("UPDATE deviceKeyEvents k JOIN fieldDevices d ON d.id = k.fieldDeviceId SET k.validUntil = DATE_SUB(NOW(), INTERVAL 4 DAY) WHERE d.deviceRef = ? AND k.keyFingerprint = ?", [T2.deviceRef, await T2.keystore.fingerprint()]);
     const T2b = new SyncEngine({ store: T2.store, vault: T2.vault, keystore: T2.keystore, transport: transportFor(driver), connectivity: T2.net, clock: T2.clock, platform: "android" });
     T2.clock.set(REAL());
-    expect((await T2b.syncOnce()).sessions).toMatchObject({ sent: 1, rejected: 1 });
+    expect((await T2b.syncOnce()).sessions).toMatchObject({ sent: 0 });   // still inside the back-off: nothing is sent
+    expect((await T2b.syncOnce({ force: true })).sessions).toMatchObject({ sent: 1, rejected: 1 });   // the connection comes back
     const refused = (await T2.store.getAttestSession(s2.localId))!;
     expect(refused).toMatchObject({ state: "failed", lastCode: "KEY_FINGERPRINT_MISMATCH", lastError: expect.stringContaining("grace window") });
     expect((await rows("SELECT COUNT(*) AS n FROM attestSigningSessions WHERE sessionRef = ?", [s2.sessionRef]))[0]!.n).toBe(0);   // an envelope refusal is not a session row

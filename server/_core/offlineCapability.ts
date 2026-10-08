@@ -136,58 +136,6 @@ export function runtimeAvailability(operation: DeviceOperation, ctx: { hardware:
 }
 
 /* ------------------------------------------------------------------ */
-/* What syncs, and as what                                              */
-/* ------------------------------------------------------------------ */
-
-export type LocalRecord = {
-  recordRef: string;
-  capability: string;
-  offlineClass: OfflineClass;
-  /** What the device observed, in the words or values it captured. */
-  observation: Record<string, unknown>;
-  capturedAt: Date;
-  deviceId: string;
-};
-
-export type SyncEnvelope = {
-  recordRef: string;
-  /** Always evidence. Never a decision the device reached about that evidence. */
-  kind: "evidence";
-  observation: Record<string, unknown>;
-  capturedAt: Date;
-  deviceId: string;
-  /** What the device believed, kept as a proposal for the server to evaluate. */
-  deviceAssessment: { claim: string; basis: string } | null;
-  note: string;
-};
-
-export class DeviceAuthorityRefused extends Error {}
-
-/**
- * Package a local record for the server.
- *
- * A device assessment travels as a claim with its basis, never as a verdict.
- * The difference matters: "the local model thought the route was legal" and
- * "the route is legal" are the same sentence to a database column and entirely
- * different to a regulator.
- */
-export function envelopeFor(record: LocalRecord, assessment: { claim: string; basis: string } | null): SyncEnvelope {
-  if (record.offlineClass === "server_authoritative") {
-    throw new DeviceAuthorityRefused(
-      `${record.capability} is server-authoritative and cannot be recorded as done by a device. Prepare it and let the server decide.`,
-    );
-  }
-  return {
-    recordRef: record.recordRef, kind: "evidence",
-    observation: record.observation, capturedAt: record.capturedAt, deviceId: record.deviceId,
-    deviceAssessment: assessment,
-    note: assessment
-      ? "The device's assessment travels as a claim with its basis. The server's engines decide; this is not their answer."
-      : "Observation only.",
-  };
-}
-
-/* ------------------------------------------------------------------ */
 /* Where an answer came from                                            */
 /* ------------------------------------------------------------------ */
 

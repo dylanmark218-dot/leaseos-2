@@ -1,8 +1,8 @@
--- 0246 — Sign & Attest, SA3: what "released" and "finalized artifact" mean to the database.
+-- 0250 — Sign & Attest, SA3: what "released" and "finalized artifact" mean to the database.
 -- Compound bodies: this file contains trigger DDL and nothing else (apply-migrations.sh wraps a file
 -- whose lines include a bare BEGIN in a DELIMITER block).
 --
--- Slot: follows 0245 on this branch (docs/architecture/MIGRATION_COLLISION_REGISTER.md).
+-- Slot: follows 0249 (built as 0245/0246, moved when main took 0245) (docs/architecture/MIGRATION_COLLISION_REGISTER.md).
 --
 -- A released layout is the field set every document opened from it was copied from; editing it would
 -- make the record of what was presented for signing disagree with itself. It may only be retired. An

@@ -10,12 +10,26 @@
  * A revoked device is told so once and stops trying — its captures are
  * retained as failed with the reason, for recapture on an enrolled device.
  * Key rotation happens here too, before the push, when the key is old.
+ *
+ * A send that does not complete is handled by the HS5 queue rules
+ * (`shared/clientContract.ts`): a lost connection or a busy server leaves the
+ * capture queued and backs the engine off; an expired session or a refused app
+ * version holds the whole queue until it is cleared; a lost versioned write is
+ * a conflict; only a real refusal is `failed`. The first device-wide failure
+ * stops the pass — sending the rest into the same dead connection would only
+ * mark them too.
  */
 
 import { ATTEST_ENVELOPE_FORMAT, ATTEST_SESSION_FORMAT, attestRefusalIsSettled, type AttestEnvelope, type OfflineAttestMark } from "@shared/attest";
+import { classifySendFailure, queueDisposition, retryDelayMs, scopeTransition, type QueueDisposition, type ScopeTransition, type SessionObservation, type SessionScope } from "@shared/clientContract";
 import { isDirectCapture, type CaptureKind, type Clock, type Connectivity, type FileVault, type Keystore, type LocalAttestSession, type LocalCapture, type LocalStore, type Transport } from "./contracts";
 import { canonicalJson, sha256Hex, sha256HexOfString, toBase64 } from "./crypto";
 import { Outbox } from "./outbox";
+
+/** The queue is held until the user signs in again, or the app is updated. */
+export type SyncHold = "reauth" | "upgrade";
+
+const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export const KEY_ROTATION_DAYS = 30;
 export const MAX_ITEMS_PER_PACKAGE = 500;
@@ -83,6 +97,18 @@ export type SyncOutcome = {
   conflicts: number;
   deviceStatus: "active" | "revoked" | "unknown";
   rotatedKey: boolean;
+  /** Set when the pass stopped on a device-wide failure: what the queue does next. */
+  next: Extract<QueueDisposition, "retry" | "reauth" | "upgrade"> | null;
+  /** For `retry`: the earliest time an automatic pass will try again. */
+  retryAt: string | null;
+  /**
+   * Set when the pass did not send because of who the device is acting for
+   * (`scopeTransition`): `switch` — the queue belongs to another sign-in or
+   * company; `hold` — the session is not confirmed; `revoked` — access was
+   * withdrawn, so the shell should also stop showing cached records.
+   */
+  scope?: Exclude<ScopeTransition, "keep">;
+  /** SA2 — the signing sessions this pass sent after the captures (none when the pass stopped first). */
   sessions: AttestSessionSyncOutcome;
 };
 
@@ -90,8 +116,88 @@ const NO_SESSIONS: AttestSessionSyncOutcome = { sent: 0, accepted: 0, rejected: 
 
 export class SyncEngine {
   private outbox: Outbox;
-  constructor(private deps: { store: LocalStore; vault: FileVault; keystore: Keystore; transport: Transport; connectivity: Connectivity; clock: Clock; platform: "android" | "ios" | "web" }) {
+  constructor(private deps: { store: LocalStore; vault: FileVault; keystore: Keystore; transport: Transport; connectivity: Connectivity; clock: Clock; platform: "android" | "ios" | "web"; jitter?: () => number;
+    /**
+     * Asks the server who this session is and which company it acts for —
+     * `observeSession` over `session.context`. When given, nothing is sent
+     * unless that answer matches the person and company the queue was
+     * captured under. The shell supplies it; a test rig may leave it out.
+     */
+    session?: () => Promise<SessionObservation> }) {
     this.outbox = new Outbox(deps.store, deps.vault, deps.clock);
+  }
+
+  /** Why the queue is held, if it is. Cleared by `clearHold` once the user has signed in again or the app has updated. */
+  async hold(): Promise<{ hold: SyncHold; reason: string } | null> {
+    const hold = (await this.deps.store.getMeta("syncHold")) as SyncHold | "" | null;
+    return hold ? { hold, reason: (await this.deps.store.getMeta("syncHoldReason")) ?? "" } : null;
+  }
+
+  async clearHold(): Promise<void> {
+    await this.deps.store.setMeta("syncHold", "");
+    await this.deps.store.setMeta("syncHoldReason", "");
+  }
+
+  /** Stop at a device-wide failure: hold the queue, or back off before the next automatic pass. */
+  private async stopFor(next: NonNullable<SyncOutcome["next"]>, reason: string): Promise<string | null> {
+    if (next !== "retry") {
+      await this.deps.store.setMeta("syncHold", next);
+      await this.deps.store.setMeta("syncHoldReason", reason);
+      return null;
+    }
+    const streak = Number((await this.deps.store.getMeta("syncRetryStreak")) ?? "0") + 1;
+    await this.deps.store.setMeta("syncRetryStreak", String(streak));
+    const retryAt = new Date(this.deps.clock.now().getTime() + retryDelayMs(streak - 1, (this.deps.jitter ?? Math.random)())).toISOString();
+    await this.deps.store.setMeta("syncNotBefore", retryAt);
+    return retryAt;
+  }
+
+  private async clearBackoff(): Promise<void> {
+    await this.deps.store.setMeta("syncRetryStreak", "0");
+    await this.deps.store.setMeta("syncNotBefore", "");
+  }
+
+  /** Back to `queued`, keeping what was learned (server id, seal) so the retry is cheap and idempotent. */
+  private async requeue(localId: string, reason: string): Promise<void> {
+    const latest = await this.deps.store.getCapture(localId);
+    if (latest?.syncState === "syncing") await this.deps.store.putCapture({ ...latest, syncState: "queued", lastError: reason, updatedAt: this.deps.clock.now().toISOString() });
+  }
+
+  /** The person and company this device's queue was captured under, once bound. */
+  async boundScope(): Promise<Pick<SessionScope, "userRef" | "tenantId"> | null> {
+    const userRef = await this.deps.store.getMeta("scopeUserRef");
+    const tenantId = await this.deps.store.getMeta("scopeTenantId");
+    return userRef && tenantId ? { userRef, tenantId } : null;
+  }
+
+  /**
+   * Null when the pass may send. The first confirmed session binds the queue;
+   * from then on only that person in that company can hand it over. Another
+   * sign-in gets `switch` — the shell opens a separate store for it under
+   * `localNamespace` — and this queue waits for its owner. It is never
+   * re-attributed by sending it under whoever is signed in now.
+   */
+  private async checkScope(): Promise<{ transition: Exclude<ScopeTransition, "keep">; reason: string; next: SyncOutcome["next"] } | null> {
+    if (!this.deps.session) return null;
+    let observed: SessionObservation;
+    try { observed = await this.deps.session(); }
+    catch (e) { observed = classifySendFailure(e) === "unauthenticated" ? { state: "unconfirmed", why: "sign_in" } : { state: "unreachable" }; }
+    const bound = await this.boundScope();
+    const transition = scopeTransition(bound, observed);
+    if (transition === "keep") return null;
+    if (transition === "switch" && !bound && observed.state === "confirmed") {
+      await this.deps.store.setMeta("scopeUserRef", observed.scope.userRef);
+      await this.deps.store.setMeta("scopeTenantId", observed.scope.tenantId);
+      return null;
+    }
+    if (transition === "revoked") return { transition, reason: "Your access to this company was withdrawn — captures stay on the device for an administrator and are not sent", next: null };
+    if (transition === "switch") return { transition, reason: "These captures were made under another sign-in or company — they wait for that person and are not sent under this one", next: null };
+    const why = observed.state === "unconfirmed" ? observed.why : "unreachable";
+    return {
+      transition,
+      reason: why === "sign_in" ? "Sign in again to send — captures stay queued on the device" : why === "choose_organization" ? "Choose which company you are working for to send — captures stay queued on the device" : "Could not confirm your session — captures stay queued on the device",
+      next: why === "sign_in" ? "reauth" : null,
+    };
   }
 
   /** Enroll once; the server assigns the device reference and the office activates it. */
@@ -122,16 +228,37 @@ export class SyncEngine {
    * One pass: the queued captures as a signed package, then (SA2) every signing session whose mark
    * files are now on the server, as its own signed envelope. A session is never sent ahead of its
    * marks: the server verifies the strokes it holds, so it must hold them first (§6.2 step 4).
+   * Sessions obey the same queue rules as captures: nothing is sent while the device is offline,
+   * unenrolled, revoked, held, backing off, stopped on a device-wide failure, or signed in as anyone
+   * but the person and company the queue was captured under. `force` is for a person pressing
+   * "sync now" or the connection coming back: it skips the retry back-off, never a hold.
    */
-  async syncOnce(): Promise<SyncOutcome> {
-    const captures = await this.syncCaptures();
-    if (!captures.attempted && (captures.deviceStatus === "revoked" || /^Offline|not enrolled/.test(captures.reason))) return { ...captures, sessions: NO_SESSIONS };
+  async syncOnce(opts: { force?: boolean } = {}): Promise<SyncOutcome> {
+    const captures = await this.syncCaptures(opts);
+    const done = (sessions: AttestSessionSyncOutcome = NO_SESSIONS): SyncOutcome => ({ ...captures, sessions });
+    if (captures.next || captures.scope || captures.deviceStatus === "revoked") return done();
+    if (!(await this.deps.connectivity.online())) return done();
     const deviceRef = await this.deps.store.getMeta("deviceRef");
-    if (!deviceRef) return { ...captures, sessions: NO_SESSIONS };
-    const sessions = await this.pushAttestSessions(deviceRef);
-    const attempted = captures.attempted || sessions.sent > 0;
-    const reason = captures.attempted ? captures.reason : sessions.sent > 0 ? `Sent ${sessions.sent} signing session(s)` : sessions.waiting > 0 ? `${sessions.waiting} signing session(s) waiting for their marks to synchronize` : captures.reason;
-    return { ...captures, attempted, reason, sessions };
+    if (!deviceRef || (await this.deps.store.getMeta("deviceStatus")) === "revoked") return done();
+    const queued = await this.completedQueuedSessions();
+    if (queued.length === 0) return done();
+    // With no captures to send, the capture pass never asked who this device is acting for; a session needs that answer too.
+    if (!captures.attempted) {
+      const scope = await this.checkScope();
+      if (scope) return { ...captures, reason: scope.reason, next: scope.next, scope: scope.transition, sessions: NO_SESSIONS };
+    }
+    const { outcome: sessions, stop, answered } = await this.sendAttestSessions(deviceRef, queued);
+    const attempted = captures.attempted || sessions.sent > 0 || stop !== null;
+    let next: SyncOutcome["next"] = captures.next;
+    let retryAt: string | null = captures.retryAt;
+    if (stop) { next = stop.next; retryAt = await this.stopFor(stop.next, stop.reason); }
+    else if (answered && !captures.attempted) await this.clearBackoff();   // the server answered: the connection is good
+    const reason = stop ? `Signing sessions stay queued (${stop.reason})`
+      : captures.attempted ? captures.reason
+      : sessions.sent > 0 ? `Sent ${sessions.sent} signing session(s)`
+      : sessions.waiting > 0 ? `${sessions.waiting} signing session(s) waiting for their marks to synchronize`
+      : captures.reason;
+    return { ...captures, attempted, reason, next, retryAt, sessions };
   }
 
   /**
@@ -142,9 +269,19 @@ export class SyncEngine {
    * with the office's reason, because retrying cannot change a superseded document.
    */
   async pushAttestSessions(deviceRef: string): Promise<AttestSessionSyncOutcome> {
+    return (await this.sendAttestSessions(deviceRef, await this.completedQueuedSessions())).outcome;
+  }
+
+  private async completedQueuedSessions(): Promise<LocalAttestSession[]> {
+    return (await this.deps.store.listAttestSessions({ state: "queued" })).filter(s => s.deviceSignature && s.completedAt);
+  }
+
+  private async sendAttestSessions(deviceRef: string, queued: LocalAttestSession[]): Promise<{ outcome: AttestSessionSyncOutcome; stop: { next: NonNullable<SyncOutcome["next"]>; reason: string } | null; answered: boolean }> {
     const out: AttestSessionSyncOutcome = { sent: 0, accepted: 0, rejected: 0, waiting: 0 };
+    let stop: { next: NonNullable<SyncOutcome["next"]>; reason: string } | null = null;
+    let answered = false;
     const put = async (s: LocalAttestSession, patch: Partial<LocalAttestSession>) => { await this.deps.store.putAttestSession({ ...s, ...patch, updatedAt: this.deps.clock.now().toISOString() }); };
-    for (const s of await this.deps.store.listAttestSessions({ state: "queued" })) {
+    for (const s of queued) {
       if (!s.deviceSignature || !s.completedAt) continue;   // not completed: nothing to send
       const marks: OfflineAttestMark[] = [];
       let ready = true;
@@ -180,10 +317,15 @@ export class SyncEngine {
       try {
         r = await this.deps.transport.submitAttestSession({ deviceRef, signedWithFingerprint: await this.deps.keystore.fingerprint(), signatureP1363Base64, signedPayloadJson });
       } catch (e) {
-        // A dropped connection is not a refusal: back to queued, reason kept, same session next time.
-        await put(s, { state: "queued", attempts: s.attempts + 1, lastError: e instanceof Error ? e.message : String(e) });
+        // A send that did not complete is never a refusal of the session: it stays queued, reason kept,
+        // the same session next time. A device-wide failure (lost connection, expired sign-in, refused
+        // app version) also stops the pass under the HS5 queue rules, exactly as it does for captures.
+        await put(s, { state: "queued", attempts: s.attempts + 1, lastError: errorMessage(e) });
+        const disposition = queueDisposition(classifySendFailure(e));
+        if (disposition === "retry" || disposition === "reauth" || disposition === "upgrade") { stop = { next: disposition, reason: errorMessage(e) }; break; }
         continue;
       }
+      answered = true;
       out.sent++;
       if (r.state !== "rejected") { out.accepted++; await put(s, { state: "synchronized", attempts: s.attempts + 1, lastError: null, lastCode: null, serverResult: r }); continue; }
       if (attestRefusalIsSettled(r.code)) { out.accepted++; await put(s, { state: "synchronized", attempts: s.attempts + 1, lastError: null, lastCode: r.code, serverResult: r }); continue; }
@@ -204,20 +346,27 @@ export class SyncEngine {
       if (r.code === "DEVICE_NOT_ACTIVE" || r.code === "DEVICE_NOT_ENROLLED") await this.deps.store.setMeta("deviceStatus", "revoked");
       await put(s, { state: "failed", attempts: s.attempts + 1, lastError: r.reason, lastCode: r.code, serverResult: r });
     }
-    return out;
+    return { outcome: out, stop, answered };
   }
 
-  private async syncCaptures(): Promise<Omit<SyncOutcome, "sessions">> {
-    const none = (reason: string, deviceStatus: SyncOutcome["deviceStatus"] = "unknown"): Omit<SyncOutcome, "sessions"> => ({ attempted: false, reason, packageRef: null, synchronized: 0, failed: 0, conflicts: 0, deviceStatus, rotatedKey: false });
+  private async syncCaptures(opts: { force?: boolean }): Promise<Omit<SyncOutcome, "sessions">> {
+    const none = (reason: string, deviceStatus: SyncOutcome["deviceStatus"] = "unknown", next: SyncOutcome["next"] = null, retryAt: string | null = null): Omit<SyncOutcome, "sessions"> => ({ attempted: false, reason, packageRef: null, synchronized: 0, failed: 0, conflicts: 0, deviceStatus, rotatedKey: false, next, retryAt });
     if (!(await this.deps.connectivity.online())) return none("Offline — captures are queued on the device and will sync when a connection returns");
     const deviceRef = await this.deps.store.getMeta("deviceRef");
     if (!deviceRef) return none("Device not enrolled");
     if ((await this.deps.store.getMeta("deviceStatus")) === "revoked") return none("This device was revoked — recapture on an enrolled device", "revoked");
+    const held = await this.hold();
+    if (held) return none(held.hold === "reauth" ? `Sign in again to send — captures stay queued on the device (${held.reason})` : `Update the app to send — captures stay queued on the device (${held.reason})`, "unknown", held.hold);
+    const notBefore = await this.deps.store.getMeta("syncNotBefore");
+    if (!opts.force && notBefore && new Date(notBefore).getTime() > this.deps.clock.now().getTime()) return none(`Waiting to retry — captures stay queued on the device until ${notBefore}`, "unknown", "retry", notBefore);
 
     // 0205/0206 — direct captures (a message, an acknowledgement, a response to open work) go to
     // their own procedure through BoardQueue. Packaging one would upload a conversation as evidence.
     const queued = prioritizeQueuedCaptures((await this.deps.store.listCaptures({ syncState: "queued" })).filter(c => !isDirectCapture(c.kind))).slice(0, MAX_ITEMS_PER_PACKAGE);
     if (queued.length === 0) return none("Nothing to sync", "active");
+    // Asked only when there is something to send: who is signed in, and for which company.
+    const scope = await this.checkScope();
+    if (scope) return { ...none(scope.reason, "unknown", scope.next), scope: scope.transition };
 
     // Rotate an old key before pushing with it.
     let rotated = false;
@@ -237,6 +386,8 @@ export class SyncEngine {
     const items: Parameters<Transport["receivePackage"]>[0]["items"] = [];
     const byEvidenceId = new Map<number, LocalCapture>();
     let failed = 0;
+    let conflicts = 0;
+    let stoppedBy: { next: NonNullable<SyncOutcome["next"]>; reason: string } | null = null;
 
     for (const c of queued) {
       await this.outbox.markSyncing(c.localId, packageRef);
@@ -273,12 +424,27 @@ export class SyncEngine {
         });
         byEvidenceId.set(evidenceId, c);
       } catch (e) {
-        failed++;
-        await this.outbox.markFailed(c.localId, e instanceof Error ? e.message : String(e));
+        const disposition = queueDisposition(classifySendFailure(e));
+        if (disposition === "failed") { failed++; await this.outbox.markFailed(c.localId, errorMessage(e)); continue; }
+        if (disposition === "needs_person") { conflicts++; await this.outbox.markConflict(c.localId, errorMessage(e)); continue; }
+        // Device-wide: this capture goes back to the queue and the pass stops here.
+        await this.requeue(c.localId, errorMessage(e));
+        stoppedBy = { next: disposition, reason: errorMessage(e) };
+        break;
       }
     }
 
-    if (items.length === 0) return { attempted: true, reason: "Every item failed before packaging", packageRef, synchronized: 0, failed, conflicts: 0, deviceStatus: "active", rotatedKey: rotated };
+    // A held session or app cannot send a package either; what was prepared goes back to the queue
+    // with its server id and seal kept. A lost connection still tries: the package may get through.
+    if (stoppedBy && stoppedBy.next !== "retry") {
+      for (const c of Array.from(byEvidenceId.values())) await this.requeue(c.localId, stoppedBy.reason);
+      await this.stopFor(stoppedBy.next, stoppedBy.reason);
+      return { attempted: true, reason: stoppedBy.reason, packageRef, synchronized: 0, failed, conflicts, deviceStatus: "active", rotatedKey: rotated, next: stoppedBy.next, retryAt: null };
+    }
+    if (items.length === 0) {
+      const retryAt = stoppedBy ? await this.stopFor("retry", stoppedBy.reason) : null;
+      return { attempted: true, reason: stoppedBy ? `Connection lost — captures stay queued (${stoppedBy.reason})` : "Every item failed before packaging", packageRef, synchronized: 0, failed, conflicts, deviceStatus: "active", rotatedKey: rotated, next: stoppedBy ? "retry" : null, retryAt };
+    }
 
     // 4. Sign the complete canonical package with the non-exportable device key.
     // WebCrypto ECDSA emits IEEE-P1363 r||s; the server verifies that exact format.
@@ -292,13 +458,21 @@ export class SyncEngine {
     try {
       receipt = await this.deps.transport.receivePackage({ deviceRef, packageRef, queuedAt, signedWithFingerprint: await this.deps.keystore.fingerprint(), signedAt, nonce, signatureP1363Base64, items, recordUpdates });
     } catch (e) {
-      // Upload/seal may have succeeded before the network failed. Return captures
-      // to queued so idempotent retry can finish instead of stranding `syncing`.
-      for (const c of Array.from(byEvidenceId.values())) {
-        const latest = await this.deps.store.getCapture(c.localId);
-        if (latest?.syncState === "syncing") await this.deps.store.putCapture({ ...latest, syncState: "queued", lastError: e instanceof Error ? e.message : String(e), updatedAt: this.deps.clock.now().toISOString() });
+      // Upload/seal may have succeeded before the send failed; each prepared capture keeps its
+      // server id and seal, so whatever happens next is an idempotent retry, never a duplicate.
+      const reason = errorMessage(e);
+      const disposition = queueDisposition(classifySendFailure(e));
+      const prepared = Array.from(byEvidenceId.values());
+      if (disposition === "failed" || disposition === "needs_person") {
+        for (const c of prepared) {
+          if (disposition === "failed") await this.outbox.markFailed(c.localId, reason);
+          else await this.outbox.markConflict(c.localId, reason);
+        }
+        return { attempted: true, reason, packageRef, synchronized: 0, failed: failed + (disposition === "failed" ? prepared.length : 0), conflicts: conflicts + (disposition === "needs_person" ? prepared.length : 0), deviceStatus: "active", rotatedKey: rotated, next: null, retryAt: null };
       }
-      throw e;
+      for (const c of prepared) await this.requeue(c.localId, reason);
+      const retryAt = await this.stopFor(disposition, reason);
+      return { attempted: true, reason, packageRef, synchronized: 0, failed, conflicts, deviceStatus: "active", rotatedKey: rotated, next: disposition, retryAt };
     }
     await this.deps.store.putPackage({ packageRef, captureIds: Array.from(byEvidenceId.values()).map(c => c.localId), queuedAt: queuedAt.toISOString(), state: receipt.state === "rejected" ? "rejected" : receipt.rejected > 0 ? "partial" : "accepted", receipt, attempts: 1 });
 
@@ -306,7 +480,7 @@ export class SyncEngine {
       const revoked = /revoked|not enrolled|unknown device|suspended/i.test(receipt.reason ?? "");
       if (revoked) await this.deps.store.setMeta("deviceStatus", "revoked");
       for (const c of Array.from(byEvidenceId.values())) await this.outbox.markFailed(c.localId, receipt.reason ?? "Package rejected");
-      return { attempted: true, reason: receipt.reason ?? "Package rejected", packageRef, synchronized: 0, failed: failed + byEvidenceId.size, conflicts: 0, deviceStatus: revoked ? "revoked" : "active", rotatedKey: rotated };
+      return { attempted: true, reason: receipt.reason ?? "Package rejected", packageRef, synchronized: 0, failed: failed + byEvidenceId.size, conflicts, deviceStatus: revoked ? "revoked" : "active", rotatedKey: rotated, next: null, retryAt: null };
     }
     let synchronized = 0;
     const verdicts = new Map((receipt.itemVerdicts ?? []).map(v => [v.evidenceRecordId, v]));
@@ -316,7 +490,12 @@ export class SyncEngine {
       else if (!v && receipt.rejected > 0 && receipt.verified === 0) { failed++; await this.outbox.markFailed(c.localId, "Package not verified"); }
       else { synchronized++; await this.outbox.markSynchronized(c.localId); }
     }
-    return { attempted: true, reason: `Sent ${items.length} item(s)`, packageRef, synchronized, failed, conflicts: receipt.conflicts, deviceStatus: "active", rotatedKey: rotated };
+    // The server answered. If the pass stopped early on a lost connection, the rest of the queue
+    // still waits out the back-off; otherwise the connection is good and the back-off resets.
+    let retryAt: string | null = null;
+    if (stoppedBy) retryAt = await this.stopFor("retry", stoppedBy.reason);
+    else await this.clearBackoff();
+    return { attempted: true, reason: stoppedBy ? `Sent ${items.length} item(s); connection lost before the rest — they stay queued (${stoppedBy.reason})` : `Sent ${items.length} item(s)`, packageRef, synchronized, failed, conflicts: conflicts + receipt.conflicts, deviceStatus: "active", rotatedKey: rotated, next: stoppedBy ? "retry" : null, retryAt };
   }
 }
 

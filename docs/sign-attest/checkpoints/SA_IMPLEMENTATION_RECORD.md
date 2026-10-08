@@ -240,11 +240,14 @@ SA3 by its ruling), offline decline (unassigned), templates and PDF (SA3), saved
 
 ---
 
-## Checkpoint SA3 — a document prepared with positioned fields, signed, and finalized into a deterministic signed PDF (0245–0246)
+## Checkpoint SA3 — a document prepared with positioned fields, signed, and finalized into a deterministic signed PDF (0249–0250)
 
 **Built on** the SA2-frozen branch (`8f5f91d`, `main` `d41407f` merged in). Owner ruling:
 `docs/sign-attest/SA3_OWNER_RULING.md`. Migration slots re-scanned at commit time against `main`
-`251f7586` and every remote ref (`0242`–`0244` are other branches'; nothing claims `0245`+).
+`251f7586` and every remote ref (`0242`–`0244` are other branches'; nothing claimed `0245`+), so SA3 was built
+as `0245`–`0246`. While it was unmerged, `main` took `0245` (Client Services Portal) and `0247` (billing) and open
+branches took `0246` and `0248`; on merging `main` `a16ff20` (2026-10-08) SA3 moved, unchanged, to **`0249`–`0250`**,
+the first slots free on `main` and every remote ref. The SHAs below (`b2aca98`) carry the old file names.
 
 **Authority reconciled.** The plan's SA3 (templates, layouts, PDF) and the design's §3.8, §5 and D-02,
 against what `main` actually has:
@@ -264,14 +267,14 @@ against what `main` actually has:
 | Billing | Sign & Attest owns the evidence; invoicing reads `attestProofFor` | `attestProofFor` (SA1) prefers a `finalized_pdf` artifact | No billing code; the proof now names the signed PDF's ref and hash |
 
 Contradictions called out: the plan names `018x` for the migration and places the editor and the
-review screen in SA2, both overtaken (slots `0245`–`0246`; the screens moved here by the ruling). The
+review screen in SA2, both overtaken (slots `0249`–`0250`; the screens moved here by the ruling). The
 plan says "extend `ticketPdf.ts`"; changing the field ticket's renderer would change that document's
 bytes, so the approach is followed in a new module instead.
 
-**What it adds.** `attestFieldLayouts` (`0245`): a versioned set of fields for one template revision,
+**What it adds.** `attestFieldLayouts` (`0249`): a versioned set of fields for one template revision,
 `draft` → `released` → `retired`; one draft at a time; release fixes the fields and their hash
 (`sha256` of the canonical field list); a new version supersedes the last for new documents only.
-`0246` (trigger-only): a released layout's fields, hash, version and template never change and it is
+`0250` (trigger-only): a released layout's fields, hash, version and template never change and it is
 never deleted (only a retirement may be recorded once); an artifact's content, hash, storage key and
 renderer are never rewritten, the row is never deleted, and a filing pointer (`evidenceRecordId`,
 `registerDocumentId`) may go from NULL to a value once. `attest.open` with `layoutRef` (exclusive with
