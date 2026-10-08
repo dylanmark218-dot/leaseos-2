@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { isShowcaseMode, refusesShowcaseWrite, setShowcaseMode } from "../client/src/lib/showcaseGuard";
 
-const DEMO = /JOB-08421|TR-2026-000812|unitId: 247|jobId: 1\b|operatorId: 1\b|53\.557|-113\.286|Imported \+ driver verified|Industrial road graph|Evidence marked as verified/;
+const DEMO = /JOB-08421|TR-2026-000812|unitId: 247|jobId: 1\b|operatorId: 1\b|53\.557|-113\.286|Imported \+ driver verified|Industrial road graph|Evidence marked as verified|DEMO-HOS-|DEMO_HOS_/;
 const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : []);
 
 describe("the showcase link", () => {
@@ -37,13 +37,13 @@ describe("demonstration data is quarantined", () => {
   });
   it("mounts every showcase page inside ShowcaseFrame, and only under /showcase", () => {
     const app = readFileSync("client/src/App.tsx", "utf8");
-    for (const page of ["Home", "RouteSafetyWorkspace", "LocationWorkspace", "TripOperationsWorkspace", "FleetWorkspace", "BillingSafetyWorkspace", "ComplianceEngine", "OfflineVault"]) {
+    for (const page of ["Home", "RouteSafetyWorkspace", "LocationWorkspace", "TripOperationsWorkspace", "FleetWorkspace", "BillingSafetyWorkspace", "ComplianceEngine", "OfflineVault", "HosLogbookWorkspace"]) {
       const uses = app.match(new RegExp(`<${page} />`, "g")) ?? [];
       const framed = app.match(new RegExp(`<ShowcaseFrame[^>]*><${page} /></ShowcaseFrame>`, "g")) ?? [];
       expect(framed.length, `${page} must render only inside ShowcaseFrame`).toBe(uses.length);
       expect(app).toMatch(new RegExp(`path="/showcase[^"]*" component=\\{\\(\\) => <ShowcaseFrame[^>]*><${page} />`));
     }
-    for (const page of ["Home", "RouteSafetyWorkspace", "LocationWorkspace", "TripOperationsWorkspace", "FleetWorkspace", "BillingSafetyWorkspace", "ComplianceEngine", "OfflineVault"]) expect(app).not.toMatch(new RegExp(`<DashboardRoute>\\s*<${page} />`));
+    for (const page of ["Home", "RouteSafetyWorkspace", "LocationWorkspace", "TripOperationsWorkspace", "FleetWorkspace", "BillingSafetyWorkspace", "ComplianceEngine", "OfflineVault", "HosLogbookWorkspace"]) expect(app).not.toMatch(new RegExp(`<DashboardRoute>\\s*<${page} />`));
   });
   it("routes /map, /jobs, /evidence and /safety to authoritative surfaces, and / to the portal", () => {
     const app = readFileSync("client/src/App.tsx", "utf8");
@@ -125,8 +125,33 @@ describe("showcase panels declare their source", () => {
     expect(pages.sort()).toEqual(Object.keys(PINNED).sort());
   });
 
+  /**
+   * Integration checkpoint 1 — the HOS showcase lives in its own folder as a container and a view, so the
+   * page list above (the top level) does not reach it. It is held here instead, and more strictly: every
+   * panel the view draws is a SourcedPanel at a pinned count; each engine panel is the one demonstration
+   * statement, and the only thing that can read as records is the one server read, `hos.profileList`. The
+   * container draws no panel of its own — it renders the view and nothing else.
+   */
+  it("holds the HOS showcase to the same statement: every panel sourced, at the pinned count", () => {
+    const view = readFileSync("client/src/showcase/hos/HosLogbookView.tsx", "utf8");
+    const panels = view.match(/<SourcedPanel\b[^>]*>/g) ?? [];
+    expect(panels).toHaveLength(6);
+    const sources = panels.map(p => /\bsource=\{([^}]*)\}?/.exec(p)?.[1] ?? "(none)");
+    expect(sources.filter(s => s === "ENGINE_SOURCE")).toHaveLength(4);
+    expect(sources.filter(s => s === "schedulesSource")).toHaveLength(1);
+    expect(sources.filter(s => /^demonstration\("[^"]{10,}"\)$/.test(s)), `HOS showcase panel sources: ${sources.join(" | ")}`).toHaveLength(1);
+    expect(view).toMatch(/export const ENGINE_SOURCE: PanelSource = demonstration\(\n\s+"the real HOS engine/);
+    // Records only from the one read, and only when it returned rows.
+    expect(view.match(/fromQuery\(/g)).toHaveLength(1);
+    expect(view).toContain('schedules.kind === "loaded" ? fromQuery("hos.profileList", schedules.profiles,');
+    const container = readFileSync("client/src/showcase/hos/HosLogbookWorkspace.tsx", "utf8");
+    expect(container).toContain('from "./HosLogbookView"');
+    expect(container).not.toMatch(/<SourcedPanel|PanelSourceBadge/);
+    expect(readdirSync("client/src/showcase/hos").filter(f => f.endsWith(".tsx") && !f.endsWith(".test.tsx")).sort()).toEqual(["HosLogbookView.tsx", "HosLogbookWorkspace.tsx"]);
+  });
+
   it("refuses a badge whose reason was left empty", () => {
-    for (const f of pages) {
+    for (const f of [...pages, "hos/HosLogbookView.tsx", "hos/HosLogbookWorkspace.tsx"]) {
       const src = readFileSync(`client/src/showcase/${f}`, "utf8");
       expect(src.includes('demonstration("")') || src.includes("demonstration('')"), f).toBe(false);
     }

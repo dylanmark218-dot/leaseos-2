@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
 import { SINGLE_TENANT_ID, resolveActingScope } from "./_core/actingScope";
+import type { DbOrTx } from "./_core/dbTypes";
 import type { OperatorResolution } from "./_core/operatorIdentity";
 import { operatorIdFromRecord } from "./_core/operatorIdentity";
 import { drizzle } from "drizzle-orm/mysql2";
@@ -78,8 +79,11 @@ import {
   safetyEvents,
   users,
   externalIdentities,
+  jobTrackingLinks,
+  jobTrackingLinkAccess,
   integrationClients,
-  coreRecordOwnership, organizationInvitationRoles, organizationInvitations, organizationMemberships, organizations, fieldTickets, incidentReports, loads } from "../drizzle/schema";
+  coreRecordOwnership, organizationInvitationRoles, organizationInvitations, organizationMemberships, organizations, fieldTickets, incidentReports, loads, financialEntities } from "../drizzle/schema";
+import { projectComplianceDocument } from "./_core/complianceProjection";
 import { ENV } from "./_core/env";
 import { membershipIsLive, type MembershipFact } from "./_core/workspaceAccess";
 import { grantsInOrganization, type RoleGrant } from "./_core/recordsAuthorization";
@@ -204,7 +208,7 @@ export async function listEvidenceRecords(scope: TenantScope) {
 export async function findEvidenceByClientCaptureRef(clientCaptureRef: string) {
   const db = await getDb();
   if (!db) return undefined;
-  const rows = await db.select({ id: evidenceRecords.id, storageKey: evidenceRecords.storageKey, storageUrl: evidenceRecords.storageUrl }).from(evidenceRecords).where(eq(evidenceRecords.clientCaptureRef, clientCaptureRef)).limit(1);
+  const rows = await db.select({ id: evidenceRecords.id, storageKey: evidenceRecords.storageKey, storageUrl: evidenceRecords.storageUrl, capturedBy: evidenceRecords.capturedBy }).from(evidenceRecords).where(eq(evidenceRecords.clientCaptureRef, clientCaptureRef)).limit(1);
   return rows[0];
 }
 
@@ -375,13 +379,15 @@ export async function createDutyRecord(input: InsertDutyRecord) {
   const result = await db.insert(dutyRecords).values(input);
   return result[0]?.insertId;
 }
-export async function listWorkOrders(unitId?: number) {
+export async function listWorkOrders(unitId: number | undefined, scope: TenantScope) {
   const db = await getDb();
   if (!db) return [];
+  // 0199 — scoped through the unit, as every other unit-keyed list is.
+  const inScope = ownershipScopeWhere("unit", workOrders.unitId, scope);
   return db
     .select()
     .from(workOrders)
-    .where(unitId ? eq(workOrders.unitId, unitId) : undefined)
+    .where(unitId ? and(eq(workOrders.unitId, unitId), inScope) : inScope)
     .orderBy(desc(workOrders.updatedAt))
     .limit(200);
 }
@@ -675,16 +681,23 @@ const documentOwnerOrg = sql<string | null>`(
 /** An organization's list is its newest hundred; one owner's is up to this many, and a caller that receives this many must not assume it has them all. */
 export const OWNER_DOCUMENT_LIST_CAP = 500;
 
+/** WHERE clause: compliance documents whose subject the scope's organization owns (the single tenant: owned by nobody). */
+export function complianceDocumentScopeWhere(scope: TenantScope) {
+  return scope.tenantId === SINGLE_TENANT_ID ? isNull(documentOwnerOrg) : eq(documentOwnerOrg, scope.tenantId);
+}
+
 export async function listComplianceDocuments(scope: TenantScope, owner?: { ownerType: InsertComplianceDocument["ownerType"]; ownerId: number }) {
   const db = await getDb();
   if (!db) return [];
-  const inScope = scope.tenantId === SINGLE_TENANT_ID ? isNull(documentOwnerOrg) : eq(documentOwnerOrg, scope.tenantId);
+  const inScope = complianceDocumentScopeWhere(scope);
   return db
     .select()
     .from(complianceDocuments)
     .where(owner ? and(inScope, eq(complianceDocuments.ownerType, owner.ownerType), eq(complianceDocuments.ownerId, owner.ownerId)) : inScope)
     .orderBy(desc(complianceDocuments.createdAt))
-    .limit(owner ? OWNER_DOCUMENT_LIST_CAP : 100);
+    .limit(owner ? OWNER_DOCUMENT_LIST_CAP : 100)
+    // SEC-1: a private credential's detail never leaves through the list (see complianceProjection.ts).
+    .then(rows => rows.map(projectComplianceDocument));
 }
 
 /** The organization that owns a document's subject record, or null when nobody does. */
@@ -717,23 +730,11 @@ export async function createComplianceDocument(
   return result[0]?.insertId;
 }
 
-export async function reviewComplianceDocument(
-  id: number,
-  status: "verified" | "rejected",
-  scope: TenantScope,
-) {
-  const db = await getDb();
-  if (!db) return false;
-  // P4.1: only a document whose owner (operator, unit, job) is in scope can be reviewed here; otherwise "not found".
-  const inScope = (await db.select({ id: complianceDocuments.id }).from(complianceDocuments)
-    .where(and(eq(complianceDocuments.id, id), scope.tenantId === SINGLE_TENANT_ID ? isNull(documentOwnerOrg) : eq(documentOwnerOrg, scope.tenantId))).limit(1))[0];
-  if (!inScope) return false;
-  await db
-    .update(complianceDocuments)
-    .set({ verificationStatus: status })
-    .where(eq(complianceDocuments.id, id));
-  return true;
-}
+/*
+ * reviewComplianceDocument was removed: it set verificationStatus with no separation of duties, no
+ * state check and no verifier recorded. documents.review now decides through
+ * credentialVerificationService.decideComplianceCredential, the one verification door.
+ */
 
 /**
  * P4.1 router 2 — units and operators are scoped through coreRecordOwnership,
@@ -814,8 +815,9 @@ export async function operatorInScope(operatorId: number, scope: TenantScope): P
  * `operators.userId` is not unique, so two records naming the same person is `ambiguous` — a
  * refusal, never the first row. Fetches two rows at most, which is all that question needs.
  */
-export async function operatorForUserInScope(userId: number, scope: TenantScope): Promise<OperatorResolution> {
-  const db = await getDb();
+export async function operatorForUserInScope(userId: number, scope: TenantScope, d?: DbOrTx): Promise<OperatorResolution> {
+  // `d`: a caller's transaction, so the read sees what that transaction has claimed or written.
+  const db = d ?? await getDb();
   if (!db) throw new Error("Database unavailable");
   const rows = await db.select({ id: operators.id }).from(operators)
     .where(and(eq(operators.userId, userId), ownershipScopeWhere("operator", operators.id, scope))).limit(2);
@@ -838,14 +840,42 @@ export async function evidenceInScope(evidenceId: number, scope: TenantScope): P
 }
 /** An incident report the scope may see, or null: through its job, else its unit, else its operator, else the single tenant only. */
 export async function incidentInScope(incidentNumber: string, scope: TenantScope): Promise<{ id: number } | null> {
+  return incidentWhereInScope(eq(incidentReports.incidentNumber, incidentNumber), scope);
+}
+/** SEC-1: the same chain keyed by id — the restricted vault names incidents by id. */
+export async function incidentIdInScope(incidentReportId: number, scope: TenantScope): Promise<{ id: number } | null> {
+  return incidentWhereInScope(eq(incidentReports.id, incidentReportId), scope);
+}
+/** An incident is owned through its job, else its unit, else its operator; one with none stays with the single tenant. */
+async function incidentWhereInScope(where: ReturnType<typeof eq>, scope: TenantScope): Promise<{ id: number } | null> {
   const db = await getDb();
   if (!db) return null;
-  const i = (await db.select({ id: incidentReports.id, jobId: incidentReports.jobId, unitId: incidentReports.unitId, operatorId: incidentReports.operatorId }).from(incidentReports).where(eq(incidentReports.incidentNumber, incidentNumber)).limit(1))[0];
+  const i = (await db.select({ id: incidentReports.id, jobId: incidentReports.jobId, unitId: incidentReports.unitId, operatorId: incidentReports.operatorId }).from(incidentReports).where(where).limit(1))[0];
   if (!i) return null;
   if (i.jobId != null) return (await jobInScope(i.jobId, scope)) ? { id: i.id } : null;
   if (i.unitId != null) return (await unitInScope(i.unitId, scope)) ? { id: i.id } : null;
   if (i.operatorId != null) return (await operatorInScope(i.operatorId, scope)) ? { id: i.id } : null;
   return scope.tenantId === SINGLE_TENANT_ID ? { id: i.id } : null;
+}
+
+/**
+ * `incidentInScope`'s rule as a predicate over many rows: through the job when there is one, else the
+ * unit's owner, else the operator's owner, else the historical single tenant only. For every table that
+ * carries the same three references (incidentReports, nearMissReports). The precedence is the point —
+ * a row with a job is decided by its job even when its unit is owned by somebody else.
+ */
+export function jobUnitOperatorScopeWhere(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  cols: { jobId: MySqlColumn; unitId: MySqlColumn; operatorId: MySqlColumn },
+  scope: TenantScope,
+) {
+  const branches = [
+    and(isNotNull(cols.jobId), inArray(cols.jobId, jobScopeSubquery(db, scope))),
+    and(isNull(cols.jobId), isNotNull(cols.unitId), ownershipScopeWhere("unit", cols.unitId, scope)),
+    and(isNull(cols.jobId), isNull(cols.unitId), isNotNull(cols.operatorId), ownershipScopeWhere("operator", cols.operatorId, scope)),
+  ];
+  if (scope.tenantId === SINGLE_TENANT_ID) branches.push(and(isNull(cols.jobId), isNull(cols.unitId), isNull(cols.operatorId)));
+  return or(...branches);
 }
 
 /** Subquery of job ids the scope may see; `inArray(col, jobScopeSubquery(db, scope))`. */
@@ -888,16 +918,72 @@ function tripRefScope(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, refCol
   return or(inScope, and(notInArray(refColumn, anyNumber), notInArray(asNumber, anyId)));
 }
 
-/** An assistant proposal the scope may see, or null: through its job, else its trip, else its unit, else the single tenant only. */
+/**
+ * What a proposal's `targetRecordId` names, by form. `commit` writes into exactly these rows: the
+ * trip stop of an unload, the books an expense or fuel receipt is recorded in. A form not listed
+ * here carries no target the server reads (a defect is anchored by its unit; a disposal ticket's
+ * load and facility are resolved by the server, never taken from the draft).
+ */
+const PROPOSAL_TARGET_KIND: Readonly<Record<string, "trip_stop" | "financial_entity">> = {
+  unload_stop: "trip_stop",
+  expense_receipt: "financial_entity",
+  fuel_receipt: "financial_entity",
+};
+
+/** SEC-1 — every job, trip and unit a record is anchored to is in scope (an absent anchor is no claim). */
+export async function recordAnchorsInScope(t: { jobId?: number | null; tripId?: number | null; unitId?: number | null }, scope: TenantScope): Promise<boolean> {
+  if (t.jobId != null && !(await jobInScope(t.jobId, scope))) return false;
+  if (t.tripId != null && !(await tripInScope(t.tripId, scope))) return false;
+  if (t.unitId != null && !(await unitInScope(t.unitId, scope))) return false;
+  return true;
+}
+
+/**
+ * SEC-1 — every record an assistant proposal names is in the caller's organization.
+ *
+ * All of them, not the first one present: these ids are authority the moment they are stored,
+ * because `commit` writes to what they name. A foreign trip stop is reached through its trip, so a
+ * stop on another organization's trip is out of scope even when the proposal's own trip is not.
+ */
+export async function assistantTargetsInScope(
+  t: { formKey?: string | null; jobId?: number | null; tripId?: number | null; unitId?: number | null; targetRecordId?: number | null },
+  scope: TenantScope,
+): Promise<boolean> {
+  if (!(await recordAnchorsInScope(t, scope))) return false;
+  const kind = t.formKey ? PROPOSAL_TARGET_KIND[t.formKey] : undefined;
+  if (t.targetRecordId == null || !kind) return true;
+  const db = await getDb();
+  if (!db) return false;
+  if (kind === "trip_stop") {
+    const stop = (await db.select({ tripId: tripStops.tripId }).from(tripStops).where(eq(tripStops.id, t.targetRecordId)).limit(1))[0];
+    return !!stop && !!(await tripInScope(stop.tripId, scope));
+  }
+  // The books predicate — entityScopeWhere is this exact clause; importing it from entityScope would put @trpc/server in the worker graph.
+  const book = (await db.select({ id: financialEntities.id }).from(financialEntities).where(and(eq(financialEntities.id, t.targetRecordId), orgScopeWhere(financialEntities, scope))).limit(1))[0];
+  return !!book;
+}
+
+/**
+ * An assistant proposal the scope may see. Every id it carries must be in scope
+ * (`assistantTargetsInScope`); a proposal anchored to no job, trip or unit stays with the single
+ * tenant, as before. This used to stop at the first id present — job, else trip, else unit — so an
+ * in-scope job beside another organization's trip was admitted, and commit then wrote to that
+ * trip's stop. Rows drafted before the draft was guarded still exist; this check is what holds for
+ * them.
+ */
 export async function proposalInScope(proposalId: string, scope: TenantScope): Promise<boolean> {
   const db = await getDb();
   if (!db) return false;
-  const p = (await db.select({ jobId: assistantProposals.jobId, tripId: assistantProposals.tripId, unitId: assistantProposals.unitId }).from(assistantProposals).where(eq(assistantProposals.proposalId, proposalId)).limit(1))[0];
+  const p = (await db.select({ formKey: assistantProposals.formKey, jobId: assistantProposals.jobId, tripId: assistantProposals.tripId, unitId: assistantProposals.unitId, targetRecordId: assistantProposals.targetRecordId }).from(assistantProposals).where(eq(assistantProposals.proposalId, proposalId)).limit(1))[0];
   if (!p) return true;   // nothing to hide; the procedure answers its own not-found
-  if (p.jobId != null) return !!(await jobInScope(p.jobId, scope));
-  if (p.tripId != null) return !!(await tripInScope(p.tripId, scope));
-  if (p.unitId != null) return !!(await unitInScope(p.unitId, scope));
-  return scope.tenantId === SINGLE_TENANT_ID;
+  const anchored = p.jobId != null || p.tripId != null || p.unitId != null;
+  if (!anchored && scope.tenantId !== SINGLE_TENANT_ID) return false;
+  // A trip-stop target is not re-read here: commit refuses a stop that is not on the proposal's
+  // trip (`applyIntent`), and that trip has just been put in scope. Reading it here as well would
+  // hide a proposal from its own organization over a stop id that commit would refuse anyway. A
+  // financial-entity target has no such tie — nothing but this check binds it to the caller's books.
+  const target = PROPOSAL_TARGET_KIND[p.formKey] === "financial_entity" ? p.targetRecordId : null;
+  return assistantTargetsInScope({ ...p, targetRecordId: target }, scope);
 }
 
 /** A billing rate card the scope may see, or null. */
@@ -2313,4 +2399,32 @@ export async function touchIntegrationClient(id: number, at: Date) {
   const db = await getDb();
   if (!db) return;
   await db.update(integrationClients).set({ lastSeenAt: at }).where(eq(integrationClients.id, id));
+}
+
+/* ---- 0245: one-time tracking links (the gate's store) ---- */
+
+/** The link a token hash names, or undefined. The row alone decides nothing; the gate does. */
+export async function findTrackingLinkByTokenHash(tokenHash: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  return (await db.select().from(jobTrackingLinks).where(eq(jobTrackingLinks.tokenHash, tokenHash)).limit(1))[0];
+}
+
+/** One access row per use, allowed or refused. Never throws: a refused attempt with no log line is still refused. */
+export async function recordTrackingLinkAccess(input: { linkId: number; action: string; outcome: "allowed" | "denied"; detail: string | null; ipHash: string | null; userAgent: string | null; at: Date }) {
+  try {
+    const db = await getDb();
+    if (!db) return undefined;
+    const r = await db.insert(jobTrackingLinkAccess).values(input);
+    return r[0]?.insertId;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Count and stamp an allowed use. Atomic, so the access limit cannot be raced past. */
+export async function touchTrackingLink(id: number, at: Date) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(jobTrackingLinks).set({ accessCount: sql`${jobTrackingLinks.accessCount} + 1`, lastAccessedAt: at }).where(eq(jobTrackingLinks.id, id));
 }
