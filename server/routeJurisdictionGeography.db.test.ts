@@ -26,11 +26,11 @@ async function source(jurisdiction: string, status: "verified" | "unverified") {
   return sourceKey;
 }
 
-/** One graph build, one edge per (sourceKey, longitude) — a real two-point polyline each. */
+/** One graph build (superseded, tightly boxed: never a `current` build another suite's routing could pick), one edge per (sourceKey, longitude) — a real two-point polyline each. */
 async function route(roads: { sourceKey: string; lng: number }[]) {
   const buildRef = key("GB");
   await pool.execute(
-    "INSERT INTO roadGraphBuilds (buildRef, label, minLatitude, minLongitude, maxLatitude, maxLongitude, snapToleranceMetres, segmentsConsidered, nodeCount, edgeCount, componentCount, largestComponentEdges, isolatedEdges, excludedSurfacesJson, sourceRunRefsJson, status, builtByUserId, builtAt) VALUES (?, 'route jurisdiction fixture', 48.0, -125.0, 60.0, -95.0, 5, ?, ?, ?, 1, ?, 0, '[]', '[]', 'current', 1, NOW())",
+    "INSERT INTO roadGraphBuilds (buildRef, label, minLatitude, minLongitude, maxLatitude, maxLongitude, snapToleranceMetres, segmentsConsidered, nodeCount, edgeCount, componentCount, largestComponentEdges, isolatedEdges, excludedSurfacesJson, sourceRunRefsJson, status, builtByUserId, builtAt) VALUES (?, 'route jurisdiction fixture', 53.99, -121.01, 54.03, -105.94, 5, ?, ?, ?, 1, ?, 0, '[]', '[]', 'superseded', 1, NOW())",
     [buildRef, roads.length, roads.length * 2, roads.length, roads.length],
   );
   const segmentIds: string[] = [];
