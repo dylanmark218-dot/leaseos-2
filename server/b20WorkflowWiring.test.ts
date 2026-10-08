@@ -416,13 +416,26 @@ d("end to end: the maintenance chain", () => {
 
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // The release hangs off a unit and a work order of this test's own. It was written to
+    // workOrderId 1 and unitId 1 — rows this file never creates, and nothing enforces a key — so it
+    // belonged to whichever suite made the first work order on a fresh database: run after this
+    // file on a clean database, holdAuthorityReadiness.db.test.ts got work order 1 and its cancel
+    // was refused for "a standing release" (workOrderCancel reads releases by work order id).
+    const [ownUnit] = await conn.execute<mysql.ResultSetHeader>(
+      "INSERT INTO units (unitNumber, vehicleType) VALUES (?, 'hydrovac')",
+      [unit]
+    );
+    const [ownWorkOrder] = await conn.execute<mysql.ResultSetHeader>(
+      "INSERT INTO workOrders (workOrderNumber, unitId, status, openedAt) VALUES (?, ?, 'ready_for_service', NOW())",
+      [wo, ownUnit.insertId]
+    );
     await conn.execute(
       `INSERT INTO workOrderReleases
        (workOrderId, unitId, releaseType, repairSummary, testProcedure, testResult,
         roadTestPerformed, technicianUserId, technicianIdentifier, releasedAt)
        VALUES (?,?,?,?,?,?,?,?,?,NOW())`,
-      [1, 1, "full", "Worn pump coupling replaced", "20 minute PTO operational test",
-       "pass", 1, 113, "TECH-113"]
+      [ownWorkOrder.insertId, ownUnit.insertId, "full", "Worn pump coupling replaced",
+       "20 minute PTO operational test", "pass", 1, 113, "TECH-113"]
     );
     const released = await emitMechanicReleased(conn as never, ctx(), {
       unitId: unit,
