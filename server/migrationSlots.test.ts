@@ -138,6 +138,11 @@ describe("the real tree", () => {
     // 0244, so 0244 sits below the head and applies by name. It asserts only what it owns.
     expect(files).toContain("0244_disposal_ticket_verification.sql");
     expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
+    // The Fleet & Equipment Portfolio asset core holds 0242–0243 (asset identity and its guards). Drafted as 0220, it
+    // moved to 0221 when the ELD branch took 0220, to 0237 when main took 0221–0222 (CP2), and to 0242 when the
+    // marketplace took 0237–0240 and the safety program follow-up 0241. Below main's head; applies by name. It
+    // asserts only what it owns.
+    expect(files.filter(f => /^024[23]_/.test(f))).toEqual(["0242_fleet_asset_identity.sql", "0243_fleet_component_guards.sql"]);
   });
 
   it("keeps the reserved slots empty", () => {
