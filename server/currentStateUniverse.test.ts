@@ -17,7 +17,8 @@ const sh = (cmd: string, args: string[], env: Record<string, string> = {}) =>
   execFileSync(cmd, args, { encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
 
 describe("current-state's test universe", () => {
-  const runnerFiles = sh("npx", ["vitest", "list", "--filesOnly"]).split("\n").map(s => s.trim()).filter(Boolean).sort();
+  // With test.projects the runner prefixes each file with its project ("[client] client/…"); the path is the file.
+  const runnerFiles = sh("npx", ["vitest", "list", "--filesOnly"]).split("\n").map(s => s.trim().replace(/^\[[^\]]+\] /, "")).filter(Boolean).sort();
 
   it("the runner lists a jsdom suite under client/src, which the old generator never counted", () => {
     expect(runnerFiles.some(f => /^client\/src\/.*\.dom\.test\.tsx$/.test(f))).toBe(true);
