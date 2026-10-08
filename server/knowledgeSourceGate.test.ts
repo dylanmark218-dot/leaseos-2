@@ -184,7 +184,10 @@ describe("the licence record drives the answer gate", () => {
 
 describe("one blocked source is not a blocked government", () => {
   it("registers sources individually", () => {
-    expect(registeredSources()).toEqual(["gov-ab-511"]);
+    expect(registeredSources()).toEqual([
+      "gov-ab-511", "ca-justice-sor-2005-313",
+      "ab-tec-commercial-carriers", "ab-tec-carrier-requirements", "aer-directive-047", "aer-directive-058", "aer-st107",
+    ]);
     // Alberta's Open Government program licenses other material separately, so
     // a second Alberta source gets its own assessment rather than inheriting
     // this one.
