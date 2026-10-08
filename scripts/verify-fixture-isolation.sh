@@ -102,7 +102,7 @@ echo "  $claimed records claimed by ORG-SQUATTER"
 
 echo "== 3. the suites that used to name those ids =="
 if DATABASE_URL="mysql://${user}${pass:+:$pass}@${host}:${port}/${scratch}" \
-   pnpm exec vitest run $SUITES --reporter=basic; then
+   pnpm exec vitest run $SUITES --reporter=default; then
   echo ""
   echo "== FIXTURE ISOLATION VERIFIED =="
   echo "Every suite above owns the records it writes against."

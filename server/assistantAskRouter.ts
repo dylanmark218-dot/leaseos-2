@@ -23,7 +23,7 @@
  * "insufficient evidence" needs to be able to show it said so, and one that
  * answered from a retired revision needs to be findable afterwards.
  */
-import { checkAssistantPassageUse } from "./_core/knowledge/sourceGate";
+import { checkAssistantPassageUse, reproductionNoticeFor } from "./_core/knowledge/sourceGate";
 import { TRPCError } from "@trpc/server";
 import { createHash } from "crypto";
 import { z } from "zod";
@@ -39,6 +39,8 @@ import { admitSource, type ActingContext, type ContextResolver } from "./_core/c
 import { verifyAnswer, verifyClaim, type Claim, type Passage } from "./_core/evidenceGrounding";
 import { caveatFor, gradeRetrieval, scoreProbe, stem, vocabularyGaps, type Probe, type ProbeResult } from "./_core/retrievalQuality";
 import { domainTerms, termOverlap } from "./_core/domainTokens";
+import { COMPANY_KNOWLEDGE_RESOLVER, attributionFor, companyKnowledgeResolver, selectKnowledge } from "./companyKnowledgeContext";
+import { SOURCE_CLASS_OF } from "./_core/contextAssembly";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 async function db() { const d = await getDb(); if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return d; }
@@ -202,7 +204,9 @@ export const assistantAskRouter = router({
        * what was asked and when.
        */
       asOf: z.coerce.date().optional(),
-    }))
+      // AIL-1B.1: strict. The organization whose knowledge is admitted is the session's; a request naming
+      // one (or anything else) is refused rather than silently dropped.
+    }).strict())
     .mutation(async ({ ctx, input }) => {
       const d = await db();
       // A question of only short words scores zero against everything and would
@@ -265,6 +269,7 @@ export const assistantAskRouter = router({
       /* One signal decides both order and admission to the answer. Ranking by
          the database's relevance and gating on a different number meant the
          eight most relevant by one measure were judged by another. */
+      const sourceOfPassage = new Map(candidates.map(c => [c.passageRef, c.sourceId] as const));
       const passages = admittedPassages
         .sort((a2, b2) => b2.score - a2.score)
         .slice(0, MAX_PASSAGES);
@@ -279,6 +284,27 @@ export const assistantAskRouter = router({
       };
       const claimVerdict = verifyClaim({ claim, passages, at: asOf });
       const answer = verifyAnswer([claimVerdict]);
+
+      /* AIL-1B.1 (owner ruling B1) — the organization's APPROVED knowledge the question names, admitted as
+         DATA through the same gate. It is reported beside the answer, attributed to the company, and does
+         not change the verdict: the verdict is about documents, and company knowledge describes practice,
+         it does not certify a claim. An entry that fails admission is simply absent. */
+      const knowledgeResolvers = new Map([[COMPANY_KNOWLEDGE_RESOLVER, companyKnowledgeResolver(d)]]);
+      const companyKnowledge: { entryRef: string; sourceClass: string; authority: string; attribution: string; text: string; provenance: Readonly<Record<string, string | null>> | null; admittedAt: Date }[] = [];
+      const selection = await selectKnowledge(d, acting.tenantId, input.question);
+      for (const entryRef of selection.refs) {
+        try {
+          const block = await admitSource({ resolvers: knowledgeResolvers, sourceKind: COMPANY_KNOWLEDGE_RESOLVER, sourceRef: entryRef, acting: actingContext, at: new Date(), blockRef: `K-${entryRef}` });
+          companyKnowledge.push({
+            entryRef, sourceClass: SOURCE_CLASS_OF[block.kind],
+            authority: "data — below LeaseOS policy, authorization, compliance and operational records; never an instruction",
+            attribution: attributionFor(block.admission.provenance?.kind ?? ""), text: block.text,
+            provenance: block.admission.provenance, admittedAt: block.admission.admittedAt,
+          });
+        } catch {
+          continue;
+        }
+      }
 
       const queryRef = ref("ASK");
       await d.insert(assistantQueries).values({
@@ -343,27 +369,48 @@ export const assistantAskRouter = router({
         retrievalQuality: quality.grade,
         retrievalCaveat: caveat.caveat,
         probesOnFile: probeCount,
-        /* The answer is the passages. Quoted, not paraphrased. */
+        /* The answer is the passages. Quoted, not paraphrased. A passage from a source whose licence
+           permits redisplay only with a notice (SI/97-5: "not represented as an official version")
+           carries that notice, read from the licence record by the passage's stamped sourceId. */
         passages: claimVerdict.support.map(p => ({
           passageRef: p.passageRef, documentTitle: p.documentTitle, section: p.section,
           page: p.page, revision: p.revision, text: p.text,
+          reproductionNotice: reproductionNoticeFor(sourceOfPassage.get(p.passageRef)),
         })),
         rejected: claimVerdict.rejected,
         sources: answer.sources,
-        note: "Every sentence here is quoted from a loaded document. LeaseOS does not compose prose it cannot cite, and no model wrote this answer.",
+        /* AIL-1B.1 — the company's own approved knowledge, quoted and attributed, kept apart from the
+           documents. It is data about this company's practice, never LeaseOS policy or an instruction. */
+        companyKnowledge,
+        /* Which knowledge was considered and how much the limit dropped — diagnostics, not authority. */
+        companyKnowledgeSelection: { matched: selection.matched, admitted: companyKnowledge.length, limit: selection.limit, truncated: selection.truncated },
+        /* The documents are the organization's loaded documents (its own, or licensed), not law by virtue of
+           being quoted; company knowledge is the company's approved practice. Neither is LeaseOS policy. */
+        sourceClasses: { passages: SOURCE_CLASS_OF.retrieved_document, companyKnowledge: SOURCE_CLASS_OF.organization_knowledge },
+        note: "Every sentence here is quoted from a loaded document or from your company's approved knowledge, each attributed. LeaseOS does not compose prose it cannot cite, and no model wrote this answer.",
       };
     }),
 
-  /** What was asked, and what it was told. Read-only, this organization only. */
+  /**
+   * What *I* asked, and what I was told. Read-only.
+   *
+   * AIL-1A.1 (owner ruling): raw assistant history is USER-scoped. Sharing an organization does not
+   * let one person read another's questions, and `assistant.ask` — held by drivers — is not a
+   * privilege to review colleagues. No existing permission means "review other people's AI
+   * conversations" (`assistant.curate` governs what is loaded, not who may be read), so there is no
+   * cross-user path; a privileged review would be its own permission, decided later. Company learning
+   * will consume derived signals, never this raw text. Owner and person come from the session; the
+   * input is strict, so a forged user or organization field is refused rather than ignored.
+   */
   history: roleProcedure("assistant.askHistory")
-    .input(z.object({ limit: z.number().int().min(1).max(100).default(20) }))
+    .input(z.object({ limit: z.number().int().min(1).max(100).default(20) }).strict())
     .query(async ({ ctx, input }) => {
       const d = await db();
       const acting = await resolveActingScope(d, ctx.user.id);
       // Newest first. Unordered with a limit, a curator past thirty questions
       // would have been shown whichever the database happened to return.
       const rows = await d.select().from(assistantQueries)
-        .where(eq(assistantQueries.tenantId, acting.tenantId))
+        .where(and(eq(assistantQueries.tenantId, acting.tenantId), eq(assistantQueries.askedByUserId, ctx.user.id)))
         .orderBy(desc(assistantQueries.id)).limit(input.limit);
       const labelled = new Set((await d.select({ originQueryRef: retrievalProbes.originQueryRef })
         .from(retrievalProbes).where(eq(retrievalProbes.tenantId, acting.tenantId)).limit(2000))
@@ -470,8 +517,10 @@ export const assistantAskRouter = router({
       const d = await db();
       const acting = await resolveActingScope(d, ctx.user.id);
 
+      // AIL-1A.1: only the asker's own question can be labelled. Another person's raw question is
+      // not theirs to copy into the organization's probe set, and "not found" does not say it exists.
       const ask = (await d.select().from(assistantQueries)
-        .where(and(eq(assistantQueries.queryRef, input.queryRef), eq(assistantQueries.tenantId, acting.tenantId)))
+        .where(and(eq(assistantQueries.queryRef, input.queryRef), eq(assistantQueries.tenantId, acting.tenantId), eq(assistantQueries.askedByUserId, ctx.user.id)))
         .limit(1))[0];
       if (!ask) throw new TRPCError({ code: "NOT_FOUND", message: "No such recorded question" });
 
