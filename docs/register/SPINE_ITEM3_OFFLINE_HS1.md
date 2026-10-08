@@ -58,7 +58,8 @@ These were characterized by tests before the change. The characterization file w
 
   Server work is **never** `execute_locally` or `capture_locally`.
 - The four outcome names are the module's existing ones. `reason` keeps a missing camera apart from a server-only act. No result carries a permission, a scope or a claim.
-- `offlineClass` survives only as a **derived, descriptive** value, still carried on `LocalRecord` for `envelopeFor`'s refusal. `FieldCapability`, the declared-class type, is gone.
+- `offlineClass` survives only as a **derived, descriptive** value, the return type of `offlineClassOf`. `FieldCapability`, the declared-class type, is gone.
+- **The device envelope is deleted (2026-10-08).** `envelopeFor`, `SyncEnvelope`, `DeviceAuthorityRefused` and the module's `LocalRecord` had no production importer. Their one job, refusing to record server work as done on a device, is `runtimeAvailability`'s, pinned by `spineItem3OfflineSeam.test.ts` (*"the corrected rule never executes or captures server work on the device, online or not"*). The live sync path already keeps a claim as a claim: `captureAuthorizationClaim` is signed, stored on `syncPackageItems` as sent, and decides nothing. The decision, in the owner's words in session `01JW1pyd4dtpHpSdHZMLkdF7`: *"Delete the envelope."* `freshnessOf` and `actionable` stay. `server/_core/fieldDevice.ts` has an unrelated `LocalRecord` of its own, which is untouched.
 
 ## The runtime call graph
 
