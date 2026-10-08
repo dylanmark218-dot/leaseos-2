@@ -1,8 +1,8 @@
 # Workforce hire scope — checkpoint
 
-> **Status: open.** This is the finding, recorded before any implementation, on its own branch
-> (`claude/workforce-hire-scope`, from `main` @ `a16ff20`). The order after this is a RED test,
-> then the smallest change, then the gate. Nothing here changes code.
+> **Status: closed on `claude/workforce-hire-scope`.** The finding below was committed first,
+> before any test or code (from `main` @ `a16ff20`). Then came the RED test (`888fbf0`) and the fix.
+> See [Result](#result). The analysis is kept as the record of what was found.
 >
 > It is the second "still open" item of [OPERATOR_IDENTITY_SCOPE_HARDENING.md](OPERATOR_IDENTITY_SCOPE_HARDENING.md).
 
@@ -47,3 +47,22 @@ single tenant, a person with no active membership anywhere.
   decision on what a plan belongs to. Recorded here, not done here.
 - The applicant's own membership: hiring does not create an `organizationMemberships` row. The
   person must already be a member, as for every other workforce procedure.
+
+## Result
+
+`applicantDecide` now checks `userInScope(input.userId, actingScopeFor(caller))` right after the
+input check, before the plan lookup and before anything is written. A person who is not the hiring
+organization's is `NOT_FOUND "User N not found"`, the same answer the router's other twelve
+procedures give.
+
+**Tests.** Three cases in `server/tenantScopeWorkforce.db.test.ts`:
+- Another organization's member: on `main` the hire succeeded and wrote a plan for them; now
+  `NOT_FOUND`, with no plan and no operator record written. Their own employer can still onboard
+  them.
+- A plan held in another organization: on `main` the answer was `CONFLICT` "This user already has
+  an onboarding plan"; now `NOT_FOUND`, so nothing is revealed.
+- Control: the hiring organization's own member is hired (passes before and after).
+
+Removing the one added line is exactly `main`, where the first two cases fail. The existing hire
+tests (`workforce.test.ts`, single tenant; `operatorIdentityScope.db.test.ts`, OPID-4) already hire
+a person of the hiring organization and pass unchanged.
