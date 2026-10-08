@@ -21,7 +21,7 @@ import { resolveAssignment } from "./_core/commRoute";
 import { pathLengthMetres } from "./_core/geoImport";
 import { applicableRestrictions, hashPart, inForce, loadFingerprint, stalenessAgainst, type RouteDependencies } from "./_core/structures";
 import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
-import { resolveRoadBan } from "./routeLegality";
+import { resolveRoadBan, unitOrgRef } from "./routeLegality";
 import { routingWeightFor } from "./routingWeight";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -181,9 +181,11 @@ async function measuredWeightDependency(db: Db, profile: typeof vehicleProfiles.
  * revision is a new promotion, so it moves this hash; so does a jurisdiction conflict appearing.
  * Bans themselves (begin, end, percentage) are already in `restrictionSet`.
  */
-async function legalRuleDependency(db: Db, applied: RestrictionRow[], args: { segmentIds: string[]; at: Date; buildRef?: string | null }): Promise<string> {
+async function legalRuleDependency(db: Db, applied: RestrictionRow[], args: { unitId: number; segmentIds: string[]; at: Date; buildRef?: string | null }): Promise<string> {
   const bans = applied.filter(r => r.checkKey === "road_ban_level" && ["%", "percent", "pct"].includes((r.unit ?? "").trim().toLowerCase()));
   if (!bans.length) return hashPart({ legalRules: [] });
+  // T3 — the rules the unit's own organization verified, the same ones the evaluation resolves against.
+  const orgRef = await unitOrgRef(db, args.unitId);
   const provinces: Record<string, string | null> = {};
   if (args.buildRef) {
     const geo = await resolveRouteCommunicationGeography(db, { buildRef: args.buildRef, segmentIds: args.segmentIds });
@@ -191,7 +193,7 @@ async function legalRuleDependency(db: Db, applied: RestrictionRow[], args: { se
   }
   const resolved = [];
   for (const b of bans) {
-    const { resolution } = await resolveRoadBan(b, provinces[b.segmentId] ?? null, args.at);
+    const { resolution } = await resolveRoadBan(b, provinces[b.segmentId] ?? null, args.at, orgRef);
     resolved.push({ seg: resolution.segmentId, ref: resolution.restrictionRef, pct: resolution.percent, j: resolution.jurisdiction, rule: resolution.rulePromotionRef, outcome: resolution.outcome });
   }
   return hashPart(resolved.sort((a, b) => `${a.seg}/${a.ref}`.localeCompare(`${b.seg}/${b.ref}`)));

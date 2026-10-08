@@ -25,6 +25,7 @@ import {
 } from "./_core/compliancePassport";
 import { COMPLIANCE_REQUIREMENT_SEEDS } from "./_core/complianceRequirementSeeds";
 import { loadRequirementRegistry } from "./requirementRegistry";
+import { proposeRule, recordRuleApproval, RuleProposalError, ruleProposalProvenance } from "./ruleProposals";
 import {
   VerificationError, proposeRequirement, recordApproval, requirementProvenance, setVerificationPolicy, withdrawRevision,
 } from "./requirementVerification";
@@ -67,6 +68,24 @@ async function asTrpc<T>(fn: () => Promise<T>): Promise<T> {
     throw new TRPCError({ code, message: `${e.code}: ${e.message}` });
   }
 }
+
+/** T3 — the rule-proposal refusals in tRPC terms: another organization's proposal is "not found". */
+async function asRuleTrpc<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!(e instanceof RuleProposalError)) throw e;
+    const code = e.code === "NOT_FOUND" ? "NOT_FOUND"
+      : e.code === "SELF_VERIFICATION" || e.code === "SAME_VERIFIER" ? "FORBIDDEN"
+      : e.code === "FAMILY_NOT_PROPOSABLE" || e.code === "NO_ALLOWANCES" || e.code === "INVALID_ALLOWANCE" || e.code === "JURISDICTION_UNRESOLVABLE"
+        || e.code === "CITATION_INVALID" || e.code === "NO_AUTHORITY_TIER" || e.code === "EFFECT_EXCEEDS_AUTHORITY" || e.code === "EFFECTIVE_WINDOW_INVALID" ? "BAD_REQUEST"
+      : "PRECONDITION_FAILED";
+    throw new TRPCError({ code, message: `${e.code}: ${e.message}` });
+  }
+}
+const RULE_VERIFY_INPUT = z.object({
+  proposalRef: z.string().min(1).max(64), decision: z.enum(["approve", "reject"]), reason: z.string().min(10).max(2000),
+});
 
 async function loadCredentials(ownerType: string, ownerId: number): Promise<Credential[]> {
   const db = await getDb();
@@ -300,6 +319,53 @@ export const complianceRouter = router({
     .query(async ({ ctx, input }) => {
       const orgRef = (await actingScopeFor(ctx.user.id)).tenantId;
       return asTrpc(() => requirementProvenance(input.requirementKey, orgRef));
+    }),
+
+  /**
+   * T3 (owner ruling T3-D1) — propose a ledger rule outside the requirement family. Only the axle-load
+   * family is proposable. The proposal is stamped with the caller's acting organization from server
+   * scope; the rule ref (`<jurisdiction>@<organization>`), domain and dispatch effect are the server's.
+   * Nothing a proposer sends makes a rule verified.
+   */
+  ruleProposalCreate: roleProcedure("compliance.ruleProposalCreate")
+    .input(z.object({
+      ruleFamily: z.string().min(1).max(40), jurisdiction: z.string().min(2).max(64),
+      /** The rule's content; each family validates its own (axle-load: { groups: { single?, tandem?, tridem? }, unit: "kg" }). */
+      payload: z.unknown(),
+      authorityType: z.enum(["law", "official_guidance", "recognized_standard", "manufacturer"]),
+      instrumentTitle: z.string().min(3).max(400), issuingAuthority: z.string().min(3).max(200),
+      sourceSection: z.string().min(1).max(200), citationUrl: z.string().min(1).max(1000),
+      instrumentVersion: z.string().max(120).nullable().optional(),
+      effectiveFrom: z.coerce.date().nullable().optional(), effectiveUntil: z.coerce.date().nullable().optional(),
+      correctsPromotionRef: z.string().max(64).nullable().optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const orgRef = (await actingScopeFor(ctx.user.id)).tenantId;
+      return asRuleTrpc(() => proposeRule(input, ctx.user.id, orgRef, new Date()));
+    }),
+
+  /** First verification of a rule proposal, against its citation. Never the proposer. */
+  ruleProposalVerify: roleProcedure("compliance.ruleProposalVerify")
+    .input(RULE_VERIFY_INPUT)
+    .mutation(async ({ ctx, input }) => {
+      const orgRef = (await actingScopeFor(ctx.user.id)).tenantId;
+      return asRuleTrpc(() => recordRuleApproval({ ...input, step: 1 }, ctx.user.id, orgRef, new Date()));
+    }),
+
+  /** Second, independent verification of a dispatch-blocking rule. Neither the proposer nor the first verifier. */
+  ruleProposalSecondApprove: roleProcedure("compliance.ruleProposalSecondApprove")
+    .input(RULE_VERIFY_INPUT)
+    .mutation(async ({ ctx, input }) => {
+      const orgRef = (await actingScopeFor(ctx.user.id)).tenantId;
+      return asRuleTrpc(() => recordRuleApproval({ ...input, step: 2 }, ctx.user.id, orgRef, new Date()));
+    }),
+
+  /** Why LeaseOS trusts (or does not trust) a proposed rule: its citation, fingerprint and every event. */
+  ruleProposalProvenance: roleProcedure("compliance.ruleProposalProvenance")
+    .input(z.object({ proposalRef: z.string().min(1).max(64) }))
+    .query(async ({ ctx, input }) => {
+      const orgRef = (await actingScopeFor(ctx.user.id)).tenantId;
+      return asRuleTrpc(() => ruleProposalProvenance(input.proposalRef, orgRef));
     }),
 
   programPublish: roleProcedure("compliance.programPublish")

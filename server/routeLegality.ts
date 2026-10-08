@@ -23,8 +23,9 @@
  * disagrees, the rule does not apply and the check is UNKNOWN. The origin's province is never
  * propagated along the route; each segment stands on its own evidence.
  */
-import { inArray, eq } from "drizzle-orm";
-import { bridges, roadRestrictions, structures, vehicleProfiles } from "../drizzle/schema";
+import { and, inArray, eq } from "drizzle-orm";
+import { bridges, coreRecordOwnership, roadRestrictions, structures, vehicleProfiles } from "../drizzle/schema";
+import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import type { getDb } from "./db";
 import { believedRuleOn } from "./_core/knowledge/promotionLedger";
 import { evaluateRoute, type AxleGroupType, type RoadSegmentInput, type RouteVerdict, type SegmentAttribute, type VehicleValues } from "./_core/routeEvaluation";
@@ -38,6 +39,34 @@ type RestrictionRow = typeof roadRestrictions.$inferSelect;
 
 /** The ledger family that holds a jurisdiction's legal axle allowances, by group type. */
 export const AXLE_LOAD_RULE_FAMILY = "axle_load_limit";
+
+/**
+ * T3 (owner choice: org-scoped rules) — the ledger ref of an organization's axle-load rule for a
+ * jurisdiction. The proposal path writes under it and this reader looks it up, through this one function,
+ * so a rule three people in one organization verified governs that organization's units and no one else's.
+ */
+export const axleRuleRef = (jurisdiction: string, orgRef: string) => `${jurisdiction}@${orgRef}`;
+
+/**
+ * The organization a unit belongs to: its `coreRecordOwnership` row (one per record), or the historical
+ * single tenant when it has none — the same answer `ownershipScopeWhere` gives.
+ */
+export async function unitOrgRef(db: Db, unitId: number): Promise<string> {
+  const row = (await db.select({ orgRef: coreRecordOwnership.orgRef }).from(coreRecordOwnership)
+    .where(and(eq(coreRecordOwnership.recordType, "unit"), eq(coreRecordOwnership.recordId, unitId))).limit(1))[0];
+  return row?.orgRef ?? SINGLE_TENANT_ID;
+}
+
+/**
+ * The verified axle-load rule an organization's routes resolve against. Its own rule first; the historical
+ * single tenant also reads a rule recorded under the bare jurisdiction (rows written directly, before T3),
+ * which no procedure can write. Another organization never reads either of those.
+ */
+async function axleRuleFor(jurisdiction: string, orgRef: string, at: Date) {
+  const own = await believedRuleOn(AXLE_LOAD_RULE_FAMILY, axleRuleRef(jurisdiction, orgRef), at);
+  if (own || orgRef !== SINGLE_TENANT_ID) return { rule: own, ref: axleRuleRef(jurisdiction, orgRef) };
+  return { rule: await believedRuleOn(AXLE_LOAD_RULE_FAMILY, jurisdiction, at), ref: jurisdiction };
+}
 
 /** "CA-AB", "AB", "ca-ab" → "AB". Anything else is not a jurisdiction this slice can select rules for. */
 export function provinceCode(jurisdiction: string | null | undefined): string | null {
@@ -65,7 +94,7 @@ const isPercent = (unit: string | null) => !!unit && ["%", "percent", "pct"].inc
  * Only a structured ban (percentage + unit) is read here; a ban recorded as prose stays a text
  * attribute for the evaluator's existing keyword reading, because nothing structured exists for it.
  */
-export async function resolveRoadBan(row: RestrictionRow, segmentProvince: string | null, at: Date): Promise<{ attribute: SegmentAttribute; resolution: RoadBanResolution }> {
+export async function resolveRoadBan(row: RestrictionRow, segmentProvince: string | null, at: Date, orgRef: string = SINGLE_TENANT_ID): Promise<{ attribute: SegmentAttribute; resolution: RoadBanResolution }> {
   const base = {
     check: "road_ban_level" as RequiredCheck,
     source: `restriction ${row.restrictionRef}: ${row.source}`,
@@ -85,9 +114,9 @@ export async function resolveRoadBan(row: RestrictionRow, segmentProvince: strin
   if (segmentProvince && segmentProvince !== prov) {
     return unresolved(`Road ban ${row.restrictionRef} names ${jurisdiction}, but this segment's road data places it in CA-${segmentProvince}; with the controlling jurisdiction in conflict, neither rule is applied`);
   }
-  const rule = await believedRuleOn(AXLE_LOAD_RULE_FAMILY, jurisdiction!, at);
+  const { rule, ref: ruleRef } = await axleRuleFor(jurisdiction!, orgRef, at);
   if (!rule) {
-    return unresolved(`${row.limitValue}% road ban ${row.restrictionRef} is in force, but no verified legal axle-load rule (${AXLE_LOAD_RULE_FAMILY}/${jurisdiction}) is in force on ${at.toISOString().slice(0, 10)} — the permitted load is UNKNOWN, not estimated`);
+    return unresolved(`${row.limitValue}% road ban ${row.restrictionRef} is in force, but no verified legal axle-load rule (${AXLE_LOAD_RULE_FAMILY}/${ruleRef}) is in force on ${at.toISOString().slice(0, 10)} — the permitted load is UNKNOWN, not estimated`);
   }
   const groups = (rule.payload as { groups?: Partial<Record<AxleGroupType, unknown>> } | null)?.groups ?? {};
   const groupLimitsKg: Partial<Record<AxleGroupType, number>> = {};
@@ -145,6 +174,8 @@ export async function evaluateSegments(db: Db, input: {
   };
 
   const ids = input.segments.map(s => s.segmentId);
+  // T3 — road bans resolve against the rule the unit's own organization verified.
+  const orgRef = await unitOrgRef(db, input.unitId);
   const [rs, bs, live] = await Promise.all([
     db.select().from(roadRestrictions).where(inArray(roadRestrictions.segmentId, ids)),
     db.select().from(bridges).where(inArray(bridges.segmentId, ids)),
@@ -167,7 +198,7 @@ export async function evaluateSegments(db: Db, input: {
     for (const { row, state } of windowed.setAside) dateNotes.push(`${s.label}: ${row.checkKey.replace(/_/g, " ")} restriction ${row.restrictionRef} is ${state.replace(/_/g, " ")} on ${input.at.toISOString().slice(0, 10)} and was not applied`);
     for (const r of windowed.applied) {
       if (r.checkKey === "road_ban_level" && isPercent(r.unit)) {
-        const { attribute, resolution } = await resolveRoadBan(r, segmentProvinces[s.segmentId] ?? null, input.at);
+        const { attribute, resolution } = await resolveRoadBan(r, segmentProvinces[s.segmentId] ?? null, input.at, orgRef);
         attrs.push(attribute);
         roadBans.push(resolution);
         continue;

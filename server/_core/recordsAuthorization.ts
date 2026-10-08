@@ -210,6 +210,9 @@ export type Permission =
   // Separation of duties is additionally enforced by person (proposer ≠ verifier ≠ second verifier),
   // so holding several of these does not let one person carry a requirement alone.
   | "compliance.requirement.propose" | "compliance.requirement.verify" | "compliance.requirement.second_approve"
+  // T3 (owner ruling T3-D1) — propose a ledger rule outside the requirement family. Verifying one is
+  // compliance.requirement.verify and compliance.requirement.second_approve: the same trusted people.
+  | "compliance.rule.propose"
   | "compliance.requirement.retire" | "compliance.verification.govern"
   // v20.22 — packs, work authorization, equipment authorization, calibration.
   | "compliance.pack.manage" | "compliance.work.evaluate"
@@ -885,6 +888,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.issue",
     /* C1b-2b — requirement verification */
     "compliance.requirement.propose",
+    "compliance.rule.propose",
     "compliance.requirement.verify",
     "safety_program.read",
     "safety_program.write",
@@ -1608,6 +1612,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.read",
     /* C1b-2b — requirement verification */
     "compliance.requirement.propose",
+    "compliance.rule.propose",
     "compliance.requirement.verify",
     "compliance.requirement.second_approve",
     "compliance.verification.govern",
@@ -1861,6 +1866,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.issue",
     /* C1b-2b — requirement verification */
     "compliance.requirement.propose",
+    "compliance.rule.propose",
     "compliance.requirement.verify",
     "compliance.requirement.second_approve",
     "compliance.requirement.retire",
@@ -3252,6 +3258,11 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "compliance.consentRecord": "compliance.consent.record",
   // C1b-2b: requirementLoad creates a proposal and nothing more.
   "compliance.requirementLoad": "compliance.requirement.propose",
+  // T3 — rule proposals (ruleProposals.ts). Verification reuses the requirement verifiers' permissions.
+  "compliance.ruleProposalCreate": "compliance.rule.propose",
+  "compliance.ruleProposalVerify": "compliance.requirement.verify",
+  "compliance.ruleProposalSecondApprove": "compliance.requirement.second_approve",
+  "compliance.ruleProposalProvenance": "compliance.passport.read",
   "compliance.requirementVerify": "compliance.requirement.verify",
   "compliance.requirementSecondApprove": "compliance.requirement.second_approve",
   "compliance.requirementWithdraw": "compliance.requirement.retire",

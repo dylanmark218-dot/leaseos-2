@@ -32,7 +32,7 @@ holds the counts; a bare `protectedProcedure` added later fails the build.
 | `server/portalFundingRouter.ts` | `ROLE_AUTHORIZED` | **10** |
 | `server/purchasingRouter.ts` | `ROLE_AUTHORIZED` | **9** |
 | `server/deviceRouter.ts` | `ROLE_AUTHORIZED` | **7** |
-| `server/complianceRouter.ts` | `ROLE_AUTHORIZED` | **18** |
+| `server/complianceRouter.ts` | `ROLE_AUTHORIZED` | **22** |
 | `server/requirementRouter.ts` | `ROLE_AUTHORIZED` | **7** |
 | `server/insuranceRouter.ts` | `ROLE_AUTHORIZED` | **12** |
 | `server/surfacesRouter.ts` | `ROLE_AUTHORIZED` | **6** |
@@ -68,7 +68,7 @@ holds the counts; a bare `protectedProcedure` added later fails the build.
 | `server/driverPortfolioRouter.ts` | `PUBLIC` | 1 (`shareRedeem`: one credential behind a 256-bit token, only its hash stored; re-read on every redemption; revocable; at most 7 days) |
 | Anywhere | bare `protectedProcedure` | **0** |
 
-**573 role-authorized procedures across the surfaces listed above.** Zero on bare `protectedProcedure`.
+**577 role-authorized procedures across the surfaces listed above.** Zero on bare `protectedProcedure`.
 The table lists the surfaces reviewed here, not every router; the system-wide count is generated into
 `LEASEOS_CURRENT_STATE.md`. The numbers in this table are written by `node scripts/procedure-inventory.mjs`,
 which reads them from the routers (CP1.5: nine rows had drifted below their routers and the total said 356).

@@ -104,6 +104,10 @@ const COMPLIANCE: Record<string, "subject_scoped" | "book_scoped" | "pure_evalua
   // server scope (`actingScopeFor`), never input; another organization's revision is "not found". F1 doc §7.5.
   requirementLoad: "organization_registry", requirementVerify: "organization_registry", requirementSecondApprove: "organization_registry",
   requirementWithdraw: "organization_registry", verificationPolicySet: "organization_registry", requirementProvenance: "organization_registry",
+  // T3 (owner ruling T3-D1) — rule proposals: stamped with the caller's acting organization from server scope;
+  // another organization's proposal is "not found", and the rule ref the server derives carries the organization.
+  ruleProposalCreate: "organization_registry", ruleProposalVerify: "organization_registry",
+  ruleProposalSecondApprove: "organization_registry", ruleProposalProvenance: "organization_registry",
 };
 
 /** Top-level input keys, through `.optional()` / `.default()` / `.strict()` wrappers. */
