@@ -147,7 +147,7 @@ export const clientServicesRouter = router({
         await appendCustomerAuditEvent(tx, { orgRef: scope.tenantId, eventType: "tracking_link_created", subjectType: "trackingLink", subjectRef: linkRef, jobId: job.id, trackingLinkId: Number(ins[0]?.insertId ?? 0), externalIdentityId, actorUserId: ctx.user.id, payload: { scope: linkScope, locationMode: input.locationMode, livePreset: input.livePreset, expiresAt: input.expiresAt ?? null, maxAccessCount: input.maxAccessCount ?? null, contactKind: input.contactKind ?? null, contactName: input.contactName ?? null } });
         await enqueueCustomerEvent(tx, { eventType: "customer.tracking_link.created", tenantId: scope.tenantId, subjectRef: linkRef, jobId: job.id, customerAccountId, actorUserId: ctx.user.id, payload: { jobCode: jobRow.jobCode, contactKind: input.contactKind ?? null, contactName: input.contactName ?? null, contactEmail: input.contactEmail ?? null, contactPhone: input.contactPhone ?? null, scope: linkScope, locationMode: input.locationMode } });
       });
-      await queueCustomerAlert({ customerAccountId, kind: "tracking_link_created", ticketNumber: linkRef, jobCode: jobRow.jobCode, detail: input.contactName ?? null, subjectRef: linkRef, tenantId: scope.tenantId });
+      await queueCustomerAlert({ customerAccountId, kind: "tracking_link_created", ticketNumber: linkRef, jobCode: jobRow.jobCode, detail: input.contactName ?? null, subjectRef: linkRef });
       const url = trackingUrl(ENV.publicBaseUrl, token);
       return { linkRef, token, url, qr: qrPayload(ENV.publicBaseUrl, token), scope: linkScope, locationMode: input.locationMode, expiresAt: input.expiresAt ?? null, note: "The token is shown once and stored only as a hash. Send the URL; the QR payload is the same URL." };
     }),
@@ -269,7 +269,7 @@ export const clientServicesRouter = router({
         await appendCustomerAuditEvent(tx, { orgRef: scope.tenantId, eventType: "customer_document_released", subjectType: "document", subjectRef: cat.documentRef, jobId: job.id, actorUserId: ctx.user.id, payload: { releaseRef, sourceType: input.sourceType, sourceId: input.sourceId, kind: input.kind, expiresAt: input.expiresAt ?? null, rereleased: !!existing } });
         await enqueueCustomerEvent(tx, { eventType: "customer.document.released", tenantId: scope.tenantId, subjectRef: releaseRef, occurrence: now.toISOString(), jobId: job.id, customerAccountId: jobRow.customerAccountId, actorUserId: ctx.user.id, payload: { documentRef: cat.documentRef, kind: input.kind, title: input.title ?? cat.title, contentHash: cat.contentHash } });
       });
-      await queueCustomerAlert({ customerAccountId: jobRow.customerAccountId, kind: "document_ready", ticketNumber: cat.documentRef, jobCode: job.jobCode, subjectRef: releaseRef, tenantId: scope.tenantId });
+      await queueCustomerAlert({ customerAccountId: jobRow.customerAccountId, kind: "document_ready", ticketNumber: cat.documentRef, jobCode: job.jobCode, subjectRef: releaseRef });
       return { releaseRef, documentRef: cat.documentRef, kind: input.kind, status: "released" as const, alreadyReleased: false };
     }),
 

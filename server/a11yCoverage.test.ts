@@ -36,6 +36,8 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/pages/Customers.tsx": "the customers screen's container: a live tRPC caller for the list, the profile, its history and documents; CustomersView is the surface, in eleven states",
   "client/src/pages/Contract.tsx": "the contract screen's container: a live tRPC caller that reads one contract and drives its transitions; ContractView is the surface",
   "client/src/pages/RateSheet.tsx": "the rate sheet screen's container: a live tRPC caller that reads one sheet with every version and drives drafting and approval; RateSheetView is the surface",
+  "client/src/portal/panels/FleetPanel.tsx": "the fleet list's container: a live tRPC caller for fleet.list; the screen it renders, FleetListView, is a surface in the suite in three states",
+  "client/src/fleet/FleetAssetDetail.tsx": "the asset detail's container: a live tRPC caller that reads one unit and its unit-side readiness and drives holds, lifecycle and components; FleetAssetDetailView is the surface",
   "client/src/pages/Analytics.tsx": "the analytics screen's container: a live tRPC caller for the catalog, one metric per tile, the caller's own numbers and the drill-down; AnalyticsDashboardView is the surface, in four states",
   "client/src/commercial/shared.tsx": "a vocabulary of small parts (StatusBadge, StateBlock, HistoryList, TabBar) rendered only inside the three commercial views, which are surfaces",
   "client/src/pages/BillingDashboard.tsx": "the billing dashboard's container: a live tRPC caller for billing.dashboard; BillingDashboardView is the surface, in three states",
@@ -46,6 +48,7 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/pages/Login.tsx": "a live router and session caller; LoginView is the surface, and all four of its states are run through the axe rules",
   "client/src/showcase/hos/HosLogbookWorkspace.tsx": "the HOS showcase's container: runs the engine over the selected demonstration scenario and makes the one hos.profileList read; HosLogbookView is the surface, run through the axe rules in four states",
   "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
+  "client/src/pages/SourceProfiles.tsx": "the source-profile container: a live tRPC caller over sourceProfile.* and the customer, location and facility lists, which hands document capture to Quick Capture; SourceProfilesView is the surface, run through the axe rules in five states",
 };
 
 describe("the accessibility suite keeps up with the screens", () => {
