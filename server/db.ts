@@ -911,7 +911,9 @@ export function anchoredScope(
   const conditions = [];
   if (anchors.job) conditions.push(or(isNull(anchors.job), inArray(anchors.job, db.select({ id: jobs.id }).from(jobs).where(orgScopeWhere(jobs, scope)))));
   if (anchors.trip) conditions.push(or(isNull(anchors.trip), inArray(anchors.trip, db.select({ id: trips.id }).from(trips).where(orgScopeWhere(trips, scope)))));
-  if (anchors.unit) conditions.push(or(isNull(anchors.unit), ownershipScopeWhere("unit", anchors.unit, scope)));
+  // Through `units`, as the other anchors go through their tables: the single tenant's ownership test is "no owner
+  // row", which a unit id naming no unit would also pass. A dangling unit is unresolved, not unowned.
+  if (anchors.unit) conditions.push(or(isNull(anchors.unit), inArray(anchors.unit, db.select({ id: units.id }).from(units).where(ownershipScopeWhere("unit", units.id, scope)))));
   if (anchors.load) {
     const inScopeLoads = db.select({ id: loads.id }).from(loads)
       .where(inArray(loads.jobId, db.select({ id: jobs.id }).from(jobs).where(orgScopeWhere(jobs, scope))));

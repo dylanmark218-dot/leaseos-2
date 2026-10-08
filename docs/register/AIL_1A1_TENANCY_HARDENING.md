@@ -88,13 +88,19 @@ it carries is the caller's organization's:
 |---|---|
 | job | `jobs.orgRef` |
 | trip | `trips.orgRef` |
-| unit | `coreRecordOwnership` |
+| unit | `coreRecordOwnership`, through `units` (the unit must exist) |
 | load | through its job |
 | financial entity | `financialEntities.orgRef` |
 
 A row naming none of them is the historical single tenant's, and never global. Checking every anchor,
 not the first one set, means a row naming one organization's job and another's unit is shown to
 neither.
+
+**Review fix (2026-10-08, Copilot on #91).** The unit check first read `coreRecordOwnership` directly. The
+single tenant's test there is "no owner row", and a unit id naming no unit passes it too, so the single
+tenant was shown rows pointing at units that do not exist. Units now go through `units`, as jobs, trips and
+entities go through their tables: a dangling unit is unresolved, not unowned. It matches TEN-EXC-1's
+`ownerOf.unit`.
 
 - **Search.** All 14 queries carry the condition, so another organization's row is never returned
   rather than filtered afterwards. Units use ownership; jobs, trips and field devices use their own
@@ -111,7 +117,7 @@ neither.
 receipt could be refused because org A had filed one with the same vendor, date and total. That
 confirmed A's document existed and put A's prior metadata into B's decision.
 
-**After.** A prior matches only if its proposal's proved owner (0247) is the committing organization:
+**After.** A prior matches only if its proposal's proved owner (0249) is the committing organization:
 `documentFingerprints.proposalId IN (proposals where tenantId = acting)`, inside the commit
 transaction. A fingerprint whose proposal is unresolved matches nobody.
 
@@ -133,7 +139,7 @@ None of these is written by tenant learning. AIL-1A's `GLOBAL` scope still has n
 
 | File | Cases | Proves |
 |---|---|---|
-| `server/tenancyHardening.db.test.ts` | 12 | **Conversation (property 1):** own history only; managers get no cross-user access; forged user/org refused; a curator cannot copy a colleague's question; a NULL-tenant question is visible to nobody. **Organization (property 2):** search finds A's job, unit and load for A and nothing for B or the single tenant; unowned legacy rows stay the single tenant's; a record naming A's job and B's unit is not shown to B; B gets no timeline for A's job, even through B's own trip mis-linked to it; a ticket naming B's unit stays off A's timeline; the chain gives B nothing for A's load or ticket; B's receipt is not refused because A filed the same one, while a second copy inside A still is. **GLOBAL:** a public facility's aliases are visible to both organizations. |
+| `server/tenancyHardening.db.test.ts` | 13 | **Conversation (property 1):** own history only; managers get no cross-user access; forged user/org refused; a curator cannot copy a colleague's question; a NULL-tenant question is visible to nobody. **Organization (property 2):** search finds A's job, unit and load for A and nothing for B or the single tenant; unowned legacy rows stay the single tenant's; a record naming a unit that does not exist is not the single tenant's (review fix); a record naming A's job and B's unit is not shown to B; B gets no timeline for A's job, even through B's own trip mis-linked to it; a ticket naming B's unit stays off A's timeline; the chain gives B nothing for A's load or ticket; B's receipt is not refused because A filed the same one, while a second copy inside A still is. **GLOBAL:** a public facility's aliases are visible to both organizations. |
 | `server/contextAuthority.test.ts` | 7 | **Authority (property 3):** for eleven named content sources, a resolver cannot produce `system_prompt` (with any proof), the `system` proof on content, a `user_message` or `company_policy`. Admitted content cannot instruct. The resolvable sets are pinned. The `system` proof has exactly one production constructor. |
 
 **Mutation checks.** Each protection was reverted temporarily, and the suite failed every time.
@@ -146,6 +152,7 @@ None of these is written by tenant learning. AIL-1A's `GLOBAL` scope still has n
 | chain load unscoped | 1 |
 | duplicate priors unscoped | 1 |
 | resolver kind/proof restriction removed | 3 |
+| unit anchor read without requiring the unit to exist (review fix) | 1 |
 
 ## 5. Intentional behaviour changes
 

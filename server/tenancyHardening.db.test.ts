@@ -131,6 +131,16 @@ d("2. search returns only the caller's organization's records", () => {
     expect((await callerFor(a1).surfaces.search({ q: marker })).hits).toEqual([]);
   });
 
+  it("gives the single tenant no record naming a unit that does not exist: a dangling unit is unresolved, not unowned", async () => {
+    const legacy = await person(null);
+    const marker = `DNG${rnd()}`;
+    const job = await jobOf(null);
+    await loadOf(job, `LD-${marker}-KEPT`, await unitOf(null));   // a unit nobody ever claimed: the single tenant's
+    const [rows] = await pool.query<mysql.RowDataPacket[]>("SELECT COALESCE(MAX(id), 0) + 1000000 AS gone FROM units");
+    await loadOf(job, `LD-${marker}-GONE`, Number(rows[0]!.gone));   // a unit id that names no unit
+    expect((await callerFor(legacy).surfaces.search({ q: marker })).hits.map(h => h.label)).toEqual([`LD-${marker}-KEPT`]);
+  });
+
   it("does not show B a record that names A's job and B's unit", async () => {
     const A = await org(), B = await org();
     const b1 = await person(B);
