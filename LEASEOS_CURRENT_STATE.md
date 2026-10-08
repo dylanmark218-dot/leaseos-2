@@ -8,14 +8,14 @@ here can be added rather than read.
 |---|---|---|
 | Release | **v23.32** | `LEASEOS_RELEASE` (or explicit argument 1) |
 | Tables | **517** | `mysqlTable(` declarations in `drizzle/schema.ts` |
-| Migrations | **222** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
-| Role-authorized procedures | **1027** | `roleProcedure(` call sites across all routers |
+| Migrations | **223** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
+| Role-authorized procedures | **1028** | `roleProcedure(` call sites across all routers |
 | Externally-gated procedures (portal) | **50** | `externalProcedure(` call sites in `server/portalRouter.ts` |
 | Integration-gated procedures (machines) | **2** | `integrationProcedure(` call sites in `server/integrationRouter.ts` |
 | Tracking-gated procedures (one-time links) | **11** | `trackingProcedure(` call sites in `server/trackingRouter.ts` |
 | Bare `protectedProcedure` | **0** | must be 0 |
-| Permissions | **472** | the `Permission` union |
-| Sensitive (fail-closed) permissions | **198** | `SENSITIVE_PERMISSIONS` |
+| Permissions | **473** | the `Permission` union |
+| Sensitive (fail-closed) permissions | **199** | `SENSITIVE_PERMISSIONS` |
 | Universal (self-scoped) permissions | **23** | `UNIVERSAL_PERMISSIONS` |
 | Test files / cases | **computed by the gate, not committed** | `scripts/current-state.sh --metrics` → `artifacts/current-state-metrics.json`, printed by gate 8. Files are the runner's own list; cases are `it(` occurrences in source. Not committed because nearly every pull request changes them |
 | Native-only runtime bindings | **7 throw `NotOnDeviceError`** | `client/src/runtime/adapters/capacitor.ts` |

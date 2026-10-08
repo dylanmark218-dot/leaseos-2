@@ -128,6 +128,11 @@ describe("the real tree", () => {
     // slot is empty: 0210–0212 were the driver portfolio's claim and landed with #16.
     expect(files).toContain("0213_runtime_instances.sql");
     expect(files.filter(f => f.startsWith("0213_"))).toEqual(["0213_runtime_instances.sql"]);
+    // Document Control G (manual) holds 0244, the disposal record's verification columns: claimed when main's head was
+    // 0241 and 0242–0243 were the fleet branches'; the Client Services Portal then moved to 0245 because this branch held
+    // 0244, so 0244 sits below the head and applies by name. It asserts only what it owns.
+    expect(files).toContain("0244_disposal_ticket_verification.sql");
+    expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
   });
 
   it("keeps the reserved slots empty", () => {

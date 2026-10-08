@@ -2,7 +2,7 @@
 
 | | Before (`main` 9ec123a) | **v23.32** |
 |---|---|---|
-| Dependency SHA | — | **`8964e96`** (current `main` at the 2026-10-08 merge: the Client Services Portal `0245` and others over `251f758`; carries the commercial checkpoint #98 `b35bac4`) |
+| Dependency SHA | — | **`292eff0`** (current `main` at the second 2026-10-08 merge: Document Control G `0244` (#162), the Mechanic Portal CP2 record (#166) and the register (#167) over `8964e96`, which carried the Client Services Portal `0245`; carries the commercial checkpoint #98 `b35bac4`) |
 | Release | v23.31 | **v23.32** — `LEASEOS_RELEASE` read `v23.31` at the dependency SHA (set by the previous numbered checkpoint, B23.3); this checkpoint increments it by one. Payroll P1/P2 and the Safety Program Builder did not move it. |
 | Migration | head `0241` | **`0247_billing_invoicing_ar.sql`** (first slot free on main and all 158 refs; see the register) |
 | Tables | 479 | **484** (+5: `billingWorkspaces`, `billableCharges`, `invoiceJobLinks`, `invoiceAdjustments`, `accountingSyncRecords`) |
@@ -45,7 +45,12 @@ table is created (`billingBoundary.test.ts` reads the migration and fails if one
   billing lifecycle on `fieldTickets.billingState`, internal-only ticket lines, additive amendments, customer events on
   the outbox) plus analytics, HOS and tracking work. The branch was merged with it (no history rewritten), the billing
   migration moved to **`0247`**, and billing was wired into the portal's lifecycle — §5a.
-- **Final dependency SHA: `8964e96`.**
+- Later on 2026-10-08 `main` was **`292eff0`**: Document Control G (#162, migration `0244`, `disposal.verify` —
+  one procedure, one permission), the Mechanic Portal CP2 record (#166) and a register update (#167). Four files
+  conflicted: the three authorization count pins (each side added to the same line; resolved to main's count plus
+  billing's 38 — paths 1068 → **1106**, procedure permissions 969 → **1007**) and the regenerated
+  `LEASEOS_CURRENT_STATE.md`. `0244` sits below `0247`, so the billing slot holds. Merged without rewriting history.
+- **Final dependency SHA: `292eff0`.**
 - Baseline gate on the untouched dependency — see §17.
 
 ## 3. Collision scan
@@ -298,7 +303,7 @@ dispute opened/resolved, export marked.
 | `server/billing.db.test.ts` | 12 | ticket-to-cash end to end; fail-closed pricing and overrides; DB-held double-billing defence; partial and multi-job; five races; cross-tenant; ended membership; roles; tax; void; hold; disputes, credits, adjustments, overdue |
 | `server/billingBoundary.test.ts` | 7 | no AR on field devices; no field role holds billing; every procedure money-scoped; snapshot-only pricing; integer money; no deletes / FKs; one ledger, one outbox, one register |
 | `client/src/a11y/a11y.dom.test.tsx` | +36 | 12 billing states × 3 widths |
-| updated guards | — | census 896, paths 974, money procedures 182, head slot 0247 (merged tree at `8964e96`: census 1006, paths 1105), tracking-number coverage recognizes the organization series |
+| updated guards | — | census 896, paths 974, money procedures 182, head slot 0247 (merged tree at `292eff0`: census 1007, paths 1106), tracking-number coverage recognizes the organization series |
 | adjusted existing tests | — | `invoicing.test`, `commercialOffice.db.test`, `tenantScopeFinance.db.test`: raw lookups by a minted number now name the book or scope (numbers are per organization); the revoked-management case uses an invoice large enough for the credit it approves (over-crediting is now refused) |
 
 Concurrency (each "exactly one"): two drafts of one job; six drafts → six consecutive numbers, six ledger rows; two
@@ -330,7 +335,15 @@ The difference in tests is exactly this checkpoint's: +24 (`billingEngine.test.t
 (`billingBoundary.test.ts`), +36 (axe: 12 billing states × 3 widths) = **+79**. There is no pre-existing failure to
 prove against the baseline: both are green. The 3 skipped tests are the same three on both sides.
 
-**After merging `main` `8964e96`** (2026-10-08, the merge commit that carries this paragraph), on a fresh MariaDB
+**After merging `main` `292eff0`** (2026-10-08, the merge commit that carries this paragraph), on a fresh MariaDB
+database, first run: **PASS** (exit 0) — **223** migrations (`0247_billing_invoicing_ar.sql` last; `0244` applied by
+name), `parity OK`, **517** tables, typecheck, 0 bare `protectedProcedure` / 13 ungated sites pinned, **559 files,
+8,714 passed, 3 skipped** (8,717), 4 files 67 passed, `FIXTURE ISOLATION VERIFIED`, production build,
+production-only boot PASS, 50 externally-gated / 2 integration-gated, **1,028** role-authorized procedures,
+current-state `current`. The change over the `8964e96` run (+1 file, +15 tests, +1 migration, +1 role-authorized
+procedure) is main's Document Control G.
+
+**After merging `main` `8964e96`** (2026-10-08, merge commit `a62aed8`), on a fresh MariaDB
 database: **PASS** (exit 0) — **222** migrations (`0247_billing_invoicing_ar.sql` last), `parity OK`, **517** tables,
 typecheck, 0 bare `protectedProcedure` / 13 ungated sites pinned, **558 files, 8,699 passed, 3 skipped** (8,702),
 4 files 67 passed, `FIXTURE ISOLATION VERIFIED`, production build, production-only boot PASS, **50** externally-gated
@@ -363,11 +376,12 @@ Earlier evidence on the way (each superseded by `main` moving): baseline on `b36
 ## 18. Final commit
 
 The implementation is commit **`13847b9`**; `56def0c` and `04d9e4e` merged `main` `9895188` and `c9e3b46`;
-**`67025c8`** merged `main` `251f758` and moved the migration to `0245`; `5e5c76a` was documentation only. The
-commit that carries this paragraph merges `main` `8964e96`, moves the migration to `0247` and wires billing into the
-Client Services Portal's ticket lifecycle (§5a); the gate in §17 ran on its tree before it was committed, and on
-`13847b9`, `56def0c` and `67025c8` before that. Branch `claude/leaseos-billing-invoicing-ar`,
-pushed; no pull request opened.
+**`67025c8`** merged `main` `251f758` and moved the migration to `0245`; `5e5c76a` was documentation only.
+**`a62aed8`** merged `main` `8964e96`, moved the migration to `0247` and wired billing into the Client Services
+Portal's ticket lifecycle (§5a). The commit that carries this paragraph merges `main` `292eff0` (the three count pins
+and the regenerated state document; no billing code changed). The gate in §17 ran on each merged tree before it was
+committed, and on `13847b9`, `56def0c` and `67025c8` before that. Branch `claude/leaseos-billing-invoicing-ar`,
+pushed; pull request #152 was opened by the owner.
 
 ## 19. Known limitations (named, not hidden)
 
