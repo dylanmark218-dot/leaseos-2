@@ -20,15 +20,16 @@ Each ruling has the same six parts: **constraint now** (what the repository alre
 
 ---
 
-## Revision 1 — 2026-10-08, re-checked against `main` = `a16ff20`
+## Revision 1 — 2026-10-08, re-checked against `main` = `8a500c1`
 
-This proposal merged with #86. Since then, 556 commits have landed on `main`. **No owner ruling on LA-1b has been
+This proposal merged with #86. Since then, 641 commits have landed on `main`, up to #177. **No owner ruling on LA-1b has been
 recorded.** Nothing below approves anything.
+
+Revision 1 was first written against `a16ff20`. It was then re-checked against `8a500c1`, 85 commits later, which brought the migration numbers in R1-9, the `workflowRuntime.ts` change in R1-10 and the credential-scope finding in R1-11.
 
 **What still holds.** These files are byte-for-byte unchanged since `5be215d`, so the findings and line references that cite them stand:
 - `server/_core/llm.ts`, so **P9.1 is still open** (fallback host at `:223` and `:444`);
 - `server/_core/ai/llm/*`;
-- `server/_core/workflowRuntime.ts`;
 - `server/_core/sdk.ts`, `context.ts`, `sessionFamily.ts` and `actingScope.ts`;
 - `server/_core/liveAssist/policy.ts` and `server/liveAssistService.ts`;
 - `server/aiRequestBoundary.test.ts`;
@@ -36,7 +37,7 @@ recorded.** Nothing below approves anything.
 - `server/storage.ts`;
 - `server/_core/enforcementOutbox.ts`.
 
-Line numbers in `drizzle/schema.ts`, `recordsAuthorization.ts`, `db.ts` and `routers.ts` have moved; read those references against `5be215d`.
+Line numbers have moved in `drizzle/schema.ts`, `recordsAuthorization.ts`, `db.ts`, `routers.ts`, `workflowRuntime.ts`, `drainWorker.ts`, `productionWorker.ts`, `egressGuard.ts` and `webhookDispatchService.ts`; read those references against `5be215d`.
 
 **What changed, and what it does to the rulings:**
 
@@ -50,7 +51,21 @@ Line numbers in `drizzle/schema.ts`, `recordsAuthorization.ts`, `db.ts` and `rou
 | R1-6 | The SEC programme is now on `main` at `docs/security/LEASEOS_SECURITY_PROGRAM.md`. SEC-6 (data classification) is line 34, SEC-9 (secrets and service identity) line 37, and SEC-12 (AI/RAG/tool hardening: timeouts, allow-listed hosts, LLM-only credential, model audit) line 40. None is built | References elsewhere in this document to these items being "on an unmerged branch" now read as "on `main`, not built". Ruling 10 is unchanged: no LeaseOS record is admitted to a prompt until SEC-6 |
 | R1-7 | `docs/register/SECRETARY_DEFERRED_REVIEW.md` lists eight confirmed Secretary defects (S1–S8) in the dialogue, extraction and tools code | None is in `LlmProvider` itself, so extending the provider (Ruling 8) does not wait on them. Registering the Secretary handler does |
 | R1-8 | `AI_AGENT_RUNTIME_ARCHITECTURE.md` §22 is unchanged apart from status notes. A new §23 (Tools versus Skills) says "Tool availability does not equal Tool authorization" | No change. LA-1b uses no tools |
-| R1-9 | Migrations: `main`'s head is `0247_billing_invoicing_ar.sql`. Across 163 remote refs the highest claim beyond `main` is `0248`, and several numbers in `0228`–`0247` are claimed on more than one branch | §5's survey is superseded. Still **no number claimed**; take the first free number at PR time per `docs/architecture/MIGRATION_COLLISION_REGISTER.md` |
+| R1-9 | Migrations at `8a500c1`: `main`'s head is **`0253_organization_knowledge_entries.sql`**. Across 172 remote refs the highest claim beyond `main` is **`0254`** (`0254_records_file_manager_indexes.sql`), so the **next free number is `0255`**. Several older numbers are claimed on more than one branch | §5's survey is superseded. Still **no number claimed**: these numbers move daily. Take the first free number at PR time per `docs/architecture/MIGRATION_COLLISION_REGISTER.md`, and re-run the scan then |
+| R1-10 | `workflowRuntime.ts` changed after `a16ff20`: the open-task lookup in rule processing is now scoped by `tenantId` (TEN-INBOX-1) | Ruling 1a's findings about the claim SQL, the 120 s lease and unfenced `markProcessed`/`markFailed` are unaffected; that code did not change. Its line numbers may have moved |
+| R1-11 | **Credential scope.** S2-C (`server/providerCredentialService.ts`) has two ownerships, `PLATFORM` and `TENANT` (`drizzle/schema.ts`, `providerCredentials.ownership`). Resolution is by **exact ownership**: a tenant without its own credential is refused, never served the platform key. The module's header says a fallback must be declared by the connector's own policy because the generic resolver cannot know the provider's terms. The Integration Hub resolves only `TENANT` credentials, one per organization's connector instance | **This is the scoping decision in Ruling 8**, and it shapes the implementation more than the other rulings. See the options below |
+
+**Ruling 8 — credential scope options (R1-11).** Owner approval REQUIRED. This decision determines whether the
+provider rides the Integration Hub at all.
+
+| Option | What it means | Consequence |
+|---|---|---|
+| **(a) Platform only (recommended for LA-1b and AI-0)** | One LeaseOS-held credential, stored in S2-C with `ownership: PLATFORM` and resolved by exact ownership. No organization brings its own key | LeaseOS pays the provider. AI-0's spend authority is the **only** per-organization limit on that spend, which makes Ruling 2 a precondition rather than an add-on. The provider is **not** a hub connector *instance*, because instances are per-organization `TENANT`. It reuses the hub's pieces (breaker semantics, `egressHttp`), not its connector rows |
+| (b) Tenant only (bring your own key) | Each organization stores its own credential (`TENANT`), as hub connectors do | Fits the hub's connector model directly. Billing is on the organization's provider account, and AI-0 still meters usage. Every organization must hold an account with an approved provider and terms on file before Live Assist works for it |
+| (c) Tenant first, platform fallback | Use the organization's key if present, otherwise LeaseOS's | The S2-C header forbids the generic resolver from doing this. It is allowed only if the AI layer **declares** the fallback in its own policy, after checking the provider's terms permit it. It has the most moving parts and the highest risk of silently billing LeaseOS for tenant traffic |
+
+Recommendation: **(a)** now, with (b) as a later, declared option. No fallback (c) unless the provider's terms are on
+file and the owner rules for it.
 
 **Revised checkpoint order** (replaces the order in §10; scopes unchanged except where noted):
 
