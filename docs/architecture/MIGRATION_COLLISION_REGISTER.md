@@ -619,3 +619,22 @@ own `0175` (`sessionFamilies`, B23.2) was touched.
 
 * **2026-10-04 (Client Services Portal merge)**: `0175_client_services_portal.sql` renumbered `0245` on
   merging `main` (`251f758`); `main`'s own `0175_session_families.sql` kept its number. Next free `0246`.
+
+## Claim: 0247–0248 (Integration Checkpoint 2 — client → site → tank/source profile, 2026-10-08)
+
+| Number | Migration file | Branch | PR | Base (merge-base with main) | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|---|
+| 0247 | `0247_source_profiles.sql` | `feat/end-to-end-operations-integration` | (opened with this claim) | `74bd88d` | open branch | none | keeps 0247 |
+| 0248 | `0248_source_profile_guards.sql` | `feat/end-to-end-operations-integration` | (opened with this claim) | `74bd88d` | open branch | none | keeps 0248 (trigger DDL in its own file) |
+
+Scanned `origin/main` (`74bd88d`, head `0245`) and all 80 remote refs on 2026-10-08. Held above main's head:
+
+- `0242`–`0243`: `claude/fleet-equipment-portfolio-design-3d13d5`.
+- `0244`: `claude/document-control-g-disposal`.
+- `0246`: claimed **twice**, by `claude/leaseos-sign-attest-design-5993ar` (`0246_sign_attest_layout_guards.sql`) and `claude/relaxed-carson-qfcopf` (`0246_organization_knowledge_entries.sql`). This collision is between those two branches and is recorded here, not resolved; whichever merges second moves at its own rebase.
+
+`head+1` would have been a third claimant on `0246`, so this checkpoint takes `0247`–`0248`, the first contiguous slots free on main and on every remote ref. Both files are new tables and their triggers. Neither touches a table any other migration in this range touches, so the numbers change no DDL order.
+
+**Next free number for new work: `0249`** (re-check with the scan before committing).
+
+* **2026-10-08 (Integration Checkpoint 2)**: `0247`–`0248` claimed on `feat/end-to-end-operations-integration` at `main` `74bd88d`. `0246` recorded as a two-branch collision, left to its claimants. Next free `0249`.

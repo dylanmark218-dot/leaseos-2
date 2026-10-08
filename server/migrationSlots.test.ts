@@ -116,7 +116,12 @@ describe("the real tree", () => {
     // (document-control-g-disposal), so it moved to 0245, the first slot free everywhere.
     expect(files).toContain("0245_client_services_portal.sql");
     expect(files.filter(f => f.startsWith("0175_") && f !== "0175_session_families.sql")).toEqual([]);
-    expect(headSlot(files)).toBe("0245");
+    // Integration Checkpoint 2 (the client → site → tank/source profile) took 0247–0248. At the scan of main
+    // (74bd88d, head 0245) and every remote ref on 2026-10-08, 0242–0243 were held by the fleet-equipment branch,
+    // 0244 by document-control-g-disposal and 0246 twice (sign-attest, relaxed-carson), so head+1 would have
+    // collided twice over; 0247–0248 were the first contiguous slots free everywhere. It asserts only what it owns.
+    expect(files.filter(f => f.startsWith("0247_") || f.startsWith("0248_"))).toEqual(["0247_source_profiles.sql", "0248_source_profile_guards.sql"]);
+    expect(headSlot(files)).toBe("0248");
     // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
     // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
     // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring
