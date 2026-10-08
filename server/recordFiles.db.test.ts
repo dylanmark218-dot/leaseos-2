@@ -260,7 +260,7 @@ d("records.files — lifecycle, legacy rows and downloads", () => {
 });
 
 d("records.evidence.seal — the device's kind is normalized before it is written", () => {
-  it("writes the canonical type for every approved kind, other for anything else, and leaves legacy rows alone", async () => {
+  it("writes the canonical type for every approved kind, other for anything else, and leaves legacy rows alone; the seal keeps the declared operation", async () => {
     const A = await org();
     const jobA = await job(A);
     const driver = await member(A, ["driver"]);
@@ -270,6 +270,10 @@ d("records.evidence.seal — the device's kind is normalized before it is writte
       const id = await evidence({ jobId: jobA, title: `cap ${recordType} ${rnd()}`, capturedBy: driver });
       const r = await callerFor(driver).records.evidence.seal({ evidenceId: id, contentHash: "a".repeat(64), recordType, relationships: [{ entityType: "unit", entityRef: "U-1" }] });
       const [row] = await pool.execute<mysql.RowDataPacket[]>("SELECT recordType, sealState FROM evidenceRecords WHERE id = ?", [id]);
+      const [seal] = await pool.execute<mysql.RowDataPacket[]>("SELECT canonicalManifest FROM evidenceSeals WHERE evidenceRecordId = ?", [id]);
+      // The seal keeps the operation as the device declared it — SPINE item 3 re-checks that at sync —
+      // while the column every read decision uses holds the server's normalization.
+      expect(JSON.parse(seal[0]!.canonicalManifest as string).recordType, JSON.stringify(recordType)).toBe(recordType);
       return { id, returned: r.recordType, stored: row[0]!.recordType as string, sealState: row[0]!.sealState as string };
     };
 

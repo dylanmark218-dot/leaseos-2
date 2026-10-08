@@ -242,8 +242,11 @@ export const recordsRouter = router({
         // Hashes are computed here from what the server holds, not accepted.
         const seal = sealEvidence({
           trackingNumber: subject.trackingNumber ?? `DOC-${subject.id}`,
-          // The device's word for what this is, normalized by the server: never written as-is.
-          recordType: sealType.recordType,
+          // The operation the device declared, sealed as declared: SPINE item 3 re-checks it at sync
+          // against the offline policy (`captureOperations.ts`, keyed by capture kind) and refuses an
+          // undeclared one. What the record IS — the column every read decision uses — is the
+          // server's normalization below, never this string.
+          recordType: input.recordType,
           version: 1,
           contentHash: input.contentHash,
           capturedAt: sealedAt,
