@@ -149,7 +149,12 @@ describe("the real tree", () => {
     // nothing at or above 0252. The register records the scans.
     expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0252_assistant_proposal_tenancy.sql"]);
     expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0253_organization_knowledge_entries.sql"]);
-    expect(headSlot(files)).toBe("0253");
+    // Analytics Checkpoint D's report-run audit log took 0255 (first drafted as 0249 from a stale scan, never pushed).
+    // Main (8a500c1) ended at 0253; 0248 is reserved for T3, 0249 is held by the platform-architecture branch and 0254
+    // by records-file-manager. A scan of main and all 170 remote refs found nothing above 0254. It asserts only what it owns.
+    expect(files.filter(f => f.startsWith("0255_"))).toEqual(["0255_analytics_report_runs.sql"]);
+    expect(files.filter(f => f.endsWith("_analytics_report_runs.sql"))).toEqual(["0255_analytics_report_runs.sql"]);
+    expect(headSlot(files)).toBe("0255");
   });
 
   it("keeps the reserved slots empty", () => {

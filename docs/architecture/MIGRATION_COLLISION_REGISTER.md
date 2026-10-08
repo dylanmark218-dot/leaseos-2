@@ -108,6 +108,23 @@ Next free number at that time: `0191` (superseded above).
   `0189`, the first number no branch holds, rather than `0175` (named free on 2026-09-23 and claimed by
   four branches since). No other branch renumbered.
 
+## Claim: 0255 (Analytics Checkpoint D — report-run audit log, 2026-10-08)
+
+`0255_analytics_report_runs.sql` (`analyticsReportRuns`), on `claude/leaseos-analytics-reporting-ko9ylj`. First drafted
+locally as `0249` from a scan taken against a stale `main` (`a16ff20`, head `0247`); never committed or pushed under that
+number. Rescanned over `origin/main` (`8a500c1`, 229 migrations, head `0253`) and all 170 remote refs before the commit:
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0250–0253 | source profiles, assistant tenancy, organization knowledge | `main` | merged | main keeps them |
+| 0248 | `0248_rule_proposals.sql` | `claude/axle-rule-entry-t3` | open | reserved for T3; never claimed by agents |
+| 0249 | `0249_field_device_macos_platform.sql` | `claude/leaseos-platform-architecture-uyd8gs` | open | keeps it |
+| 0254 | `0254_records_file_manager_indexes.sql` | `claude/leaseos-records-file-manager-bqgyjk` | open | keeps it |
+| **0255** | **`0255_analytics_report_runs.sql`** | **`claude/leaseos-analytics-reporting-ko9ylj`** | **claiming** | **takes 0255** |
+
+No ref held anything above `0254`. Gaps (`0246`, and `0248`/`0249`/`0254` until their branches merge) are fine; the
+ledger applies by name. **Next free number for new work: `0256`** (re-check with the scan before committing).
+
 ## Claim: 0250–0251 (Integration Checkpoint 2 — client → site → tank/source profile, 2026-10-08)
 
 Drafted as `0247`–`0248` against `main` `74bd88d` (head `0245`), when those were the first contiguous slots free on
