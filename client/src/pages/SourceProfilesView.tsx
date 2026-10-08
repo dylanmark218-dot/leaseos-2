@@ -136,7 +136,8 @@ export function SourceProfilesView(p: SourceProfilesViewProps) {
         <span data-testid="truth-notice">A source profile keeps three things apart: what the client said, what a machine read from a document, and what a second person verified against that document. A machine reading is a suggestion, never a fact. LeaseOS does not determine placards or disposal authorization.</span>
       </Alert>
       {p.offline && <StateBlock state={{ kind: "offline" }} what="source profiles" />}
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      {/* One column below md, sized to the screen: an implicit grid column would grow to the facts table's width. */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <div className="space-y-3">
           <Section title="Sources" id="sources">
             {filterOptions.length > 0 && (
