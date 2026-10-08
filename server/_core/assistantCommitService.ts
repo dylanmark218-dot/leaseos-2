@@ -165,7 +165,7 @@ export async function executeAssistantCommit(args: {
 
     // AIL-1A — the records the proposal names are re-checked against its owner at the moment of
     // writing, with the same rule the draft used, on this transaction's own connection. A proposal
-    // backfilled from before 0185 was never checked at draft; this is where it is.
+    // backfilled from before 0249 was never checked at draft; this is where it is.
     const anchorRefusal = await proposalAnchorRefusal(
       tx,
       { formKey: row.formKey, jobId: row.jobId, tripId: row.tripId, unitId: row.unitId, targetRecordId: row.targetRecordId },
@@ -283,7 +283,7 @@ export async function executeAssistantCommit(args: {
       contentSha256 = extraction[0]?.contentSha256 ?? null;
 
       // AIL-1A.1 — a prior is matched only if it was captured by this organization: its proposal's
-      // proved owner (0185) is the committing tenant. Another organization's document must not
+      // proved owner (0249) is the committing tenant. Another organization's document must not
       // refuse this one, reveal that it exists, or lend it its metadata. A fingerprint whose proposal
       // has no proved owner (legacy_unresolved) matches nobody — a missing owner is not global.
       const ownPriors = inArray(
