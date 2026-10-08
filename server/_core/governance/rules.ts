@@ -19,6 +19,7 @@ import { SINGLE_TENANT_ID } from "../actingScope";
 import type { ReasonCode } from "@shared/_core/reasonCodes";
 import type { NotEvaluatedReason } from "../interEngineStatus";
 import {
+  PRECEDENCE,
   isHumanActor,
   type DecisionKind,
   type GovernanceRequest,
@@ -27,7 +28,13 @@ import {
   type ResourceLifecycle,
 } from "./decision";
 
-export const RULESET_VERSION = "1.0.0";
+/**
+ * 1.1.0 (2026-10-08): D2 moved the platform terms and privacy commitments above client contracts; the
+ * precedence order joined the hashed manifest; and main added `fleet.holdRelease` to NEVER_AUTONOMOUS.
+ * D3 (2026-10-08): all ten rules stay mandatory; a legitimate exception goes through NOT_HUMAN_ACTS-style
+ * named exemptions with a reason and a two-way test, never by loosening a rule.
+ */
+export const RULESET_VERSION = "1.1.0";
 
 export type RuleOutcome = {
   decision: Exclude<DecisionKind, "allow">;
@@ -263,12 +270,13 @@ export const RULES: readonly PolicyRule[] = [
 
 /**
  * The manifest the conformance suite pins: what this kernel enforces, by id and version, and the
- * vocabularies the rules match on. Changing a word list changes what is enforced as surely as editing
- * a rule, so the lists are inside the hash. A rule's function body is not — a change to one is caught
+ * vocabularies the rules match on. Changing a word list or the precedence order changes what is
+ * enforced as surely as editing a rule, so both are inside the hash. A rule's function body is not — a change to one is caught
  * in review by its version, which is why every rule carries one.
  */
 export const rulesetManifest = (): string => [
   `ruleset=${RULESET_VERSION}`,
+  `precedence=${PRECEDENCE.join(">")}`,
   ...RULES.map(r => `${r.ruleId}@${r.version}:${r.authority}:${r.overrideClass}`),
   `human_only=${[...HUMAN_ONLY_WORDS].sort().join(",")}`,
   `not_human_acts=${Object.keys(NOT_HUMAN_ACTS).sort().join(",")}`,

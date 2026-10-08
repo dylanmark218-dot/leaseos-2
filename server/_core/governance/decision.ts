@@ -35,8 +35,10 @@ export type PolicyAuthority = AuthorityClass | LeaseosAuthority;
  * Strongest first. A lower level may add a requirement; it may never turn a higher level's refusal
  * into permission.
  *
- * OWNER DECISION D2 (open): `client_contract` is placed above `leaseos_terms`, as the survey proposed.
- * Changing it is a one-line move here and a `RULESET_VERSION` bump.
+ * Owner decision D2 (2026-10-08): **LeaseOS platform terms rank above client contracts.** The platform
+ * terms are the floor nobody relaxes; a client contract may impose stricter terms and can never relax
+ * a platform term. The privacy commitments move with the terms, because a contract that could outrank
+ * them could relax them. `carrier_safety_policy` keeps its place: D2 did not reorder it.
  */
 export const PRECEDENCE: readonly PolicyAuthority[] = [
   "statute_regulation",
@@ -44,9 +46,9 @@ export const PRECEDENCE: readonly PolicyAuthority[] = [
   "government_permit_exemption",
   "leaseos_mandatory_control",
   "carrier_safety_policy",
-  "client_contract",
   "leaseos_terms",
   "leaseos_privacy",
+  "client_contract",
   "work_site",
   "company_policy",
   "operational_preference",

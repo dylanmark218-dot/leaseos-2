@@ -116,6 +116,11 @@ describe("1. the ladder extends complianceFinding.AuthorityClass", () => {
   it("names each level once", () => {
     expect(new Set(PRECEDENCE).size).toBe(PRECEDENCE.length);
   });
+  it("D2: puts the platform terms and privacy commitments above client contracts", () => {
+    const at = (a: PolicyAuthority) => PRECEDENCE.indexOf(a);
+    expect(at("leaseos_terms")).toBeLessThan(at("client_contract"));
+    expect(at("leaseos_privacy")).toBeLessThan(at("client_contract"));
+  });
   it("puts LeaseOS's mandatory controls under the law and over every organization's own policy", () => {
     const at = (a: PolicyAuthority) => PRECEDENCE.indexOf(a);
     expect(at("leaseos_mandatory_control")).toBeGreaterThan(at("government_permit_exemption"));
@@ -196,7 +201,9 @@ describe("3. no automated actor signs, for any procedure", () => {
     for (const actor of AUTOMATED) {
       const d = evaluate(base({ actor, action: procedure, context: { organizationPolicies: allowRowsFor(procedure) } }));
       expect(d.decision, `${actor.type}`).toBe("deny");
-      expect(d.reasonCode).toBe("AGENT_CANNOT_SIGN");
+      // A procedure that is also a NEVER_AUTONOMOUS safeguard (fleet.holdRelease) is refused by that
+      // rule first, so it reports that code. Either way it is refused; which rule speaks is rule order.
+      expect(d.reasonCode).toBe(NEVER_AUTONOMOUS.includes(procedure) ? "AGENT_NEVER_AUTONOMOUS" : "AGENT_CANNOT_SIGN");
     }
     expect(evaluate(base({ action: procedure })).decision).toBe("allow");
   });
@@ -288,6 +295,7 @@ describe("9. every decision names the rule set it was made under", () => {
    */
   const PINNED: Record<string, string> = {
     "1.0.0": "85b394a1ecde37ce5b12c69541cead73219a9b7083d8beae3dce7ad8f0efe847",
+    "1.1.0": "5ced43304dfbe9b0824edd9b64fd06f9c1f708095a71de2563215307c7ade8b2",
   };
   it("the current rule set is the pinned one for its version", () => {
     expect(PINNED[RULESET_VERSION], `no pin for ${RULESET_VERSION}`).toBeDefined();
