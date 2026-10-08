@@ -108,6 +108,31 @@ Next free number at that time: `0191` (superseded above).
   `0189`, the first number no branch holds, rather than `0175` (named free on 2026-09-23 and claimed by
   four branches since). No other branch renumbered.
 
+## Claim: 0247 (v23.32 — Billing, Invoicing, Accounts Receivable, 2026-10-08)
+
+Drafted as `0228`, committed as `0233`, moved to `0245` when it merged `main` `251f758` (2026-10-04); never merged to
+`main` and never applied to a shared environment. By its next merge of `main` (`8964e96`), `main` itself held `0245`
+(Client Services Portal, #103 — see its claim below). Scan over `origin/main` and all 158 remote refs immediately
+before the merge commit:
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0228–0233, 0236–0241, 0245 | (on `main`) | `main` | merged | main keeps them |
+| 0242, 0243 | `0242_fleet_asset_identity.sql`, `0243_fleet_component_guards.sql` | `claude/fleet-equipment-portfolio-design-3d13d5` | open | keeps them |
+| 0244 | `0244_disposal_ticket_verification.sql` | `claude/document-control-g-disposal` | open | keeps it |
+| 0245 | `0245_assistant_proposal_tenancy.sql` | `claude/relaxed-carson-qfcopf` | open | with main; renumbers at its merge |
+| 0245 | `0245_sign_attest_layouts.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with main; renumbers at its merge |
+| 0246 | `0246_organization_knowledge_entries.sql` | `claude/relaxed-carson-qfcopf` | open | keeps it |
+| 0246 | `0246_sign_attest_layout_guards.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with relaxed-carson |
+| **0247** | **`0247_billing_invoicing_ar.sql`** | **`claude/leaseos-billing-invoicing-ar`** | **claiming** | **keeps 0247** (moved from 0245; contents unchanged apart from the header) |
+
+No ref held anything at or above `0247` at that scan.
+
+**Rescan at the merge of `main` `292eff0` (2026-10-08, 161 refs).** `0244` (Document Control G, #162) is now on
+`main`, below the head, and applies by name. `claude/axle-rule-entry-t3` holds `0248_rule_proposals.sql` (open).
+No other ref holds `0247`; billing keeps it. **Next free number for new work: `0249`** (re-check with the scan before
+committing).
+
 ## Claim: 0233 (approved external source registry, 2026-10-03)
 
 Scanned at the registry commit against `main` = `48a64e1` (head `0227`), and again before rebasing onto
