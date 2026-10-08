@@ -12280,3 +12280,34 @@ export const externalSourceEvents = mysqlTable("externalSourceEvents", {
   source: index("externalSourceEvents_source_idx").on(t.externalDataSourceId, t.id),
 }));
 export type ExternalSourceEventRow = typeof externalSourceEvents.$inferSelect;
+
+/* ---- 0255: analytics report runs — the audit row every report run and export writes first (server/analyticsRouter.ts) ---- */
+
+/** Who ran which report, where, over what, and the hash of exactly what was returned. Contents are not stored. Append-only. */
+export const analyticsReportRuns = mysqlTable("analyticsReportRuns", {
+  id: int("id").autoincrement().primaryKey(),
+  runRef: varchar("runRef", { length: 40 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }).notNull(),
+  scopeDerivedFrom: mysqlEnum("scopeDerivedFrom", ["membership", "single_tenant_fallback"]).notNull(),
+  generatedByUserId: int("generatedByUserId").notNull(),
+  generatedAt: timestamp("generatedAt", { fsp: 3 }).notNull(),
+  reportKey: varchar("reportKey", { length: 80 }).notNull(),
+  definitionVersion: varchar("definitionVersion", { length: 16 }).notNull(),
+  registryVersion: varchar("registryVersion", { length: 16 }).notNull(),
+  rangeLabel: varchar("rangeLabel", { length: 32 }).notNull(),
+  rangeFrom: timestamp("rangeFrom", { fsp: 3 }).notNull(),
+  rangeTo: timestamp("rangeTo", { fsp: 3 }).notNull(),
+  zone: varchar("zone", { length: 64 }).notNull(),
+  filtersJson: text("filtersJson").notNull(),
+  exportType: mysqlEnum("exportType", ["screen", "csv", "pdf"]).notNull(),
+  rowCount: int("rowCount").notNull(),
+  withheldJson: text("withheldJson"),
+  contentHash: varchar("contentHash", { length: 64 }).notNull(),
+  byteLength: int("byteLength").notNull(),
+  storageKey: varchar("storageKey", { length: 255 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  orgGenerated: index("analyticsReportRuns_org_generated").on(t.orgRef, t.generatedAt),
+  orgHash: index("analyticsReportRuns_org_hash").on(t.orgRef, t.contentHash),
+}));
+export type AnalyticsReportRun = typeof analyticsReportRuns.$inferSelect;

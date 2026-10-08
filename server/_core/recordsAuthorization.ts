@@ -430,7 +430,7 @@ export type Permission =
   // Analytics Checkpoint B — read-only metrics over existing records. `analytics.read` opens the
   // organization's metrics, each still gated by its source records' own read permission;
   // `analytics.read_own` is universal and self-scoped in code (analyticsRouter.mine).
-  | "analytics.read" | "analytics.read_own";
+  | "analytics.read" | "analytics.read_own" | "analytics.export" | "analytics.report.history";
 
 /** The read categories, so a coverage test can assert none is orphaned. */
 export const EVIDENCE_READ_CATEGORIES: readonly Permission[] = [
@@ -886,6 +886,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "board.moderate",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
+    // Analytics Checkpoint D — CSV/PDF report export (sensitive: no file leaves without its run row) and the run history.
+    "analytics.export",
+    "analytics.report.history",
     "live_assist.review",
     "document.read",
     "document.intake",
@@ -1263,6 +1266,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "board.moderate",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
+    // Analytics Checkpoint D — CSV/PDF report export (sensitive: no file leaves without its run row) and the run history.
+    "analytics.export",
+    "analytics.report.history",
     "live_assist.use",
     "live_assist.administer",
     "live_assist.review",
@@ -1682,6 +1688,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.export",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
+    // Analytics Checkpoint D — CSV/PDF report export (sensitive: no file leaves without its run row) and the run history.
+    "analytics.export",
+    "analytics.report.history",
     "document.read",
     "safety_program.read",
     "marketplace.read",
@@ -1901,6 +1910,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   controller: [
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
+    // Analytics Checkpoint D — CSV/PDF report export (sensitive: no file leaves without its run row) and the run history.
+    "analytics.export",
+    "analytics.report.history",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -2234,7 +2246,7 @@ const DENIALS: Partial<Record<DomainRole, readonly Permission[]>> = {
   mechanic: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
   shop_lead: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
   dispatcher: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
-  driver: ["billing.read", "billing.write", "payroll.read", "personnel.read", "personnel.write", "incident.read_investigation", "analytics.read", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
+  driver: ["billing.read", "billing.write", "payroll.read", "personnel.read", "personnel.write", "incident.read_investigation", "analytics.read", "analytics.export", "analytics.report.history", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
   auditor: ["payroll.read", "billing.write", "personnel.write", ...COMPENSATION_PERMISSIONS],
 
   // The banking and tax-identifier reads are held by nobody in this model.
@@ -2551,6 +2563,9 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // revision. Neither may happen with no record of who authorized it.
   "marketplace.award",
   "marketplace.bid.manage",
+  // Analytics Checkpoint D — an exported report leaves the system as a file; the run row (who, which
+  // organization, filters, range, versions, content hash) is written before the bytes are returned.
+  "analytics.export",
 ] as const;
 
 export function isSensitivePermission(p: Permission): boolean {
@@ -3389,6 +3404,10 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "analytics.drilldown": "analytics.read",
   "analytics.mine": "analytics.read_own",
   "analytics.mineDrilldown": "analytics.read_own",
+  "analytics.report.catalog": "analytics.read",
+  "analytics.report.run": "analytics.read",
+  "analytics.report.export": "analytics.export",
+  "analytics.report.history": "analytics.report.history",
   "surfaces.search": "surface.search",
   // P3.6: no permission of its own — every hop is gated by the permission of the record it is,
   // and a caller with none of them gets an empty chain and the same notice everybody gets.
