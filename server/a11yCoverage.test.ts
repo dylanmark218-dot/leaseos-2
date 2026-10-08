@@ -30,12 +30,17 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/session/SessionGate.tsx": "a live tRPC caller; the three screens it renders — SignInView, WorkspaceChooserView, AccessDeniedView — are each surfaces in the suite",
   "client/src/dispatch/DispatchReadiness.tsx": "the readiness panel's container: a live tRPC caller that resolves the job's assignment and queries the gate; the panel it renders, DispatchReadinessView, is a surface in the suite",
   "client/src/dispatch/DispatchJobDetail.tsx": "the detail screen's container: a live tRPC caller that reads the job, its crew slots and the name lists, writes slot assignments, and composes the readiness panel; the screen it renders, DispatchJobDetailView, is a surface in the suite",
+  "client/src/tracking/TrackingPage.tsx": "the tracking link's container: reads the token from the route and calls the tracking gate; TrackingView is the surface, and its states are run through the axe rules",
+  "client/src/portal/client/ClientPortal.tsx": "the client portal's container: a live portal-token caller that reads the section from the route; ClientPortalView is the surface, and every section is run through the axe rules",
   "client/src/records/FileManager.tsx": "the file manager's container: a live tRPC caller that lists, opens, downloads and verifies records; the screen it renders, FileManagerView, is a surface in the suite",
   "client/src/pages/Customers.tsx": "the customers screen's container: a live tRPC caller for the list, the profile, its history and documents; CustomersView is the surface, in eleven states",
   "client/src/pages/Contract.tsx": "the contract screen's container: a live tRPC caller that reads one contract and drives its transitions; ContractView is the surface",
   "client/src/pages/RateSheet.tsx": "the rate sheet screen's container: a live tRPC caller that reads one sheet with every version and drives drafting and approval; RateSheetView is the surface",
   "client/src/commercial/shared.tsx": "a vocabulary of small parts (StatusBadge, StateBlock, HistoryList, TabBar) rendered only inside the three commercial views, which are surfaces",
   "client/src/portal/panels/BoardPanel.tsx": "the Board's container: a live tRPC caller that reads conversations and open work and writes through the device's board queue; the panel it renders, BoardPanelView, is a surface in the suite in two states",
+  "client/src/pages/Login.tsx": "a live router and session caller; LoginView is the surface, and all four of its states are run through the axe rules",
+  "client/src/showcase/hos/HosLogbookWorkspace.tsx": "the HOS showcase's container: runs the engine over the selected demonstration scenario and makes the one hos.profileList read; HosLogbookView is the surface, run through the axe rules in four states",
+  "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
 };
 
 describe("the accessibility suite keeps up with the screens", () => {

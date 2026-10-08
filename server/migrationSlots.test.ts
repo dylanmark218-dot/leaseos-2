@@ -60,9 +60,16 @@ describe("the real tree", () => {
     // v23.31 took 0217–0219 (Customer, Contract and Rate Management): 0210–0216 are claimed by open
     // branches, so head+1 would have collided; the register records the scan.
     expect(files).toContain("0219_job_commercial_context.sql");
+    // The ELD event ledger took 0220, its fourth number for the same file (0170 → 0179 → 0187 → 0220):
+    // every lower slot above main's head was held by some open branch when it was claimed, and the
+    // register records each scan.
+    expect(files).toContain("0220_eld_event_ledger.sql");
     // Mechanic Portal CP2 took 0221–0222 (defect lifecycle and its guards): 0220 is claimed by
     // `claude/eld-compliance-intelligence-ramlrd`, so head+1 would have collided; the register records the scan.
     expect(files).toContain("0222_defect_lifecycle_guards.sql");
+    // ELD checkpoint 2c took 0224 (duty-day designations): 0223 is held by
+    // `claude/integration-hub-subsystem-6nzrkw`, so head+1 would have collided; the register records the scan.
+    expect(files).toContain("0224_eld_duty_day_designations.sql");
     // Payroll P1 took 0226 (compensation agreements): 0220–0225 are claimed by open branches (ELD, integration
     // hub, CI stabilization), so head+1 would have collided twice; drafted as 0224 and moved before it was applied.
     expect(files).toContain("0226_payroll_compensation_agreements.sql");
@@ -87,6 +94,12 @@ describe("the real tree", () => {
     // merging main, 0229 was claimed by the integration hub and 0230–0235 by other open branches, so it
     // moved to 0236, the first slot free on main and on all 144 remote branches at the scan.
     expect(files).toContain("0236_compliance_document_recorder.sql");
+    // The marketplace (#109) took 0237–0240. Drafted as 0189–0192; main took 0189, 0191 and 0192 first, so it
+    // moved to 0233–0236; main then took 0236 (above) with 0233–0235 claimed by other open branches, so it
+    // moved again, unchanged, to 0237–0240, the first contiguous slots free on main and every remote ref.
+    expect(files.filter(f => f.includes("_marketplace_"))).toEqual([
+      "0237_marketplace_bid_award.sql", "0238_marketplace_contracts.sql", "0239_marketplace_social_layer.sql", "0240_marketplace_verified_readiness.sql",
+    ]);
     // The Safety Program Builder's follow-up, the event-chain uniqueness guard, took 0241. Drafted as 0233, then 0236, then 0237;
     // other branches claimed each before it merged (0233: the external source registry above, which merged it, and
     // billing-invoicing-ar; 0234–0235: payroll P4; 0236: marketplace-main-reconcile and the driver portfolio hardening
@@ -96,7 +109,20 @@ describe("the real tree", () => {
     expect(files).not.toContain("0233_safety_program_event_chain_unique.sql");
     expect(files).not.toContain("0236_safety_program_event_chain_unique.sql");
     expect(files).not.toContain("0237_safety_program_event_chain_unique.sql");
-    expect(headSlot(files)).toBe("0241");
+    // The Client Services Portal (tracking links, document releases, open-ticket billing) took 0245.
+    // Drafted as 0175 when that was the first number free everywhere; by the time this branch merged
+    // main, main itself had taken 0175 for sessionFamilies (S1-A). A scan of main and all 150 other
+    // remote branches at merge time found the highest number held anywhere to be 0244
+    // (document-control-g-disposal), so it moved to 0245, the first slot free everywhere.
+    expect(files).toContain("0245_client_services_portal.sql");
+    expect(files.filter(f => f.startsWith("0175_") && f !== "0175_session_families.sql")).toEqual([]);
+    expect(headSlot(files)).toBe("0245");
+    // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
+    // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
+    // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring
+    // slot is empty: 0210–0212 were the driver portfolio's claim and landed with #16.
+    expect(files).toContain("0213_runtime_instances.sql");
+    expect(files.filter(f => f.startsWith("0213_"))).toEqual(["0213_runtime_instances.sql"]);
   });
 
   it("keeps the reserved slots empty", () => {
