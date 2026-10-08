@@ -121,7 +121,7 @@ Each checkpoint: survey first, additive migrations numbered from a fresh claim s
 collision register in the same commit, one authoritative gate on a clean database, no PR or merge without the
 owner.
 
-## 7. Decisions recorded (owner, LISO-00 sign-off)
+## 7. Defect fix, and provisional decisions awaiting the owner's ruling
 
 **Defect first, as a bug fix.** The legacy `eld_duty_status` feed resolved a driver by `operators.name` with
 `limit(1)`: the first row the database returned won, and an org check after the match only rejected
@@ -131,16 +131,23 @@ organization's operators, and resolves only when exactly one carries it; two or 
 attributed to nobody, and kept as a rejected inbound event. This is the interim rule. LISO-01 removes name
 resolution entirely.
 
-| # | Decision | Recorded |
-|---|---|---|
-| 1 | Name-only integrations | **No transition mode in code.** Integration senders are notified now that name-only feeds stop resolving; the day LISO-01 lands, the lock's rule is enforced (a name may only propose; zero or many → quarantine). The transition is advance notice, not weaker code. |
-| 2 | Who confirms identity links | **A new dedicated permission** (working name `identity.link.confirm`), granted to safety roles by default. Not dispatch (time pressure invites rubber-stamping — the failure mode being fixed); not management (bottleneck). Sensitive (fail-closed audit). |
-| 3 | `orgRef` on existing evidence | **Going forward only; no blind backfill** of a security-boundary field. Follow-up, not blocking: how org-scoped queries treat existing org-less evidence (exclude vs flag). |
-| 4 | Order | Defect fix → LISO-01. Tax/commercial reviewability is larger and does not conflict with LISO-01. |
-| 5 | Tax-rule sources | Named people to be supplied by the owner. Sources: CRA (GST/HST, CCA classes), provincial finance ministries (PST), IFTA Inc. quarterly tables (fuel tax rates). Two-person verification. |
-| 6 | Filed returns | **Recorded**, with the filing confirmation number; a return without one is an incomplete record. |
-| 7 | External reviewers | **Released files first** (the hashed, two-person release model). Scoped external access is a new auth domain; revisit only if a regulator requires direct access. |
-| 8 | Payroll remittances / T4 | **Separate piece of work**, outside the ELD/auditor scope. |
+**Status of the table below: PROVISIONAL — recommendations, not rulings.** They were received in the
+implementation session on 2026-10-08, in a message addressed to the owner as recommendations (it says, for
+example, "the 'who' is yours to name"). An earlier commit on this branch (`2d6fdc4`) recorded them as "the owner's
+sign-off decisions"; that was wrong — no source shows the owner ruled on them. None of them may be treated as an
+owner ruling, or implemented on its authority, until the owner confirms it; each confirmed row is then dated and
+sourced. (The defect fix above does not depend on any of them.)
+
+| # | Recommendation | Provisional position | Owner ruling |
+|---|---|---|---|
+| 1 | Name-only integrations | **No transition mode in code.** Integration senders are notified now that name-only feeds stop resolving; the day LISO-01 lands, the lock's rule is enforced (a name may only propose; zero or many → quarantine). The transition is advance notice, not weaker code. | pending |
+| 2 | Who confirms identity links | **A new dedicated permission** (working name `identity.link.confirm`), granted to safety roles by default. Not dispatch (time pressure invites rubber-stamping — the failure mode being fixed); not management (bottleneck). Sensitive (fail-closed audit). | pending |
+| 3 | `orgRef` on existing evidence | **Going forward only; no blind backfill** of a security-boundary field. Follow-up, not blocking: how org-scoped queries treat existing org-less evidence (exclude vs flag). | pending |
+| 4 | Order | Defect fix → LISO-01. Tax/commercial reviewability is larger and does not conflict with LISO-01. | pending |
+| 5 | Tax-rule sources | Named people to be supplied by the owner. Sources: CRA (GST/HST, CCA classes), provincial finance ministries (PST), IFTA Inc. quarterly tables (fuel tax rates). Two-person verification. | pending |
+| 6 | Filed returns | **Recorded**, with the filing confirmation number; a return without one is an incomplete record. | pending |
+| 7 | External reviewers | **Released files first** (the hashed, two-person release model). Scoped external access is a new auth domain; revisit only if a regulator requires direct access. | pending |
+| 8 | Payroll remittances / T4 | **Separate piece of work**, outside the ELD/auditor scope. | pending |
 
 ## 8. Scope note
 
