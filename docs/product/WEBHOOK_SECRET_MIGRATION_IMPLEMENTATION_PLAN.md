@@ -62,7 +62,7 @@ one. E30 pins that E-A produces none.
 
 * `server/webhookSecretMigration.ts`, modelled on `mfaSecretMigration.ts`: bounded, idempotent,
   resumable, read-back verified byte-identical, fail-closed, counts-only reporting, legacy retained.
-* **Per-batch** no-progress break (design §6).
+* Rows that fail are excluded from every later batch, and batches are read in id order (design §6). This replaced the per-batch no-progress break, which ended the run at the first batch made only of failures and so walled off every healthy row behind `batchSize` broken ones.
 * Readiness report spanning **both** secret classes, so design §9's conjunction has one answer.
 * Tests: E2, E3, E10, E11, E12, E13, E14, E22, E23. Mutations: ME4, ME9, ME10, ME11.
 * **E3 is the keystone**: identical `(timestamp, body)` → byte-identical HMAC across the migration.
