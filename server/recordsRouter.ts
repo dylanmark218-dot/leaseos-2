@@ -246,7 +246,7 @@ export const recordsRouter = router({
           // against the offline policy (`captureOperations.ts`, keyed by capture kind) and refuses an
           // undeclared one. What the record IS — the column every read decision uses — is the
           // server's normalization below, never this string.
-          recordType: input.recordType,
+          recordType: input.recordType as never,
           version: 1,
           contentHash: input.contentHash,
           capturedAt: sealedAt,
