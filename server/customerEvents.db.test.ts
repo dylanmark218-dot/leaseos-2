@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { appRouter } from "./routers";
 import { getDb } from "./db";
 import { enqueueCustomerEvent } from "./_core/customerEvents";
+import { invoiceDocumentRef } from "./invoicingRouter";
 
 const objects = new Map<string, Buffer>();
 vi.mock("./storage", () => ({
@@ -133,10 +134,13 @@ d("customer-facing events on the outbox", () => {
     const drafted = await caller(office).invoicing.draftFromTicket({ ticketNumber: t.ticketNumber });
     expect(drafted.drafted, JSON.stringify(drafted)).toBe(true);
     if (!drafted.drafted) return;
-    await pool.execute("UPDATE invoices SET status = 'approved', issuedAt = NOW() WHERE invoiceNumber = ?", [drafted.invoiceNumber]);
-    const [inv] = await pool.query<mysql.RowDataPacket[]>("SELECT id FROM invoices WHERE invoiceNumber = ?", [drafted.invoiceNumber]);
+    // v23.32 — invoice numbers are per organization: the row is A's by (numberScope, number), and its document ref is scoped the way render scopes it.
+    const [inv] = await pool.query<mysql.RowDataPacket[]>("SELECT id, numberScope FROM invoices WHERE invoiceNumber = ? AND numberScope = ?", [drafted.invoiceNumber, A]);
+    expect(inv).toHaveLength(1);
+    await pool.execute("UPDATE invoices SET status = 'approved', issuedAt = NOW() WHERE id = ?", [inv[0]!.id]);
+    const invoiceDocRef = invoiceDocumentRef(drafted.invoiceNumber, String(inv[0]!.numberScope));
     const invBytes = Buffer.from("%PDF-1.4 invoice fixture");
-    await pool.execute("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, invoiceId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedByUserId, generatedAt) VALUES (?,?,?,'invoice',?,?,?,?,?,NOW())", [`${drafted.invoiceNumber}-PDF`, ft[0]!.id, inv[0]!.id, `invoices/${drafted.invoiceNumber}.pdf`, sha(invBytes), fin.snapshotHash, invBytes.length, office]);
+    await pool.execute("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, invoiceId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedByUserId, generatedAt) VALUES (?,?,?,'invoice',?,?,?,?,?,NOW())", [invoiceDocRef, ft[0]!.id, inv[0]!.id, `invoices/${A}/${drafted.invoiceNumber}.pdf`, sha(invBytes), fin.snapshotHash, invBytes.length, office]);
     const sent = await caller(office).invoicing.send({ invoiceNumber: drafted.invoiceNumber });
     expect(sent.status).toBe("sent");
     const pkg = await c.completionPackageRender({ ticketNumber: t.ticketNumber });
@@ -167,7 +171,7 @@ d("customer-facing events on the outbox", () => {
     expect(rows.find(r => r.eventType === "customer.tracking_link.revoked")!.payload).toMatchObject({ reason: "sent to the wrong contact" });
     expect(rows.find(r => r.eventType === "customer.document.released")!.payload).toMatchObject({ documentRef: `${t.ticketNumber}-R1-PDF`, kind: "signed_field_ticket", contentHash: sha(bytes) });
     expect(rows.find(r => r.eventType === "customer.ticket.finalized")!.payload).toMatchObject({ documentRef: fin.documentRef, snapshotHash: fin.snapshotHash });
-    expect(rows.find(r => r.eventType === "customer.invoice.issued")!.payload).toMatchObject({ totalCents: drafted.subtotalCents, currency: "CAD", documentRef: `${drafted.invoiceNumber}-PDF` });
+    expect(rows.find(r => r.eventType === "customer.invoice.issued")!.payload).toMatchObject({ totalCents: drafted.subtotalCents, currency: "CAD", documentRef: invoiceDocRef });
     expect(rows.find(r => r.eventType === "customer.job.completed")!.payload).toMatchObject({ documentRef: pkg.documentRef, contentHash: pkg.contentHash });
     // Never a secret in the payload: the link's token is handed out once and is not on the outbox.
     for (const r of rows) { expect(JSON.stringify(r.payload)).not.toContain(acting.token); expect(JSON.stringify(r.payload)).not.toContain(spare.token); }

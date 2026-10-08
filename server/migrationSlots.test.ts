@@ -116,7 +116,23 @@ describe("the real tree", () => {
     // (document-control-g-disposal), so it moved to 0245, the first slot free everywhere.
     expect(files).toContain("0245_client_services_portal.sql");
     expect(files.filter(f => f.startsWith("0175_") && f !== "0175_session_families.sql")).toEqual([]);
-    expect(headSlot(files)).toBe("0245");
+    // v23.32 Billing, Invoicing & AR took 0247. Drafted as 0228, committed as 0233, moved to 0245 on merging main
+    // (251f758); main then took 0245 itself (the Client Services Portal above) and open branches hold 0242–0246, so on
+    // merging main (8964e96) it moved, unchanged, to 0247, the first slot free on main and on all 158 remote refs.
+    expect(files).toContain("0247_billing_invoicing_ar.sql");
+    expect(files.filter(f => /^02(33|45)_billing_invoicing_ar\.sql$/.test(f))).toEqual([]);
+    expect(headSlot(files)).toBe("0247");
+    // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
+    // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
+    // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring
+    // slot is empty: 0210–0212 were the driver portfolio's claim and landed with #16.
+    expect(files).toContain("0213_runtime_instances.sql");
+    expect(files.filter(f => f.startsWith("0213_"))).toEqual(["0213_runtime_instances.sql"]);
+    // Document Control G (manual) holds 0244, the disposal record's verification columns: claimed when main's head was
+    // 0241 and 0242–0243 were the fleet branches'; the Client Services Portal then moved to 0245 because this branch held
+    // 0244, so 0244 sits below the head and applies by name. It asserts only what it owns.
+    expect(files).toContain("0244_disposal_ticket_verification.sql");
+    expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
   });
 
   it("keeps the reserved slots empty", () => {

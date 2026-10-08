@@ -8,6 +8,7 @@ import { SessionGate } from "./session/SessionGate";
 import { CustomerPortal } from "./portal/external/CustomerPortal";
 import HosVerificationConsole from "./pages/HosVerificationConsole";
 import WidgetBoardPage from "./pages/WidgetBoardPage";
+import Analytics from "./pages/Analytics";
 import { ShowcaseFrame } from "./showcase/ShowcaseFrame";
 import { MapSurface, EvidenceSurface, JobsSurface, SafetySurface } from "./pages/authoritative/Surfaces";
 import { VendorFacilityPortal } from "./portal/external/VendorFacilityPortal";
@@ -28,6 +29,10 @@ import Customers from "./pages/Customers";
 import Contract from "./pages/Contract";
 import RateSheet from "./pages/RateSheet";
 import Marketplace from "./pages/Marketplace";
+import BillingDashboard from "./pages/BillingDashboard";
+import BillingJob from "./pages/BillingJob";
+import Invoice from "./pages/Invoice";
+import Receivables from "./pages/Receivables";
 import CommunicationsPackage from "./pages/CommunicationsPackage";
 import TransmitCheck from "./pages/TransmitCheck";
 import CommunicationsPackageStatus from "./pages/CommunicationsPackageStatus";
@@ -35,6 +40,7 @@ import RoutePreview from "./pages/RoutePreview";
 import AssistantAsk from "./pages/AssistantAsk";
 import AssistantCalibration from "./pages/AssistantCalibration";
 import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
+import HosLogbookWorkspace from "./showcase/hos/HosLogbookWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
 import DispatchJobDetail from "./dispatch/DispatchJobDetail";
 import { TrackingPage } from "./tracking/TrackingPage";
@@ -68,6 +74,8 @@ function Router() {
       <Route path="/client/:section" component={() => <ClientPortal />} />
       <Route path="/hos-verification" component={() => <HosVerificationConsole />} />
       <Route path="/widgets" component={() => <WidgetBoardPage />} />
+      {/* Analytics Checkpoint C — metrics over existing records, each drillable to its rows. Read-only. */}
+      <Route path="/analytics" component={() => <Analytics />} />
       <Route path="/vendor" component={() => <VendorFacilityPortal />} />
       <Route path="/facility" component={() => <VendorFacilityPortal />} />
       <Route path="/map" component={() => <MapSurface />} />
@@ -98,6 +106,8 @@ function Router() {
       <Route path="/showcase/billing-safety" component={() => <ShowcaseFrame title="Billing and safety"><BillingSafetyWorkspace /></ShowcaseFrame>} />
       <Route path="/showcase/compliance-engine" component={() => <ShowcaseFrame title="Compliance engine"><ComplianceEngine /></ShowcaseFrame>} />
       <Route path="/showcase/offline-vault" component={() => <ShowcaseFrame title="Offline vault"><OfflineVault /></ShowcaseFrame>} />
+      {/* Integration checkpoint 1 — the real HOS engine over a demonstration ledger, in memory; one read-only server call. */}
+      <Route path="/showcase/hos" component={() => <ShowcaseFrame title="Hours of service and ELD logbook"><HosLogbookWorkspace /></ShowcaseFrame>} />
       <Route path="/fleet" component={() => <Redirect to="/showcase/fleet" />} />
       <Route path="/locations" component={() => <Redirect to="/showcase/locations" />} />
       <Route path="/compliance-engine" component={() => <Redirect to="/showcase/compliance-engine" />} />
@@ -133,6 +143,11 @@ function Router() {
       <Route path="/contracts/:contractRef">{(p: { contractRef: string }) => <DashboardRoute><Contract contractRef={p.contractRef} /></DashboardRoute>}</Route>
       <Route path="/rate-sheets/:rateSheetRef">{(p: { rateSheetRef: string }) => <DashboardRoute><RateSheet rateSheetRef={p.rateSheetRef} /></DashboardRoute>}</Route>
       <Route path="/marketplace" component={() => <DashboardRoute><Marketplace /></DashboardRoute>} />
+      {/* v23.32 — billing, invoicing and receivables */}
+      <Route path="/billing" component={() => <DashboardRoute><BillingDashboard /></DashboardRoute>} />
+      <Route path="/billing/jobs/:jobId">{(p: { jobId: string }) => <DashboardRoute><BillingJob jobId={Number(p.jobId)} /></DashboardRoute>}</Route>
+      <Route path="/invoices/:invoiceNumber">{(p: { invoiceNumber: string }) => <DashboardRoute><Invoice invoiceNumber={decodeURIComponent(p.invoiceNumber)} /></DashboardRoute>}</Route>
+      <Route path="/receivables" component={() => <DashboardRoute><Receivables /></DashboardRoute>} />
       <Route path="/trip-operations" component={() => <Redirect to="/showcase/trips" />} />
       <Route path="/training-academy" component={() => <DashboardRoute><TrainingAcademy /></DashboardRoute>} />
       <Route path="/404" component={NotFound} />

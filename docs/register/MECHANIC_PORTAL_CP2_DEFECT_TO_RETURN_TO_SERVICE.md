@@ -1,8 +1,8 @@
 # Mechanic Portal CP2 — Defect → Work Order → Repair Evidence → Authorized Return-to-Service (2026-10-01)
 
 Branch `claude/mechanic-portal-domain-82efa9`. **Base:** `038dffc` (Fleet/Unit Security CP1.5 frozen, then
-`main` `b35bac4` merged). **Implementation:** `fbbb6e1`. **Result:** `RESULT_SHA` (`main` `240b2dd`
-merged on top). No pull request. Built on the Fleet & Equipment Portfolio (holds are `unitHolds`, state
+`main` `b35bac4` merged). **Implementation:** `fbbb6e1`. **Result:** `1b298c3` (`main` `240b2dd`
+merged on top, then the open-work unit fix `c335dc0`), merged to `main` by PR #118 (`5476ae6`). Built on the Fleet & Equipment Portfolio (holds are `unitHolds`, state
 is its projection) and on CP1.5 (units through `server/unitScope.ts`; return to service is a person's act).
 
 ```
@@ -134,7 +134,17 @@ CP1.5 table in `unitScopeSecurity.db` (`shifts.post`, `shifts.award` unit and tr
 organization's unit is refused exactly as a missing one, with nothing written. Red on `main` 3 of 3,
 green here.
 
-GATE_DETAIL
+## Gate
+
+`scripts/ci-gate.sh` from an empty database on Node 22.23.3 (`.nvmrc`), unmodified:
+
+| Run | Commit | Result |
+|---|---|---|
+| CP2 result | `1b298c3` | stages 0a–5 green; stage 6: 469 of 470 files, 7052 passed, 3 skipped, **1 failed** — `documentValidityCanonical` "open work consumes the adapter's verdict…", which failed identically on untouched `main` `240b2dd`. The gate stops at the first red stage, so 6a–8 were run once more with only the vitest step allowed to continue: all green, `== PASS ==`. |
+| Current `main` | `d70ec1b` (this record's base; contains CP2 via #118, and #117's fix for that guard) | **green, unmodified gate, `== PASS ==`**: 555 of 555 files, 8619 passed, 3 skipped; fixture isolation, production build, production-only boot, the external, tracking and machine gates, and the current-state document all green. `defectLifecycle.db` 11/11, `unitScopeSecurity.db` 38/38 (with the three open-work cases), `holdAuthorityReadiness.db` 11/11, `unitScopeGuard` 6/6, `documentValidityCanonical` 10/10. |
+
+The one red at `1b298c3` was the branch's base, not CP2: `main` `240b2dd` carried it, and #117 fixed it
+on `main`; nothing in CP2 touched it.
 
 ## Not in CP2, named
 

@@ -88,7 +88,7 @@ const DECLARED_UNWIRED: Record<string, string> = {
   migrationLedger: "the production migration ledger; reached from scripts/migrate.ts (the deploy path), not from a router — declared by the session that reconciled 5f3bef4",
   requiredSuites: "B23.1B — which test suites the gate refuses to pass without, and the pure check that reads vitest's JSON report. Unwired on purpose and permanently: its caller is scripts/verify-gate-run.ts, run by ci-gate.sh after the suite. A request has no opinion about whether the authorization suites ran.",
   migrationSlots: "B23.1A — the migration filename guard. Unwired on purpose and permanently: it inspects the repository's own `drizzle/` filenames, which is a fact about the tree rather than about any request, so the only caller is `migrationSlots.test.ts` and gate 0 of ci-gate.sh. A router that could answer 'is our migration numbering sound' would be answering it about the server's deployed copy, too late to matter.",
-  offlineCapability: "SPINE item 3 — CONTRACT WIRED, RUNTIME NOT ACTIVATED. runtimeAvailability (HS1 hardware + requiresOnline via actionGateway.mayRunWithoutServer + connectivity) is called by the device runtime's capture gate (client/src/runtime/capabilities.ts) through Outbox, and the browser-fallback root (runtimeBootstrap.ts) passes it; that root has no caller and there is no native shell, and this census counts server importers only. It leaves this list when a production device runtime is mounted, not before",
+  offlineCapability: "SPINE item 3 — CONTRACT WIRED, RUNTIME NOT ACTIVATED. runtimeAvailability (HS1 hardware + requiresOnline via actionGateway.mayRunWithoutServer + connectivity) is called by the device runtime's capture gate (client/src/runtime/capabilities.ts) through Outbox, and the browser-fallback root (runtimeBootstrap.ts) passes it; that root has no caller and there is no native shell, and this census counts server importers only. It leaves this list when a production device runtime is mounted, not before. The server does not need it: sync.receivePackage re-checks the same per-kind declaration (captureOperations, reached) through actionGateway.mayRunWithoutServer in fieldDevice.revalidatePackagedCapture, without HS1",
   modelGateway: "model routing and licence gate; no AI provider is configured yet",
   dashboardWidget: "widget contract; no dashboard surface consumes it yet",
   financialCalendar: "AP/AR and company-event projections; no financial surface yet",
@@ -103,7 +103,6 @@ const DECLARED_UNWIRED: Record<string, string> = {
   heartbeat: "liveness helper; no monitor calls it",
   "managedKeyBackend.fake": "S2-KMS-A: the managed key backend tests stand in for a vendor adapter — a KEK it never exports, AES-GCM wrapping, the failure modes a real backend has. Imported by tests only, never by production (secretKeyWiring.test.ts pins that); the production backend registry is empty until S2-KMS-B proves the hosting platform",
   imageGeneration: "unused capability",
-  jurisdiction: "profile lookup; callers use their own",
   map: "map geometry helpers; callers use the routing adapter path instead",
   loadSenseMaterialMovement: "recovered LoadSense manifest/billing projection; persistence is present but no device ingestion path calls it yet",
   loadSenseEvents: "recovered LoadSense event vocabulary; device ingestion does not emit it yet",
@@ -141,7 +140,7 @@ const DECLARED_UNWIRED: Record<string, string> = {
   "knowledge/extraction": "Checkpoint 2 — the HTML text extractor and its fingerprint; read by knowledge/ingestion, which an operator runs from scripts/knowledge-ingest.ts rather than a router",
   "knowledge/ingestion": "Checkpoint 2 — one ingestion run per source, operator-run from scripts/knowledge-ingest.ts. Deliberately not mounted on a router or the worker: a crawl started by a web request, or on a timer before any source has a licence assessment, is not something to expose. It leaves this list when a controller-only schedule is approved",
   safetyBinder: "per-unit binder completeness and the office task queue; needs unitBinderSnapshots and safetyBinderRouter before anything reaches it",
-  boundaryConfirmation: "SPINE item 1 — the one resolver of which tripStops timestamps a person stands behind, read from committed receipt manifests; pure. Its receipt reader cannot exist here until tripStops carries updatedAt (this repository has no trip-stop provenance migration), and siteBaseline has no router yet",
+  boundaryConfirmation: "SPINE item 1 — the one resolver of which tripStops timestamps a person stands behind, read from committed receipt manifests; pure. Its only importer is boundaryEvidence (the chain rule and the receipt reader over 0179 provenance); nothing in production calls the chain, because its caller is the stop-timing router (SPINE item 4) and siteBaseline has no router yet",
   boundaryEvidence: "SPINE item 1 — the chain rule over a stop's assistantCommitReceipts and the receipt reader over tripStops provenance (0179), the sibling repository's code unchanged; refuses a broken chain (edited after commit, another writer, broken seal, unreadable manifest) and reads the stop through orgScopeWhere(trips). Its caller is the stop-timing router, which is SPINE item 4 and does not exist yet",
   siteBaseline: "per-site median/MAD stop-duration baselines and the stop assessment; needs siteStopBaselines/siteStopAlerts and siteBaselineRouter before anything reaches it",
   tripBillingProjection: "turns a completed trip into ChargeLineSource[] for calculateChargeLines; belongs inside the existing billing path where evaluateBillingReadiness already runs, which is the wiring decision still open",
@@ -222,6 +221,14 @@ function importsOfBody(body: string, fromDir = ""): string[] {
   for (const m of text.matchAll(/(?:from|import)\s*\(?\s*"(?:[./]*)_core\/([A-Za-z0-9_/]+)"/g)) out.push(m[1]);
   for (const m of text.matchAll(/(?:from|import)\s*\(?\s*"\.\/([A-Za-z0-9_/]+)"/g)) {
     out.push(fromDir ? `${fromDir}${m[1]}` : m[1]);
+  }
+  // `../documentValidity` from `analytics/metricSources.ts` is `documentValidity`. Without this an
+  // engine reached only from a subdirectory reads as unreached — the blind spot `knowledge/` escaped
+  // only because its modules import nothing but `../../db`. From a file directly in `_core`, `../x`
+  // leaves `_core` and is not an engine, so it is skipped.
+  if (fromDir) {
+    const parent = fromDir.slice(0, -1).includes("/") ? fromDir.slice(0, fromDir.slice(0, -1).lastIndexOf("/") + 1) : "";
+    for (const m of text.matchAll(/(?:from|import)\s*\(?\s*"\.\.\/([A-Za-z0-9_][A-Za-z0-9_/]*)"/g)) out.push(`${parent}${m[1]}`);
   }
   return out;
 }
@@ -342,6 +349,16 @@ describe("every engine is reached, or says why not", () => {
       "ai/tools/registry",
       "ai/validate/normalizers",
       "ai/validate/validator",
+      // Six more of the same layer, visible once the census followed `../x` out of a `_core`
+      // subdirectory (Analytics Checkpoint B): each is imported only by a sibling in another `ai/`
+      // folder — `../injection/guard` from `ai/extraction/` — which the earlier walk could not see.
+      // Same subsystem, same moratorium, same exit.
+      "ai/context/contextPack",
+      "ai/extraction/runExtraction",
+      "ai/injection/guard",
+      "ai/llm/openAiCompatibleProvider",
+      "ai/proposal/bridge",
+      "ai/validate/questions",
       // Intelligence Engine Checkpoint 1: the catalogue and provenance model beneath
       // knowledge/repository, which is itself declared. Nothing else in the tree answers
       // "which retrieval of which document is this text from", so there is no live second
@@ -362,7 +379,7 @@ describe("every engine is reached, or says why not", () => {
   it("keeps the count visible, so the gap cannot grow quietly", () => {
     const unwired = engines.filter(m => !isReached(m));
     // Moving this number is a deliberate act either way.
-    expect(unwired).toHaveLength(78);   // ELD adds none: eld/{hosEngine,hosProjection,reasonCodes,dutyDay,dutyDayStore} are reached through eld.*;   // RI-P2 on current main: -1 osmLoadPlan, deleted once osmLoad enforced every rule it did (the three the v23.29 fold had dropped restored first);   // merge of main: measured on the merged tree; this branch: Marketplace reaches eventEmitter (0237) and complianceDocumentValidity (0240), both already reached on main;   // Intelligence Engine Checkpoint 2: +2 knowledge/extraction and knowledge/ingestion, declared above; operator-run from scripts/knowledge-ingest.ts   // Intelligence Engine Checkpoint 1: +4 knowledge/* (collectors, industryTaxonomy, provenance, sourceCatalogue), declared above; unwired until Checkpoint 2 calls the repository   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
+    expect(unwired).toHaveLength(77);   // SPINE item 4a Commit A: -1 jurisdiction — decideJurisdiction is the per-segment answer inside routeCommunicationGeography (called by readinessComposer, geoRouter, commsRouter, routeDependencies); its stale note ("profile lookup; callers use their own") described HOS selectProfile, not this module.   // Analytics Checkpoint B (merged): no change;   // ELD adds none: eld/{hosEngine,hosProjection,reasonCodes,dutyDay,dutyDayStore} are reached through eld.*;   // RI-P2 on current main: -1 osmLoadPlan, deleted once osmLoad enforced every rule it did (the three the v23.29 fold had dropped restored first);   // merge of main: measured on the merged tree; this branch: Marketplace reaches eventEmitter (0237) and complianceDocumentValidity (0240), both already reached on main;   // Intelligence Engine Checkpoint 2: +2 knowledge/extraction and knowledge/ingestion, declared above; operator-run from scripts/knowledge-ingest.ts   // Intelligence Engine Checkpoint 1: +4 knowledge/* (collectors, industryTaxonomy, provenance, sourceCatalogue), declared above; unwired until Checkpoint 2 calls the repository   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
     expect(engines.length).toBeGreaterThan(130);
   });
 });
