@@ -76,7 +76,10 @@ export const evidenceRecords = mysqlTable("evidenceRecords", {
   currentVersion: int("currentVersion").default(1).notNull(),
   legalHold: boolean("legalHold").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({
+  // 0254 — the File Manager's page order (createdAt DESC, id DESC) and its keyset cursor.
+  createdId: index("evidenceRecords_created_id_idx").on(t.createdAt, t.id),
+}));
 
 export const routeContexts = mysqlTable("routeContexts", {
   id: int("id").autoincrement().primaryKey(),
@@ -10525,6 +10528,9 @@ export const attestMarks = mysqlTable("attestMarks", {
 }, (t) => ({
   session: index("attestMarks_session_idx").on(t.sessionId),
   field: index("attestMarks_field_idx").on(t.fieldId),
+  // 0254 — signing visibility asks "is this record a mark's strokes / rendered image?" on every File Manager page.
+  strokeEvidence: index("attestMarks_stroke_evidence_idx").on(t.strokeEvidenceRecordId),
+  renderedEvidence: index("attestMarks_rendered_evidence_idx").on(t.renderedEvidenceRecordId),
 }));
 export type AttestMarkRow = typeof attestMarks.$inferSelect;
 
@@ -10551,6 +10557,8 @@ export const attestArtifacts = mysqlTable("attestArtifacts", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (t) => ({
   revision: index("attestArtifacts_revision_idx").on(t.revisionId),
+  // 0254 — the same question for receipts, finalized PDFs and page renders.
+  evidenceKind: index("attestArtifacts_evidence_kind_idx").on(t.evidenceRecordId, t.kind),
 }));
 export type AttestArtifactRow = typeof attestArtifacts.$inferSelect;
 

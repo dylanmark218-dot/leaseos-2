@@ -523,3 +523,20 @@ d("records.files.list — cursor pages", () => {
     expect(fresh.ids).toEqual([newer[0], old[5], newer[1], old[4], old[3], old[2], old[1], old[0]]);
   }, 120_000);
 });
+
+d("records.files.list — the indexes its pages read through (0254)", () => {
+  it("exists in the migrated schema: page order, keyset cursor and every signing-linkage probe", async () => {
+    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
+      `SELECT TABLE_NAME AS t, INDEX_NAME AS i, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols, MAX(NON_UNIQUE) AS nonUnique
+         FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME IN ('evidenceRecords_created_id_idx', 'attestMarks_stroke_evidence_idx', 'attestMarks_rendered_evidence_idx', 'attestArtifacts_evidence_kind_idx')
+        GROUP BY TABLE_NAME, INDEX_NAME ORDER BY INDEX_NAME`
+    );
+    expect(rows.map(r => [r.t, r.i, r.cols, Number(r.nonUnique)])).toEqual([
+      ["attestArtifacts", "attestArtifacts_evidence_kind_idx", "evidenceRecordId,kind", 1],
+      ["attestMarks", "attestMarks_rendered_evidence_idx", "renderedEvidenceRecordId", 1],
+      ["attestMarks", "attestMarks_stroke_evidence_idx", "strokeEvidenceRecordId", 1],
+      ["evidenceRecords", "evidenceRecords_created_id_idx", "createdAt,id", 1],
+    ]);
+  });
+});

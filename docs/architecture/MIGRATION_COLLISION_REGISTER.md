@@ -744,3 +744,17 @@ ready-to-push tree would otherwise have carried. If the pre-push scan finds `025
 renumbers and re-gates before pushing.
 
 **Next free number for new work: `0254`.** Re-check with the scan immediately before pushing.
+
+## Claim: 0254 (Records & File Manager read indexes, 2026-10-08)
+
+| Number | Migration file | Branch | Base | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|
+| 0254 | `0254_records_file_manager_indexes.sql` | `claude/leaseos-records-file-manager-bqgyjk` | `origin/main` `968946d` (head `0253`) | claiming | none | keeps 0254 |
+
+Four non-unique indexes and nothing else: `evidenceRecords (createdAt, id)` for the File Manager's keyset pages, and
+`attestMarks (strokeEvidenceRecordId)`, `attestMarks (renderedEvidenceRecordId)`, `attestArtifacts (evidenceRecordId,
+kind)` for the signing-visibility probes every page makes. Scanned at the merge of `main` `968946d` over all 163 remote
+refs: `main` holds `0250`–`0253`; open branches hold `0245`–`0249` (sign-attest, governance receipts, work calendar,
+T3 rule proposals, platform architecture); nothing anywhere at or above `0254`.
+
+**Next free number for new work: `0255`** (re-check with the scan before committing).

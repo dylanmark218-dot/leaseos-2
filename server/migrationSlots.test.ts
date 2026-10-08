@@ -149,7 +149,10 @@ describe("the real tree", () => {
     // nothing at or above 0252. The register records the scans.
     expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0252_assistant_proposal_tenancy.sql"]);
     expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0253_organization_knowledge_entries.sql"]);
-    expect(headSlot(files)).toBe("0253");
+    // The Records & File Manager's read indexes took 0254: the first slot free on main (head 0253) and on all 163
+    // remote refs at the 2026-10-08 scan. Indexes only — no table, column or data change.
+    expect(files.filter(f => f.startsWith("0254_"))).toEqual(["0254_records_file_manager_indexes.sql"]);
+    expect(headSlot(files)).toBe("0254");
   });
 
   it("keeps the reserved slots empty", () => {
