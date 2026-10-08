@@ -772,7 +772,9 @@ export const safetyProgramRouter = router({
   trainingRequirementList: roleProcedure("safetyProgram.trainingRequirementList").input(z.object({ positionCode: z.string().max(60).optional() }).default({})).query(async ({ ctx, input }) => {
     const db = await dbOrThrow();
     const orgRef = await orgOf(db, ctx.user.id);
-    const where = [inArray(trainingRequirements.scopeKey, [scopeKeyOf(orgRef), "platform"]), eq(trainingRequirements.active, true)];
+    // Each scope reads its own requirements only. scopeKey "platform" is the historical single tenant (0228:
+    // COALESCE(orgRef, 'platform')), not a shared library: an organization never reads or is held to it.
+    const where = [eq(trainingRequirements.scopeKey, scopeKeyOf(orgRef)), eq(trainingRequirements.active, true)];
     if (input.positionCode) where.push(eq(trainingRequirements.positionCode, input.positionCode));
     return db.select().from(trainingRequirements).where(and(...where)).orderBy(trainingRequirements.positionCode, trainingRequirements.title);
   }),
@@ -813,7 +815,7 @@ export const safetyProgramRouter = router({
       // Named workers must be the caller's own: an id from another organization is not found, and is never read.
       if (input.workers?.length) for (const w of input.workers) await requireUserInScope(w.userId, orgRef);
       const people = input.workers?.length ? input.workers : await workforce(db, orgRef);
-      const reqRows = await db.select().from(trainingRequirements).where(and(inArray(trainingRequirements.scopeKey, [scopeKeyOf(orgRef), "platform"]), eq(trainingRequirements.active, true)));
+      const reqRows = await db.select().from(trainingRequirements).where(and(eq(trainingRequirements.scopeKey, scopeKeyOf(orgRef)), eq(trainingRequirements.active, true)));   // own scope only
       const requirements: MatrixRequirement[] = reqRows.map(r => ({ requirementRef: r.requirementRef, positionCode: r.positionCode, requirementKind: r.requirementKind, qualificationCode: r.qualificationCode, policyRef: r.policyRef, renewalMonths: r.renewalMonths, warnDaysBeforeExpiry: r.warnDaysBeforeExpiry, enforcement: r.enforcement, title: r.title }));
       const ids = people.map(w => w.userId);
       const now = new Date();

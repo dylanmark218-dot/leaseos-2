@@ -374,4 +374,29 @@ d("0228 — Safety & Compliance Program Builder", () => {
     const [[denied]] = await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM authorizationDecisions WHERE actorUserId = ? AND procedureName = 'safetyProgram.referenceUpsert' AND permission = 'platform.authority' AND outcome = 'denied_permission'", [adminA]);
     expect(Number(denied!.n)).toBeGreaterThanOrEqual(2);
   }, 120_000);
+
+  it("holds each scope to its own training requirements: the single tenant's never reach an organization, nor one organization's another", async () => {
+    const orgA = await org(), orgB = await org();
+    const safetyA = callerFor(await personIn(orgA, "safety", "SAFETY_COMPLIANCE")), driverA = await personIn(orgA, "driver");
+    const safetyB = callerFor(await personIn(orgB, "safety", "SAFETY_COMPLIANCE"));
+    const single = callerFor(await platformPerson("safety"));                          // the historical single tenant (scopeKey "platform")
+    const position = `POS_${rnd()}`;
+    const requirement = (title: string) => ({ positionCode: position, requirementKind: "company_training" as const, qualificationCode: `Q_${rnd()}`, title, enforcement: "block" as const });
+    const listed = async (c: ReturnType<typeof callerFor>) => (await c.safetyProgram.trainingRequirementList({ positionCode: position })).map(r => r.title).sort();
+
+    const st = await single.safetyProgram.trainingRequirementUpsert(requirement("single tenant's own requirement"));
+    const a = await safetyA.safetyProgram.trainingRequirementUpsert(requirement("A's own requirement"));
+    expect(await listed(single)).toEqual(["single tenant's own requirement"]);
+    expect(await listed(safetyA)).toEqual(["A's own requirement"]);
+    expect(await listed(safetyB)).toEqual([]);
+
+    // A's matrix for this position is computed from A's requirement alone — the single tenant's is never enforced on A.
+    await safetyA.safetyProgram.trainingMatrixCompute({ workers: [{ userId: driverA, positionCode: position }] });
+    const refs = (await safetyA.safetyProgram.trainingMatrix({ userId: driverA })).rows.map(r => r.requirementRef);
+    expect(refs).toContain(a.requirementRef);
+    expect(refs).not.toContain(st.requirementRef);
+    // …and the single tenant cannot edit A's, nor A the single tenant's.
+    expect(await code(() => single.safetyProgram.trainingRequirementUpsert({ ...requirement("rewritten"), requirementRef: a.requirementRef }))).toBe("NOT_FOUND");
+    expect(await code(() => safetyA.safetyProgram.trainingRequirementUpsert({ ...requirement("rewritten"), requirementRef: st.requirementRef }))).toBe("NOT_FOUND");
+  }, 120_000);
 });
