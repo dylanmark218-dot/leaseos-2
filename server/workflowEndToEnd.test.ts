@@ -70,13 +70,14 @@ const openTasks = async (subjectType: string, subjectId: string) => {
 /**
  * Drain until THIS test's events carry a terminal receipt, so assertions are about end state.
  *
- * This used to run the worker for a fixed 300 ms, and then — once Open Work began writing board
- * events into the same outbox — for up to 15 s until nothing was claimable, falling through at the
- * deadline. The worker drains the whole outbox in id order, so neither waited for what the test
- * needs: "nothing claimable" is true the moment the last batch is claimed, and stop() then abandons
- * the rest of that batch under its claim lease. With 3000 unrelated rows ahead, both versions timed
- * out. See server/testSupport/outboxSettle.ts, and the backlog suite at the end of this file, which
- * fails if a fixed window comes back.
+ * This used to run the worker for a fixed 300 ms; then, once Open Work began writing board events
+ * into the same outbox, for up to 15 s until nothing was claimable; then (#129) for up to 15 s until
+ * this file's correlation id had nothing pending, after a fixed 300 ms. Each ended at a deadline by
+ * falling through to the assertions. The worker drains the whole outbox in id order, so the time to
+ * reach the test's event is whatever earlier suites left queued: behind 5000 unrelated rows the
+ * correlation-id version failed with `expected [] to have a length of 2`, a clock reading as a rules
+ * defect. See server/testSupport/outboxSettle.ts, and the backlog suite at the end of this file,
+ * which fails if a fixed window comes back.
  */
 async function settle(rows: Array<OutboxRow | null>, workerId = "test-worker") {
   const ids = rows.map(r => {
@@ -363,8 +364,8 @@ d("end to end: under an unrelated backlog", () => {
    * marketplace events into the same outbox, "turns a real mutation into a mechanic task" failed in
    * full runs with `expected [] to have a length of 2`: the drain ran for a fixed 300 ms, and the
    * worker — which takes the whole outbox in id order — never reached the test's event behind other
-   * suites' events. Stopping mid-batch then left the rest of that batch under a claim lease, so the
-   * next window could not reach it either.
+   * suites' events. (Stopping mid-batch also left the rest of that batch under a claim lease, so the
+   * next window could not reach it either; #129 made stop() finish the batch.)
    *
    * Here the backlog is built deliberately and its consumer is slow by construction (a simulated
    * slow handler, not a wait for anything), so this test's event cannot be reached in under
@@ -434,7 +435,8 @@ d("end to end: under an unrelated backlog", () => {
     // And the outcome is the full one, not a partial one.
     expect(events.map(e => e.processedAt !== null)).toEqual([true]);
     expect(await openTasks("unit", unit)).toHaveLength(2);
-    // Stopped at a claim boundary: nothing it claimed is left leased for the suites after this one.
+    // stop() finishes the batch it claimed (drainWorker.ts, #129): nothing this worker took is left
+    // leased for the suites after this one — including the trailing rows claimed with the event.
     const [stranded] = await pool.execute<mysql.RowDataPacket[]>(
       `SELECT COUNT(*) AS n FROM domainEventOutbox
        WHERE claimedBy = 'backlog-worker' AND processedAt IS NULL AND deadLetteredAt IS NULL`

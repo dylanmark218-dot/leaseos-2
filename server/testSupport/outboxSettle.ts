@@ -13,9 +13,10 @@ import { CLAIM_LEASE_SECONDS, createWorkerPorts, type PoolLike } from "../_core/
  * 300 ms and stop it. The worker claims the WHOLE outbox in id order, so what those 300 ms covered
  * depended on how much other suites had left queued ahead of the test's own event, and on how busy
  * the machine was. On a branch that put board and marketplace events into the same outbox, the
- * test's event was not reached inside the window — and stopping the worker mid-batch left the rest
- * of that batch leased for CLAIM_LEASE_SECONDS, so the next window could not reach it either.
- * "expected [] to have a length of 2" read as a rules defect. It was a clock.
+ * test's event was not reached inside the window, and "expected [] to have a length of 2" read as a
+ * rules defect. It was a clock. (Main later moved to a poll on a per-file correlation id with a 15 s
+ * deadline that falls through to the assertions; behind 5000 queued rows it produced the same
+ * misleading message.)
  *
  * WHAT "SETTLED" MEANS. Every named event, and every event caused by one of them (causationId,
  * followed to a fixed point), carries a terminal receipt in the outbox: `processedAt` or
@@ -30,10 +31,10 @@ import { CLAIM_LEASE_SECONDS, createWorkerPorts, type PoolLike } from "../_core/
  * reaching it throws with the state of every unsettled event; it never falls through to the
  * assertions as though the drain had finished.
  *
- * STOPPED AT A CLAIM BOUNDARY. `stop()` lets the event in hand finish and abandons the rest of the
- * batch, which keeps its claim for CLAIM_LEASE_SECONDS with an attempt spent. Once settled, this
- * hands the worker an empty claim instead, so it finishes the batch it holds before it is stopped,
- * and no other suite's row is left leased behind it.
+ * STOPPING. `stop()` finishes the batch the worker has claimed and takes no further claim
+ * (server/_core/drainWorker.ts, #129). Before #129 it abandoned the rest of the batch under its
+ * CLAIM_LEASE_SECONDS lease, and this harness had to steer the worker to a claim boundary itself;
+ * the worker now guarantees that for every caller, so a plain stop is enough here.
  *
  * This changes nothing in production: it composes `startDrainWorker` and `createWorkerPorts` as
  * they are, and observes the ports rather than replacing them. It is a harness for tests, not an
@@ -123,15 +124,9 @@ export async function drainUntilSettled(
   const nextReport = (seen: number) =>
     progress !== seen ? Promise.resolve() : new Promise<void>(resolve => { wake = resolve; });
 
-  // Set once settled: the next claim takes nothing, which is how the worker reaches a batch boundary.
-  let closing = false;
-  let atBoundary!: () => void;
-  const boundary = new Promise<void>(resolve => { atBoundary = resolve; });
-
   const observed: WorkerPorts = {
     ...base,
     claimBatch: async (workerId, limit) => {
-      if (closing) { atBoundary(); return []; }
       const batch = await base.claimBatch(workerId, limit);
       if (batch.length === 0) report();
       return batch;
@@ -169,8 +164,6 @@ export async function drainUntilSettled(
         throw new Error(`drainUntilSettled: ${missing.join(", ")} not in the outbox — the emit did not commit, or the id is wrong.`);
       }
       if (receipts.every(isSettled)) {
-        closing = true;
-        await boundary;
         return {
           stats: await stop(),
           events: receipts.map(r => ({
@@ -202,49 +195,6 @@ export async function drainUntilSettled(
     worker.stop();
     return worker.done;
   }
-}
-
-type ClaimSnapshot = { id: number; claimedAt: Date | null; claimedBy: string | null; attemptCount: number };
-
-/**
- * Probing the production claim SQL without disturbing other suites' rows.
- *
- * The lease and retry suites asked "is my row claimable?" by claiming the 50 oldest claimable rows
- * and looking for theirs. Two things wrong with that, both about other suites' rows: with more than
- * 50 older claimable rows in the shared database the answer was "no" whatever the truth (reproduced
- * with 200 unrelated rows: the crash-recovery and two-claimer cases fail), and every probe left up to
- * 50 rows of other suites leased for CLAIM_LEASE_SECONDS with an attempt spent.
- *
- * So: snapshot the open rows, size the claim window to everything at or before the row in question,
- * run the claim SQL under test as it is, then put every other row it took back to its snapshot —
- * claim, claimer and attempt count. The row in question keeps its claim, as before.
- */
-export async function openClaimWindow(pool: PoolLike, id: number) {
-  const [open] = await pool.execute<ClaimSnapshot[]>(
-    "SELECT id, claimedAt, claimedBy, attemptCount FROM domainEventOutbox WHERE processedAt IS NULL AND deadLetteredAt IS NULL"
-  );
-  const limit = Math.max(1, open.filter(r => Number(r.id) <= id).length);
-  /** Restore every claimed row except `id` to how it was when the window opened. */
-  const restoreBystanders = async (claimed: ReadonlyArray<{ id: number }>) => {
-    for (const event of claimed) {
-      if (event.id === id) continue;
-      const before = open.find(r => Number(r.id) === event.id);
-      if (!before) throw new Error(`openClaimWindow: claimed row ${event.id}, which was not open when the window opened`);
-      await pool.execute(
-        "UPDATE domainEventOutbox SET claimedAt = ?, claimedBy = ?, attemptCount = ? WHERE id = ?",
-        [before.claimedAt, before.claimedBy, before.attemptCount, event.id]
-      );
-    }
-  };
-  return { limit, restoreBystanders };
-}
-
-/** Claim through the production `claimBatch` far enough to reach row `id`; the claimed event, or null. */
-export async function claimThrough(pool: PoolLike, ports: WorkerPorts, workerId: string, id: number) {
-  const window = await openClaimWindow(pool, id);
-  const batch = await ports.claimBatch(workerId, window.limit);
-  await window.restoreBystanders(batch);
-  return batch.find(event => event.id === id) ?? null;
 }
 
 /**
