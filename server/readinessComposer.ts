@@ -49,7 +49,8 @@ import { assessCoverage, INSURANCE_PROOF_DOC_TYPES, proofFromDocuments, type Pol
 import { calibrationEffectOnUse, calibrationStatus, type CalibrationEvent } from "./_core/requirementEngine";
 import { MEDICAL_FITNESS_DOC_TYPES, medicalFitnessForDispatch } from "./_core/compliancePassport";
 import { complianceRequirementValidity, driverLicenceVerdict } from "./_core/complianceDocumentValidity";
-import { trainingDispatchDecision } from "./_core/trainingAcademy";
+import { trainingDispatchDecision, type ActiveQualification } from "./_core/trainingAcademy";
+import type { AcademyGrantRow } from "./_core/qualificationValidity";
 import { bindingApplies, evaluateDriverReadiness, requirementFromBinding, type BindingFacts, type DriverReadiness, type DriverRequirement } from "./_core/driverPortfolio";
 import { equipmentAuthorizationsInOrg } from "./driverPortfolioService";
 import { listRoleNamesAnyScope } from "./db";
@@ -322,6 +323,15 @@ export function academyBindingMatches(binding: Pick<AcademyBindingRow, "subjectT
   return facts[binding.subjectType].map(academyCode).includes(academyCode(binding.subjectCode));
 }
 
+/**
+ * C2 — the Academy grants the dispatch composer accepts as held at `now`, one entry per accepted row.
+ * Extracted unchanged from the composer's inline filter so its behaviour can be characterized before
+ * it moves onto the shared qualification rule (`server/composerAcademyAcceptance.test.ts`).
+ */
+export function composerAcademyAcceptance(quals: readonly AcademyGrantRow[], now: Date): ActiveQualification[] {
+  return quals.filter(q => q.status === "current" && (!q.expiresAt || q.expiresAt > now)).map(q => ({ code: q.qualificationCode, status: q.status, expiresAt: q.expiresAt }));
+}
+
 /* ------------------------------------------------------------------ */
 /* Dangerous goods: structured authority only (C1a-7)                  */
 /* ------------------------------------------------------------------ */
@@ -563,7 +573,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
         const applicable = reqs.filter(r => conditionlessRequirementIds.has(r.id));
         const quals = await db.select().from(academyQualifications).where(eq(academyQualifications.userId, op.userId));
         for (const q of quals) governingExpiries.push({ what: `academyQual:${q.id}`, at: q.expiresAt });
-        const accepted = quals.filter(q => q.status === "current" && (!q.expiresAt || q.expiresAt > now)).map(q => ({ code: q.qualificationCode, status: q.status, expiresAt: q.expiresAt }));
+        const accepted = composerAcademyAcceptance(quals, now);
         const supers = await db.select().from(academyDirectSupervisionRecords).where(and(
           eq(academyDirectSupervisionRecords.traineeUserId, op.userId),
           eq(academyDirectSupervisionRecords.jobId, job.id),
