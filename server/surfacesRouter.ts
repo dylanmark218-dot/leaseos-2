@@ -61,10 +61,20 @@ const may = (userId: number, grants: RoleGrant[]) => {
   };
 };
 
+/**
+ * TEN-INBOX-1 — the inbox and My Day take nothing from the caller: the person and the organization are the
+ * session's. A request that names one (or anything else) is refused, not silently ignored.
+ */
+const NO_INPUT = z.object({}).strict().optional();
+
 export const surfacesRouter = router({
-  /** Needs attention — derived from state, filtered to what the caller may act on. */
+  /**
+   * Needs attention — derived from state, filtered to what the caller may act on.
+   * TEN-EXC-1: the organization comes from the session only; an input that names one (or any other
+   * unknown field) is refused, not silently dropped.
+   */
   exceptions: roleProcedure("surfaces.exceptions")
-    .input(z.object({ category: z.string().max(40).optional(), limit: z.number().int().positive().max(500).default(200) }).optional())
+    .input(z.object({ category: z.string().max(40).optional(), limit: z.number().int().positive().max(500).default(200) }).strict().optional())
     .query(async ({ ctx, input }) => {
       const { grants } = await grantsFor(ctx.user.id);
       const all = deriveExceptions(await loadExceptionSources(await scopeFor(ctx.user.id)));
@@ -74,7 +84,7 @@ export const surfacesRouter = router({
     }),
 
   /** Mine to do. Self-scoped; no user id in the input. */
-  inbox: roleProcedure("surfaces.inbox").query(async ({ ctx }) => {
+  inbox: roleProcedure("surfaces.inbox").input(NO_INPUT).query(async ({ ctx }) => {
     const { roles, grants } = await grantsFor(ctx.user.id);
     const can = may(ctx.user.id, grants);
     const items = await loadInbox({ userId: ctx.user.id, roles, canApprovePurchases: can("purchasing.approve"), canResolveConflicts: can("sync.resolve_conflict"), canReviewAssistant: can("assistant.review") });
@@ -84,7 +94,7 @@ export const surfacesRouter = router({
   }),
 
   /** My day: what am I doing, what needs attention, what am I waiting for, what should I do next. */
-  myDay: roleProcedure("surfaces.myDay").query(async ({ ctx }) => {
+  myDay: roleProcedure("surfaces.myDay").input(NO_INPUT).query(async ({ ctx }) => {
     const { roles, grants } = await grantsFor(ctx.user.id);
     const can = may(ctx.user.id, grants);
     const [inbox, exceptions] = await Promise.all([
