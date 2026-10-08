@@ -149,7 +149,9 @@ d("machines, in and out", () => {
     const t0 = new Date("2026-09-10T12:00:00Z");
     const d1 = await callerFor(controller).integration.webhookDispatch({ now: t0 });
     expect(d1.results.filter(r => r.eventId === eventId)).toEqual([{ subscriptionRef: sub.subscriptionRef, eventId, attempt: 1, status: "delivered", reason: "HTTP 200" }]);
-    const got = seen[seen.length - 1]!;
+    // The outbox is shared by every database suite and this subscription takes `test.*`, so another suite's
+    // pending test event can be delivered in the same pass: assert on this test's own delivery, not the last one.
+    const got = seen.find(s => (JSON.parse(s.body) as { eventId?: string }).eventId === eventId)!;
     expect(verifySignature(sub.secret, Number(got.headers["x-leaseos-timestamp"]), got.body, got.headers["x-leaseos-signature"], t0).valid).toBe(true);
     expect(JSON.parse(got.body)).toMatchObject({ eventId, eventType: "test.signed", payload: { ticketNumber: "FT-1" } });
     // Delivered events are not re-sent.

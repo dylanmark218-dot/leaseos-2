@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
 import { SINGLE_TENANT_ID, resolveActingScope } from "./_core/actingScope";
 import type { DbOrTx } from "./_core/dbTypes";
@@ -79,6 +79,8 @@ import {
   safetyEvents,
   users,
   externalIdentities,
+  jobTrackingLinks,
+  jobTrackingLinkAccess,
   integrationClients,
   coreRecordOwnership, organizationInvitationRoles, organizationInvitations, organizationMemberships, organizations, fieldTickets, incidentReports, loads, financialEntities } from "../drizzle/schema";
 import { projectComplianceDocument } from "./_core/complianceProjection";
@@ -854,6 +856,26 @@ async function incidentWhereInScope(where: ReturnType<typeof eq>, scope: TenantS
   if (i.unitId != null) return (await unitInScope(i.unitId, scope)) ? { id: i.id } : null;
   if (i.operatorId != null) return (await operatorInScope(i.operatorId, scope)) ? { id: i.id } : null;
   return scope.tenantId === SINGLE_TENANT_ID ? { id: i.id } : null;
+}
+
+/**
+ * `incidentInScope`'s rule as a predicate over many rows: through the job when there is one, else the
+ * unit's owner, else the operator's owner, else the historical single tenant only. For every table that
+ * carries the same three references (incidentReports, nearMissReports). The precedence is the point —
+ * a row with a job is decided by its job even when its unit is owned by somebody else.
+ */
+export function jobUnitOperatorScopeWhere(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  cols: { jobId: MySqlColumn; unitId: MySqlColumn; operatorId: MySqlColumn },
+  scope: TenantScope,
+) {
+  const branches = [
+    and(isNotNull(cols.jobId), inArray(cols.jobId, jobScopeSubquery(db, scope))),
+    and(isNull(cols.jobId), isNotNull(cols.unitId), ownershipScopeWhere("unit", cols.unitId, scope)),
+    and(isNull(cols.jobId), isNull(cols.unitId), isNotNull(cols.operatorId), ownershipScopeWhere("operator", cols.operatorId, scope)),
+  ];
+  if (scope.tenantId === SINGLE_TENANT_ID) branches.push(and(isNull(cols.jobId), isNull(cols.unitId), isNull(cols.operatorId)));
+  return or(...branches);
 }
 
 /** Subquery of job ids the scope may see; `inArray(col, jobScopeSubquery(db, scope))`. */
@@ -2377,4 +2399,32 @@ export async function touchIntegrationClient(id: number, at: Date) {
   const db = await getDb();
   if (!db) return;
   await db.update(integrationClients).set({ lastSeenAt: at }).where(eq(integrationClients.id, id));
+}
+
+/* ---- 0245: one-time tracking links (the gate's store) ---- */
+
+/** The link a token hash names, or undefined. The row alone decides nothing; the gate does. */
+export async function findTrackingLinkByTokenHash(tokenHash: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  return (await db.select().from(jobTrackingLinks).where(eq(jobTrackingLinks.tokenHash, tokenHash)).limit(1))[0];
+}
+
+/** One access row per use, allowed or refused. Never throws: a refused attempt with no log line is still refused. */
+export async function recordTrackingLinkAccess(input: { linkId: number; action: string; outcome: "allowed" | "denied"; detail: string | null; ipHash: string | null; userAgent: string | null; at: Date }) {
+  try {
+    const db = await getDb();
+    if (!db) return undefined;
+    const r = await db.insert(jobTrackingLinkAccess).values(input);
+    return r[0]?.insertId;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Count and stamp an allowed use. Atomic, so the access limit cannot be raced past. */
+export async function touchTrackingLink(id: number, at: Date) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(jobTrackingLinks).set({ accessCount: sql`${jobTrackingLinks.accessCount} + 1`, lastAccessedAt: at }).where(eq(jobTrackingLinks.id, id));
 }
