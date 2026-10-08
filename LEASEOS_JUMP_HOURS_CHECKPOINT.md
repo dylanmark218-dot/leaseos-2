@@ -1,0 +1,101 @@
+# LeaseOS — Jump Hours & Ticket Reconciliation
+## Phase JH-0 Checkpoint
+
+**Release label:** UNRELEASED (audit only)
+**Date:** 2026-10-08
+**Branch:** `ccr-b1d975de-lv1sjk`
+**Baseline commit:** `968946d98c223adcf09e1180752b940106bbc00f`. This is the merge of PR #91; `LEASEOS_RELEASE` = `v23.32`.
+**Working tree at start:** clean (`git status`: nothing to commit).
+**Working tree at end:** only the three JH-0 documents were added. No application code, schema, migration or generated file was modified.
+
+---
+
+## Environment
+
+| Item | Value |
+|---|---|
+| Node | **22.22.0** (`.nvmrc` pins **22.23.3**, a mismatch) |
+| tz database | **2025b** (the suite expects **2026c**) |
+| pnpm | 10.4.1 (matches `packageManager`) |
+| Database | none: `DATABASE_URL` is unset |
+| OAuth | `OAUTH_SERVER_URL` is unset (logged by many suites) |
+
+---
+
+## Commands executed (all read-only with respect to tracked files)
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `git status`, `git branch --show-current`, `git rev-parse HEAD`, `git log --oneline -10` | Clean tree, SHA above |
+| 2 | `git fetch origin '+refs/heads/*:refs/remotes/origin/*'` | 164 remote branches |
+| 3 | Per-branch `git ls-tree … drizzle/` slot scan (`LEASEOS_MIGRATION_POLICY.md` step 2) | Highest slot on any lineage is `0253`. **Next free slot: `0254`** |
+| 4 | `pnpm install --frozen-lockfile` | OK. The lockfile and tree were unchanged |
+| 5 | `pnpm check` (`tsc --noEmit`) | **PASS**, exit 0, 1m25s |
+| 6 | `pnpm test` (full `vitest run`, serial) | **Incomplete.** It was stopped by the 10-minute background limit before the summary printed. See "Test results" |
+| 7 | `pnpm exec vitest run server/_core/eldDutyDay.test.ts server/fieldroute.test.ts server/canadianTransportProviders.test.ts` | 3 files failed: **18 failed / 52 passed (70)**. Details below |
+| 8 | `pnpm exec tsx <scratch probe>` calling `applyIncrement` | Confirmed `applyIncrement(0, 500, "up")` returns `-0` (audit §2.3 item 9) |
+| 9 | `pnpm exec vitest run --reporter=json` (full suite, 2 h limit) | See "Full-suite rerun" below |
+
+**Not run:**
+- `pnpm build`
+- `scripts/ci-gate.sh`
+- `scripts/apply-migrations.sh` against MariaDB
+- `scripts/verify-parity.sh`
+- `scripts/procedure-census.ts`
+- any DB-backed suite with a live database
+
+No claim is made that these pass.
+
+---
+
+## Test results
+
+### Run 6: partial full-suite output before it was stopped
+
+43 files reported failures before the stop.
+
+**40 are `.db.test.ts` suites.** Each failed exactly one test, the deliberate precondition check `"… runs against a real database"`, and skipped the rest. This is expected with no `DATABASE_URL`. In CI, gate 6 runs these against MariaDB.
+
+**3 non-DB files failed** (reproduced in run 7):
+
+| File | Failed | Cause |
+|---|---|---|
+| `server/_core/eldDutyDay.test.ts` | 3 / 23 | **Environment.** It asserts `process.versions.tz === "2026c"` (L25); this runtime has `2025b`. The Edmonton November-2026 offset expectations differ accordingly (`expected …T08:00Z to equal …T07:00Z`) |
+| `server/canadianTransportProviders.test.ts` | 1 / 32 | **Likely the same tz cause.** `expected 2026-11-08T08:00:00.000Z to deeply equal 2026-11-08T07:00:00.000Z` |
+| `server/fieldroute.test.ts` | 14 / 15 | `TRPCError: No authenticated user` (`UNAUTHORIZED`). **Not diagnosed in JH-0.** It may depend on unset environment (OAuth or session); it was not confirmed whether it fails in CI |
+
+These are recorded as **pre-existing baseline failures in this environment**. JH-0 changed no code, so none were introduced by this phase.
+
+### Full-suite rerun (command 9)
+
+_Pending at time of first commit; updated below when it completes._
+
+---
+
+## Deliverables
+
+- `LEASEOS_JUMP_HOURS_AUDIT.md`: components, gaps, design, risks, rollback and owner decisions.
+- `LEASEOS_JUMP_HOURS_TEST_PLAN.md`: acceptance tests with exact expected values.
+- `LEASEOS_JUMP_HOURS_CHECKPOINT.md`: this file.
+
+A check of every test that reads root markdown found that none of them needs a registration for new root `.md` files. The only root-`.md` scan is `server/spineWiringPlan.test.ts:132`, which looks only for `SPINE_WIRING_PLAN.md` path references, and these documents contain none.
+
+---
+
+## Proposed implementation paths (from the audit §4)
+
+| Phase | Paths |
+|---|---|
+| JH-1 | `server/_core/ticketTime.ts`, `server/_core/ticketTimeOverlap.ts`, `server/_core/ticketTime.test.ts`, `server/_core/ticketTimeOverlap.test.ts`, `server/_core/jumpPricing.test.ts`; `-0` normalisation in `server/_core/rateResolution.ts` `applyIncrement` |
+| JH-2 | `drizzle/0254_ticket_time_reconciliation.sql`, `drizzle/schema.ts`, `server/ticketTimeRouter.ts` + service, `server/_core/recordsAuthorization.ts`, `server/procedureAuthorization.test.ts`, `server/migrationSlots.test.ts`, `PROCEDURE_AUTHORIZATION_INVENTORY.md`, regenerated `LEASEOS_CURRENT_STATE.md`, `server/ticketTimeReconciliation.db.test.ts`, `server/tenantScopeTicketTime.db.test.ts` |
+| JH-3 | `server/_core/billingEngine.ts` (blocker), `server/billingService.ts`, `server/customerCommercialService.ts` (`validateLine`), `server/_core/linePricing.ts`, `server/ticketTimeGates.db.test.ts` |
+| JH-4 | `server/_core/payrollOvertime.ts` + tests, rule-profile tables (a later slot), `server/payrollRouter.ts` / `payrollService.ts` gates, `server/hosWritePaths.test.ts` |
+| JH-5 | Full `scripts/ci-gate.sh` on MariaDB 10.11, `pnpm build`, checkpoint ZIP + SHA-256 |
+
+---
+
+## Next phase
+
+**JH-1, the pure calculation engine.** It is blocked on owner decisions **D-JH-1 to D-JH-4** (audit §6). D-JH-5 is needed only by JH-4.
+
+Before running JH-1 tests, switch to the `.nvmrc` Node (22.23.3, tz 2026c).
