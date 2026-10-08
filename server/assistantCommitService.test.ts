@@ -15,6 +15,17 @@ beforeAll(async () => {
   pool = mysql.createPool({ uri: URL, connectionLimit: 4 });
 });
 
+/**
+ * A job of this test's own for a load to hang off. These loads were written to jobId 1, a job this
+ * file never creates, so they belonged to whichever suite made the first job on a fresh database;
+ * destinationAcceptance.db.test.ts, run after this file on a clean database, got job 1 and found
+ * these unassessed loads on it.
+ */
+async function ownJob() {
+  const [j] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO jobs (jobCode, type, customer, location, status) VALUES (?, 'Hydrovac', 'Fixture Energy', 'LSD 04-12-045-08W4', 'dispatched')", [key("JOB").slice(0, 40)]);
+  return Number(j.insertId);
+}
+
 async function role(userId: number, name: "office" | "management" | "bookkeeper" | "dispatcher") {
   await grantUserRole({
     userId,
@@ -292,8 +303,8 @@ d("typed Assistant commit service", () => {
     const facilityId = Number(fac.insertId);
     const loadNumber = key("LD").slice(0, 40);
     const [ld] = await pool.execute<mysql.ResultSetHeader>(
-      "INSERT INTO loads (loadNumber, jobId, measurementMethod, chainState) VALUES (?, 1, 'scale', 'arrived_disposal')",
-      [loadNumber]
+      "INSERT INTO loads (loadNumber, jobId, measurementMethod, chainState) VALUES (?, ?, 'scale', 'arrived_disposal')",
+      [loadNumber, await ownJob()]
     );
     const loadId = Number(ld.insertId);
 
@@ -365,7 +376,7 @@ d("typed Assistant commit service", () => {
     const [fac] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO facilities (name, status) VALUES (?, 'unknown')", [key("F").slice(0, 60)]);
     const loadNumber = key("LDR").slice(0, 40);
     const [ld] = await pool.execute<mysql.ResultSetHeader>(
-      "INSERT INTO loads (loadNumber, jobId, measurementMethod, chainState) VALUES (?, 1, 'scale', 'arrived_disposal')", [loadNumber]
+      "INSERT INTO loads (loadNumber, jobId, measurementMethod, chainState) VALUES (?, ?, 'scale', 'arrived_disposal')", [loadNumber, await ownJob()]
     );
     const proposalId = key("PROP-DSP-R");
     await pool.execute(
