@@ -19,6 +19,10 @@ import type { BoardTileView } from "../widgets/WidgetBoard";
 import { listOfferable } from "../../../server/_core/widgetService";
 import type { RoleActor } from "../../../server/_core/roleActor";
 import { demonstration, fromQuery } from "../showcase/panelSource";
+import { TrackingView } from "../tracking/TrackingView";
+import { fixtureLoaded, fixtureStatus, fixtureTicket } from "../tracking/trackingFixtures";
+import { ClientPortalView } from "../portal/client/ClientPortalView";
+import { fixtureClient } from "../portal/client/clientFixtures";
 import { SignInView } from "../session/SignInView";
 import { WorkspaceChooserView } from "../session/WorkspaceChooserView";
 import { AccessDeniedView } from "../session/AccessDeniedView";
@@ -30,6 +34,14 @@ import { FileManagerView } from "../records/FileManagerView";
 import { counts as fileCounts, detail as fileDetail, fileManagerProps } from "../test/fileManagerFixtures";
 import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/BoardPanelView";
 import { presentOpenWork } from "../portal/boardModel";
+import { HosLogbookView, type SchedulesOnRecord } from "../showcase/hos/HosLogbookView";
+import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/hos/hosDemoLedger";
+import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
+
+/** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
+const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
+  <HosLogbookView scenarios={HOS_SCENARIOS} selected={key} onSelect={() => {}} model={buildHosShowcase(scenarioByKey(key))} schedules={schedules} />
+);
 
 /** 0205/0206 — the Board, read in a cab: conversations with a queued message, and an open-work card. */
 function board(o: Partial<BoardPanelViewProps> = {}): BoardPanelViewProps {
@@ -308,6 +320,25 @@ const surfaces = [
   { name: "widget tile — unknown", render: () => render(<WidgetTileShell title="Hours Remaining" variant="kpi" payload={unknown("no verified duty record loaded")} />) },
   { name: "add-widget picker", render: () => render(<AddWidgetPicker offers={listOfferable(A11Y_DRIVER)} alreadyAdded={[]} onAdd={() => {}} />) },
   { name: "showcase panel — demonstration", render: () => render(<SourcedPanel title="Route alternatives" source={demonstration("no routing engine result is read on this page")}><p>body</p></SourcedPanel>) },
+  // 0245 — the customer's tracking page, read on a phone at a lease and on a desktop in an office.
+  // The stale-position and refused states are run separately: the alert and the emphasis only exist there.
+  { name: "tracking — job in progress", render: () => render(<TrackingView state={fixtureLoaded()} />) },
+  { name: "tracking — stale position, live ended", render: () => render(<TrackingView state={fixtureLoaded({ status: fixtureStatus({ live: { available: false, reason: "live tracking ended 24 h after completion", until: null }, location: { mode: "live", position: { latitude: 53.12, longitude: -116.65, precision: "approximate" }, recordedAt: null, ageMinutes: 60, stale: true, note: "stale" } }) })} />) },
+  { name: "tracking — finalized and invoiced ticket", render: () => render(<TrackingView state={fixtureLoaded({ tickets: [fixtureTicket({ status: "INVOICED", finalized: { totalCents: 101_750, at: "2026-09-24T14:00:00Z", label: "Finalized ticket total, before taxes" }, invoiced: { invoiceNumber: "INV-2026-000009", status: "sent", subtotalCents: 101_750, taxCents: 5_088, totalCents: 106_838 }, actions: { acknowledge: false, approve: false, dispute: false, comment: false, sign: false } })] })} />) },
+  { name: "tracking — nothing released, no loads", render: () => render(<TrackingView state={fixtureLoaded({ loads: { total: 0, completed: 0, active: 0, items: [] }, documents: [], tickets: null })} />) },
+  { name: "tracking — refused", render: () => render(<TrackingView state={{ kind: "refused", message: "This tracking link has been revoked" }} />) },
+  { name: "tracking — loading", render: () => render(<TrackingView state={{ kind: "loading" }} />) },
+  { name: "tracking — download failed", render: () => render(<TrackingView state={fixtureLoaded()} error="Stored document does not match its recorded hash — not served" />) },
+  // 0245 — the client services portal, every section: read in a field office and on a phone at a lease.
+  { name: "client portal — dashboard", render: () => render(<ClientPortalView {...fixtureClient()} />) },
+  { name: "client portal — active jobs", render: () => render(<ClientPortalView {...fixtureClient({ section: "active" })} />) },
+  { name: "client portal — job tracking", render: () => render(<ClientPortalView {...fixtureClient({ section: "tracking" })} />) },
+  { name: "client portal — loads", render: () => render(<ClientPortalView {...fixtureClient({ section: "loads" })} />) },
+  { name: "client portal — documents", render: () => render(<ClientPortalView {...fixtureClient({ section: "documents" })} />) },
+  { name: "client portal — invoices", render: () => render(<ClientPortalView {...fixtureClient({ section: "invoices" })} />) },
+  { name: "client portal — open billing", render: () => render(<ClientPortalView {...fixtureClient({ section: "billing" })} />) },
+  { name: "client portal — contacts", render: () => render(<ClientPortalView {...fixtureClient({ section: "contacts" })} />) },
+  { name: "client portal — error and empty", render: () => render(<ClientPortalView {...fixtureClient({ section: "documents", documents: [], error: "Database unavailable", loading: true })} />) },
   // v23.31 — the screens a person meets before anything else. A driver signs in
   // on a phone in a cab and a mechanic on a shop tablet with wet hands, so these
   // are the last surfaces in the product that may fail a contrast or a name-role
@@ -338,6 +369,12 @@ const surfaces = [
   { name: "records — list and inspector", render: () => render(<FileManagerView {...fileManagerProps()} />) },
   { name: "records — nothing selected, empty folder", render: () => render(<FileManagerView {...fileManagerProps({ folder: "billing", selectedId: null, detail: { kind: "none" }, list: { kind: "loaded", rows: [], counts: fileCounts, truncated: true, reach: { categories: [], own: true, canVerify: false } } })} />) },
   { name: "records — integrity failure and withheld history", render: () => render(<FileManagerView {...fileManagerProps({ notice: { tone: "error", text: "File storage is not reachable from this server" }, detail: { kind: "loaded", detail: fileDetail({ lifecycle: "integrity_failed", accessHistory: null, legalHold: { active: true, holds: [{ holdNumber: "LH-2201", matterRef: "MAT-221", status: "active", placedAt: new Date("2026-09-12T00:00:00Z"), releasedAt: null }] } }) } })} />) },
+  // Integration checkpoint 1 — the HOS/ELD logbook showcase: a full day with the server's schedules, a correction
+  // with the read refused (the alert), a device chain gap, and an empty ledger with no designated day.
+  { name: "HOS showcase — working day, schedules on record", render: () => render(hos("typical_day", { kind: "loaded", profiles: [{ profileKey: "AB_PROVINCIAL", label: "Alberta", verificationStatus: "unverified", limitCount: 8, verifiedLimits: 0 }], verified: 0, unverified: 1 })) },
+  { name: "HOS showcase — correction, schedules refused", render: () => render(hos("correction", { kind: "refused", message: "UNAUTHORIZED" })) },
+  { name: "HOS showcase — device chain gap", render: () => render(hos("chain_gap")) },
+  { name: "HOS showcase — nothing on the ledger", render: () => render(hos("no_record", { kind: "loaded", profiles: [], verified: 0, unverified: 0 })) },
   { name: "records — list failed, record refused", render: () => render(<FileManagerView {...fileManagerProps({ list: { kind: "failed", message: "Database unavailable" }, detail: { kind: "failed", message: "Record 1 not found" } })} />) },
 ];
 
