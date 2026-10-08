@@ -12,7 +12,7 @@
  *   - Every fact is a new row. A review is written once, by a second person, with the profile row locked so
  *     two reviewers cannot both make a value current; verifying a value supersedes the one it replaces.
  *   - Who did what is the fact row itself (recordedBy, reviewedBy, the supersession pointers, which the
- *     0248 triggers keep from being rewritten) plus the authorization decision every gated call records.
+ *     0251 triggers keep from being rewritten) plus the authorization decision every gated call records.
  */
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";

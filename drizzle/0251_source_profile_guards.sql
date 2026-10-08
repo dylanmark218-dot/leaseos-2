@@ -1,6 +1,6 @@
 -- Compound bodies: this file contains trigger DDL and nothing else.
 --
--- 0248 — what a source profile records cannot be rewritten, by the application or by hand (the 0130 / 0222
+-- 0251 — what a source profile records cannot be rewritten, by the application or by hand (the 0130 / 0222
 -- convention: the database refuses it even when the write arrives around the service).
 --
 -- sourceProfiles: never deleted; the customer, the book, the site and the kind of source a profile was

@@ -1,10 +1,10 @@
--- 0247 — Integration Checkpoint 2: the client → site → tank/source profile.
+-- 0250 — Integration Checkpoint 2: the client → site → tank/source profile.
 -- Design and operating notes: docs/register/OPERATIONS_INTEGRATION_TRACK.md (Checkpoint 2).
 --
--- Numbered 0247: main's head is 0245; 0242–0243 (fleet-equipment-portfolio-design), 0244
--- (document-control-g-disposal) and 0246 (twice: leaseos-sign-attest-design, relaxed-carson) are claimed by
--- open branches, so 0247–0248 are the first contiguous slots free on main and on every remote ref at the
--- scan of 2026-10-08 (main `74bd88d`). docs/architecture/MIGRATION_COLLISION_REGISTER.md carries the claim.
+-- Numbered 0250. Drafted as 0247 against main `74bd88d` (head 0245); before it merged, main took 0247 (billing)
+-- and open branches held 0248 (axle-rule-entry-t3) and 0249 (leaseos-platform-architecture), so on merging main
+-- `92890fd` it moved, unchanged apart from this header, to 0250–0251: the first contiguous slots free on main and
+-- on all 318 remote refs. docs/architecture/MIGRATION_COLLISION_REGISTER.md carries the claim.
 --
 -- EXTENDS, DOES NOT DUPLICATE.
 --   customerAccounts (0046/0217) stays the one record of a customer, and its book (financialEntityId) stays
@@ -31,7 +31,7 @@
 --
 -- ADDITIVE. Two new tables; no existing row or column changes. No foreign keys (the 0226/0227 convention);
 -- explicit indexes, each named for the lookup it serves. The guards that keep a fact from being rewritten or
--- deleted are trigger DDL, in 0248 on their own.
+-- deleted are trigger DDL, in 0251 on their own.
 
 CREATE TABLE `sourceProfiles` (
   `id` int AUTO_INCREMENT NOT NULL,

@@ -1,7 +1,7 @@
 /**
  * Integration Checkpoint 2 — the source-profile vocabulary shared by server and client.
  *
- * The lists are the 0247 columns' enum values; `server/sourceProfile.db.test.ts` holds them equal to the
+ * The lists are the 0250 columns' enum values; `server/sourceProfile.db.test.ts` holds them equal to the
  * schema, so a value cannot be added in one place and not the other. The words a person reads are here too,
  * so the screen never renders an identifier.
  */
@@ -16,7 +16,7 @@ export type FactKey = (typeof FACT_KEYS)[number];
 
 /**
  * The regulatory facts: none of them is verified without a document behind it, in the service and in the
- * database (0247 CHECK). Placards and disposal authorizations are deliberately absent — LeaseOS does not
+ * database (0250 CHECK). Placards and disposal authorizations are deliberately absent — LeaseOS does not
  * determine either, so there is no fact for either.
  */
 export const REGULATORY_FACT_KEYS = ["sds_document", "tdg_status", "un_number", "proper_shipping_name", "dg_class", "packing_group"] as const satisfies readonly FactKey[];

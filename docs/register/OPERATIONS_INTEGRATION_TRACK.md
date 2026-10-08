@@ -79,7 +79,7 @@ Each column needs evidence in the tree.
 |---|---|---|---|---|---|---|---|
 | HOS clocks and determination (ELD ledger) | yes | `eld.hosStatus` | `hos.read` (+ `eld.read` for another operator) | no | **yes — `/showcase/hos` (CP1)** | yes | no |
 | HOS rule verification | yes | `hos.limitPromote` | `hos.rule.verify` | `/hos-verification` | no | yes | no |
-| Client → site → tank/source profile | yes (0247/0248) | `sourceProfile.*` | `source_profile.read` / `.write` / `.verify` | **`/source-profiles` (CP2)** | no | yes | no (CP3 connects it to jobs) |
+| Client → site → tank/source profile | yes (0250/0251) | `sourceProfile.*` | `source_profile.read` / `.write` / `.verify` | **`/source-profiles` (CP2)** | no | yes | no (CP3 connects it to jobs) |
 
 ## Integration Checkpoint 1 — HOS/ELD logbook showcase
 
@@ -158,8 +158,8 @@ What was missing:
 
 | Item | What it is |
 |---|---|
-| `0247_source_profiles.sql` | `sourceProfiles`: one source for one customer account at exactly one site, a location or a facility. `sourceProfileFacts`: one row per statement. Nine CHECK constraints. |
-| `0248_source_profile_guards.sql` | Four triggers, below |
+| `0250_source_profiles.sql` | `sourceProfiles`: one source for one customer account at exactly one site, a location or a facility. `sourceProfileFacts`: one row per statement. Nine CHECK constraints. |
+| `0251_source_profile_guards.sql` | Four triggers, below |
 | `server/_core/sourceProfile.ts` | The rules, pure |
 | `server/sourceProfileService.ts` | Database reads and writes under `commercialScope` |
 | `server/sourceProfileRouter.ts` | `sourceProfile.{list, get, create, factRecord, factReview}` |
@@ -260,7 +260,7 @@ Drivers hold none of these. Checkpoint 3 reaches the driver through the job and 
 - **A client-portal submission path:** client-supplied facts are recorded by the office, naming the contact. The portal's `portalSubmissions` → `portalAdmin.submissionReview` path is the place to add customer self-submission, in its own change.
 - **Retiring a source:** profiles are never deleted, and no retire procedure exists yet.
 - **Cross-key consistency:** for example, a verified "not regulated" beside a verified UN number. Each key is resolved on its own.
-- **Withdrawing a verified fact without a replacement: decision pending.** Today a wrongly verified fact can only be replaced by verifying another value of the same key. Withdrawing it needs a withdrawn state on facts, and a trigger that allows it once. That is a change to 0247/0248, and it was left for the owner to decide rather than made here. It should land before Checkpoint 3 hands verified facts to dispatch.
+- **Withdrawing a verified fact without a replacement: decision pending.** Today a wrongly verified fact can only be replaced by verifying another value of the same key. Withdrawing it needs a withdrawn state on facts, and a trigger that allows it once. That is a change to 0250/0251, and it was left for the owner to decide rather than made here. It should land before Checkpoint 3 hands verified facts to dispatch.
 - **The as-of day is the UTC day.** That is the repository's convention for date-only checks (`customerCommercialService` `dayKey`, `commercialLifecycle`). In the local evening a document therefore reads expired early, and a revision becomes verifiable early.
 - **Site choices come from the existing reference lists, capped at 100.** Those are `listLocationIdentities` and `listFacilities`. A site that isn't listed can be named by its number, which the server checks. A searchable site lookup would be a new procedure, and was not added.
 

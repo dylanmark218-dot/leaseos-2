@@ -62,6 +62,7 @@ import { deviceRouter, syncRouter } from "./deviceRouter";
 import { complianceRouter } from "./complianceRouter";
 import { calibrationRouter, requirementRouter } from "./requirementRouter";
 import { surfacesRouter } from "./surfacesRouter";
+import { analyticsRouter } from "./analyticsRouter";
 import { widgetsRouter, type WidgetDeps } from "./widgetsRouter";
 import { manifestCustodyRouter } from "./manifestCustodyRouter";
 import { resolveActingScope } from "./_core/actingScope";
@@ -122,6 +123,7 @@ import { commercialRouter, portalAdminRouter } from "./commercialRouter";
 import { commercialSetupRouter } from "./commercialSetupRouter";
 import { customerCommercialRouter } from "./customerCommercialRouter";
 import { invoicingRouter } from "./invoicingRouter";
+import { billingRouter } from "./billingRouter";
 import { geoRouter } from "./geoRouter";
 import { commsRouter } from "./commsRouter";
 import { enforcementRouter } from "./enforcementRouter";
@@ -413,6 +415,7 @@ export const appRouter = router({
   requirement: requirementRouter,
   calibration: calibrationRouter,
   surfaces: surfacesRouter,
+  analytics: analyticsRouter,
   dispatch: dispatchGateRouter,
   ifta: iftaRouter,
   fuel: fuelOpsRouter,
@@ -424,13 +427,15 @@ export const appRouter = router({
   commercialSetup: commercialSetupRouter,
   customerCommercial: customerCommercialRouter,
   invoicing: invoicingRouter,
+  // v23.32 — Billing, Invoicing & AR: the billing workspace, billing invoices and receivables (0247).
+  billing: billingRouter,
   geo: geoRouter,
   closeout: closeoutRouter,
   // 0245 — client services: tracking links, releases, open-ticket billing (roles) …
   clientServices: clientServicesRouter,
   // … and the one-time link gate (server/trackingRouter.ts): its own gate, never roles, never portal identities.
   tracking: trackingRouter,
-  // Integration Checkpoint 2 (0247) — the client → site → tank/source profile: facts kept apart by who said them, verified by a second person.
+  // Integration Checkpoint 2 (0250) — the client → site → tank/source profile: facts kept apart by who said them, verified by a second person.
   sourceProfile: sourceProfileRouter,
   // SA1 — Sign & Attest: the signing foundation (docs/sign-attest/SA1_OWNER_RULING.md).
   attest: attestRouter,

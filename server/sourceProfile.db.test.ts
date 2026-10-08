@@ -1,7 +1,7 @@
 /**
  * Integration Checkpoint 2 — the client → site → tank/source profile, through the database.
  *
- * What is proven here, against the real procedures and the real 0247/0248 DDL:
+ * What is proven here, against the real procedures and the real 0250/0251 DDL:
  *   - a profile hangs off a customer account in the caller's books and one site, and another organization
  *     is refused everything with NOT FOUND;
  *   - client-supplied, machine-extracted and staff-recorded facts stay apart, and a machine reading is
@@ -100,7 +100,7 @@ const PROFILE_INSERT = "%insert into%sourceProfiles%";
 const gateSite = async (site: number) => { const gate = await held(); await gate.c.query("SELECT id FROM sourceProfiles WHERE locationIdentityId = ? FOR UPDATE", [site]); return gate; };
 
 describe("the vocabulary is the schema's", () => {
-  it("holds every shared list equal to the 0247 enum it names", () => {
+  it("holds every shared list equal to the 0250 enum it names", () => {
     expect(sourceProfiles.sourceKind.enumValues).toEqual([...SOURCE_KINDS]);
     expect(sourceProfileFacts.factKey.enumValues).toEqual([...FACT_KEYS]);
     expect(sourceProfileFacts.sourceKind.enumValues).toEqual([...FACT_SOURCE_KINDS]);
