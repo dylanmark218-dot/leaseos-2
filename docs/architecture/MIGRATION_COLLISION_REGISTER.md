@@ -619,3 +619,21 @@ own `0175` (`sessionFamilies`, B23.2) was touched.
 
 * **2026-10-04 (Client Services Portal merge)**: `0175_client_services_portal.sql` renumbered `0245` on
   merging `main` (`251f758`); `main`'s own `0175_session_families.sql` kept its number. Next free `0246`.
+
+## Claim: 0247 (Trust & Governance G2, 2026-10-08)
+
+| Number | Migration file | Branch | PR | Base (merge-base with main) | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|---|
+| 0247 | `0247_governance_receipts.sql` | `claude/leaseos-trust-governance-fx7v2x` | none | `d70ec1b` | open branch, no PR | none | keeps 0247 |
+
+`main` ends at `0245_client_services_portal.sql`. The scan of `main` and every remote branch on 2026-10-08
+found `0244` (`claude/document-control-g-disposal`), `0245` (`claude/relaxed-carson-qfcopf`,
+`claude/leaseos-billing-invoicing-ar`, `claude/leaseos-sign-attest-design-5993ar`) and `0246`
+(`claude/relaxed-carson-qfcopf`, `claude/leaseos-sign-attest-design-5993ar`) held, and nothing higher. The
+"next free `0246`" line above was stale by then: two branches had taken it. This takes `0247`, the first
+slot no branch holds. It creates one new table and two triggers on that table only, so its order relative
+to the `0244`–`0246` claimants does not matter.
+
+**Next free number for new work: `0248`** (re-check with the scan before committing).
+
+* **2026-10-08 (Trust & Governance G2)**: `0247_governance_receipts.sql` claimed; next free `0248`.

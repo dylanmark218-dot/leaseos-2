@@ -12083,3 +12083,39 @@ export const externalSourceEvents = mysqlTable("externalSourceEvents", {
   source: index("externalSourceEvents_source_idx").on(t.externalDataSourceId, t.id),
 }));
 export type ExternalSourceEventRow = typeof externalSourceEvents.$inferSelect;
+
+/**
+ * 0247 (G2) — one receipt per evaluation of the Trust & Governance kernel, written before the governed
+ * work runs. Append-only by trigger (UPDATE and DELETE both SIGNAL). Links to the permission row it
+ * followed rather than copying it.
+ */
+export const governanceReceipts = mysqlTable("governanceReceipts", {
+  id: int("id").autoincrement().primaryKey(),
+  receiptRef: varchar("receiptRef", { length: 64 }).notNull(),
+  authorizationDecisionId: int("authorizationDecisionId"),
+  orgRef: varchar("orgRef", { length: 64 }),
+  actorType: mysqlEnum("actorType", ["user", "external", "integration", "agent", "system"]).notNull(),
+  actorId: varchar("actorId", { length: 64 }).notNull(),
+  delegatedByUserId: int("delegatedByUserId"),
+  procedureName: varchar("procedureName", { length: 120 }).notNull(),
+  action: varchar("action", { length: 120 }).notNull(),
+  resourceType: varchar("resourceType", { length: 60 }),
+  resourceRef: varchar("resourceRef", { length: 120 }),
+  decision: mysqlEnum("decision", ["allow", "deny", "require_action", "require_review", "not_evaluated"]).notNull(),
+  policyId: varchar("policyId", { length: 120 }).notNull(),
+  policyVersion: varchar("policyVersion", { length: 40 }).notNull(),
+  ruleId: varchar("ruleId", { length: 160 }).notNull(),
+  authority: varchar("authority", { length: 40 }).notNull(),
+  reasonCode: varchar("reasonCode", { length: 64 }).notNull(),
+  rulesetVersion: varchar("rulesetVersion", { length: 20 }).notNull(),
+  ruleSetHash: varchar("ruleSetHash", { length: 64 }).notNull(),
+  traceJson: text("traceJson").notNull(),
+  evaluatedAt: timestamp("evaluatedAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  ref: uniqueIndex("governanceReceipts_ref_unique").on(t.receiptRef),
+  org: index("governanceReceipts_org_idx").on(t.orgRef, t.evaluatedAt),
+  authz: index("governanceReceipts_authz_idx").on(t.authorizationDecisionId),
+}));
+export type GovernanceReceiptRow = typeof governanceReceipts.$inferSelect;
+export type InsertGovernanceReceipt = typeof governanceReceipts.$inferInsert;

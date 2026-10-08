@@ -919,3 +919,39 @@ Wire the kernel through one procedure, write receipts, and give the client codes
 `authorizationDecisions`; a `governedProcedure` builder in `trpc.ts`; the reason code carried on the
 tRPC error and rendered by the client; one pilot procedure. The `governance/*` entries leave
 `DECLARED_UNWIRED` in the same change.
+
+---
+
+## 20. Owner decisions D2 and D3, and checkpoint G2 (2026-10-08)
+
+**D2.** LeaseOS platform terms rank above client contracts: the platform terms are the floor, a client
+contract may be stricter and can never relax them. The privacy commitments rank with the terms (owner
+confirmed the interpretation). `PRECEDENCE` in `server/_core/governance/decision.ts`; pinned by
+`governanceConformance.test.ts`. `carrier_safety_policy` kept its place.
+
+**D3.** All ten rules stay mandatory. A legitimate exception is a named exemption with a written reason
+and a two-way test (the `NOT_HUMAN_ACTS` pattern), never a loosened rule.
+
+Rule set **1.1.0**: precedence joined the hashed manifest, and main's addition of `fleet.holdRelease` to
+`NEVER_AUTONOMOUS` moved the hash. The 1.0.0 pin is kept as history.
+
+**G2 — wired to exactly one procedure: `fieldRoute.assistant.draft`** (permission `assistant.use`).
+
+| Piece | Where |
+|---|---|
+| Wiring point | `server/routers.ts`, `assistant.draft`: after the unit and target scope guards, before the replay check and the model call |
+| Evaluate, record, refuse | `server/governanceService.ts` (`governAndRecord`, `assistantDraftCall`, `receiptRowFor`) |
+| Receipt store | `governanceReceipts`, migration `0247_governance_receipts.sql`; UPDATE and DELETE refused by trigger |
+| Link to the permission row | `enforceDomainPermission` returns its `authorizationDecisions` id; `roleProcedure` carries it as `ctx.authorization` |
+| Refusal on the wire | `server/_core/governance/refusal.ts` (`GovernanceRefusal`, `governanceErrorData`); the tRPC `errorFormatter` adds `data.governance = { reasonCode, decision, receiptRef }` to governance refusals only |
+| Client | `client/src/lib/governanceReason.ts`: catalog entry for a well-formed refusal, null for anything else |
+
+Behaviour, stated plainly: under the ten rules every draft evaluation is **allow** today (the actor is the
+person, the scope guard already refused foreign records, no policy documents exist). What changed is that
+each evaluation writes a receipt before the model is called, and a receipt that cannot be written refuses
+the draft (owner decision: no silent gaps). The only kernel refusal reachable on this path is a missing
+permission record, which is fail-closed.
+
+Not changed: no procedure added or removed, no permission added, the ten rules' semantics, every other
+error's shape (pinned against tRPC's default formatter over HTTP in `server/governanceFormatter.test.ts`).
+`governance/adapters` stays declared unwired; the draft path does not need it.

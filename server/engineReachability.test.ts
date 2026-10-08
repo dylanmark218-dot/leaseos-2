@@ -48,13 +48,10 @@ const DECLARED_UNWIRED: Record<string, string> = {
   "ai/llm/mockProvider": "deterministic fixtures; the only provider the test suite constructs, which is what keeps CI off the network",
   "ai/llm/openAiCompatibleProvider": "llama.cpp / Ollama / vLLM over chat-completions. Unwired: nothing may call a model until the spine is wired",
   "ai/prompts/index": "versioned prompt loader and the run fingerprint (model, prompt version, prompt hash, input hash)",
-  // G1 Trust & Governance kernel (docs/governance/TRUST_GOVERNANCE_SURVEY.md §18): pure, and unreached on
-  // purpose. It is wired at G2 through a governed procedure builder; until then nothing in production
-  // asks it anything, so it changes no behaviour. Pinned by server/governanceConformance.test.ts.
-  "governance/decision": "the governance decision contract — PolicyAuthority extends complianceFinding.AuthorityClass. Unwired until G2",
-  "governance/rules": "the LeaseOS mandatory rules (tenant, permission, signatures, safeguards, record integrity, acceptance). Unwired until G2",
-  "governance/evaluate": "evaluate(): one decision per request, worst outcome first, with the trace and the rule-set hash. Unwired until G2",
-  "governance/adapters": "translation from authorize(), DispatchBlocker and the action gateway, and onto the inter-engine contract. Unwired until G2",
+  // G2 wired the governance kernel into fieldRoute.assistant.draft; decision, rules, evaluate and refusal are
+  // reached. The adapters are not: the draft path passes the permission gate's own record and needs no
+  // translation from DispatchBlocker or the action gateway. They are reached when a governed path reads one.
+  "governance/adapters": "translation from authorize(), DispatchBlocker and the action gateway, and onto the inter-engine contract. Reached when a governed path reads one of those (not the draft path)",
   "ai/extraction/contract": "ExtractedField — value, status, evidenceQuote, evidenceRef. A wire contract, not a second stored shape",
   "ai/extraction/formSchema": "FORMS -> zod -> JSON Schema. Derived twice from one source so no hand-written parallel schema exists",
   "ai/extraction/runExtraction": "perimeter -> fence -> prompt -> provider -> parse -> scan -> validate. Calls a model, so it stays unwired under the moratorium",
@@ -381,18 +378,13 @@ describe("every engine is reached, or says why not", () => {
       // pretending a script is a router.
       "knowledge/extraction",
       "knowledge/repository",
-      // The G1 governance kernel's internal cluster: evaluate imports rules and decision,
-      // adapters imports decision. They leave this list together at G2, when a governed
-      // procedure builder imports evaluate and the whole kernel is reached from a router.
-      "governance/decision",
-      "governance/rules",
     ].sort());
   });
 
   it("keeps the count visible, so the gap cannot grow quietly", () => {
     const unwired = engines.filter(m => !isReached(m));
     // Moving this number is a deliberate act either way.
-    expect(unwired).toHaveLength(82);   // G1 governance kernel: +4 — governance/{decision,rules,evaluate,adapters}, declared above, wired at G2;   // Analytics Checkpoint B (merged): no change;   // ELD adds none: eld/{hosEngine,hosProjection,reasonCodes,dutyDay,dutyDayStore} are reached through eld.*;   // RI-P2 on current main: -1 osmLoadPlan, deleted once osmLoad enforced every rule it did (the three the v23.29 fold had dropped restored first);   // merge of main: measured on the merged tree; this branch: Marketplace reaches eventEmitter (0237) and complianceDocumentValidity (0240), both already reached on main;   // Intelligence Engine Checkpoint 2: +2 knowledge/extraction and knowledge/ingestion, declared above; operator-run from scripts/knowledge-ingest.ts   // Intelligence Engine Checkpoint 1: +4 knowledge/* (collectors, industryTaxonomy, provenance, sourceCatalogue), declared above; unwired until Checkpoint 2 calls the repository   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
+    expect(unwired).toHaveLength(79);   // G2: -3 — governance/{decision,rules,evaluate} reached (server/governanceService → evaluate; trpc.ts → governance/refusal) and left the declared list and the cluster; governance/adapters stays declared;   // G1 governance kernel: +4 (82);   // Analytics Checkpoint B (merged): no change;   // ELD adds none: eld/{hosEngine,hosProjection,reasonCodes,dutyDay,dutyDayStore} are reached through eld.*;   // RI-P2 on current main: -1 osmLoadPlan, deleted once osmLoad enforced every rule it did (the three the v23.29 fold had dropped restored first);   // merge of main: measured on the merged tree; this branch: Marketplace reaches eventEmitter (0237) and complianceDocumentValidity (0240), both already reached on main;   // Intelligence Engine Checkpoint 2: +2 knowledge/extraction and knowledge/ingestion, declared above; operator-run from scripts/knowledge-ingest.ts   // Intelligence Engine Checkpoint 1: +4 knowledge/* (collectors, industryTaxonomy, provenance, sourceCatalogue), declared above; unwired until Checkpoint 2 calls the repository   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
     expect(engines.length).toBeGreaterThan(130);
   });
 });

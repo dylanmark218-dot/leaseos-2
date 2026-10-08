@@ -2,6 +2,7 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from "@shared/const";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
+import { governanceErrorData } from "./governance/refusal";
 
 /**
  * Procedure metadata. `moneyScoped` marks a procedure whose handler receives the caller's money
@@ -17,6 +18,15 @@ export type ProcedureMeta = { moneyScoped?: true; platformGoverned?: "global_tar
 
 const t = initTRPC.context<TrpcContext>().meta<ProcedureMeta>().create({
   transformer: superjson,
+  /**
+   * G2 — a governance refusal carries its reason code, decision and receipt to the client as
+   * `data.governance`. Every other error is returned exactly as before: the default shape, untouched.
+   * `server/governanceFormatter.test.ts` pins both halves.
+   */
+  errorFormatter({ shape, error }) {
+    const governance = governanceErrorData(error.cause);
+    return governance ? { ...shape, data: { ...shape.data, governance } } : shape;
+  },
 });
 
 export const router = t.router;
@@ -95,7 +105,7 @@ export function roleProcedure(procedureName: ProcedureName) {
 
   return t.procedure.use(
     t.middleware(async ({ ctx, next }) => {
-      const { roles, organization } = await enforceDomainPermission(procedureName, permission, ctx.user?.id ?? null);
+      const { roles, organization, authorization } = await enforceDomainPermission(procedureName, permission, ctx.user?.id ?? null);
 
       // v23.26 — an unresolved organization is a question, not a crash.
       //
@@ -117,6 +127,7 @@ export function roleProcedure(procedureName: ProcedureName) {
             // would otherwise resolve it a second time and could resolve it
             // differently.
             organization,
+            authorization,
           },
         });
       } catch (error) {
@@ -231,7 +242,14 @@ export function sessionProcedure(procedureName: SessionProcedureName) {
  * denials included (#61 F1.3 shares it with `platformOrOrganizationProcedure`). Returns the effective
  * roles and the organization decided in; throws UNAUTHORIZED / FORBIDDEN otherwise.
  */
-async function enforceDomainPermission(procedureName: ProcedureName, permission: Permission, userId: number | null): Promise<{ roles: string[]; organization: string | null }> {
+/**
+ * G2 — what the permission layer decided for this call, carried on the context so a governed handler can
+ * link its governance receipt to the `authorizationDecisions` row instead of copying it. Additive: no
+ * existing handler reads it.
+ */
+export type PermissionRecord = { permission: Permission; outcome: "allowed"; auditId: number | null };
+
+async function enforceDomainPermission(procedureName: ProcedureName, permission: Permission, userId: number | null): Promise<{ roles: string[]; organization: string | null; authorization: PermissionRecord }> {
   // B23.1 — the decision is made IN an organization, or it is not made.
   //
   // The gate resolves which company this request is acting for and loads
@@ -314,7 +332,7 @@ async function enforceDomainPermission(procedureName: ProcedureName, permission:
     });
   }
 
-  return { roles: decision.effectiveRoles, organization };
+  return { roles: decision.effectiveRoles, organization, authorization: { permission, outcome: "allowed", auditId: auditId ?? null } };
 }
 
 /* ==================================================================

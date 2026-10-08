@@ -162,6 +162,7 @@ import { trackingRouter } from "./trackingRouter";
 import { insuranceRouter } from "./insuranceRouter";
 import { eldRouter } from "./eldRouter";
 import { publicProcedure, roleProcedure, router } from "./_core/trpc";
+import { assistantDraftCall, governAndRecord } from "./governanceService";
 import { storagePut } from "./storage";
 import {
   createEvidenceRecord,
@@ -892,6 +893,12 @@ export const appRouter = router({
           if (!(await assistantTargetsInScope(input, await scopeFor(ctx.user.id)))) {
             throw new TRPCError({ code: "NOT_FOUND", message: "Record not found" });
           }
+          // G2 — the Trust & Governance kernel, wired here and nowhere else yet. Evaluated after the
+          // scope guards and before the replay check and the model, so every evaluation has a receipt
+          // and nothing is drafted unrecorded: a receipt that cannot be written refuses the draft.
+          await governAndRecord(assistantDraftCall({
+            userId: ctx.user.id, organization: ctx.organization, authorization: ctx.authorization, now: new Date(),
+          }));
           if (input.idempotencyKey) {
             const existing = await getAssistantProposal(input.idempotencyKey);
             if (existing) {
