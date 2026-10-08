@@ -14,6 +14,7 @@ import {
   SECRETARY_TOOLS,
   StepBudgetExhausted,
   ToolNotAllowed,
+  agentMayNotCall,
   idempotencyKeyFor,
   resolveTool,
   spendStep,
@@ -60,6 +61,7 @@ describe("every tool names a procedure that exists", () => {
       "propose.dutyEvent",
       "propose.workOrder",
       "propose.billingLine",
+      "propose.sourceProfileFact",
     ]);
     for (const missing of PROPOSE_TOOLS_NOT_POSSIBLE_YET) {
       expect(Object.keys(FORMS)).not.toContain(missing.tool.replace("propose.", ""));
@@ -295,5 +297,16 @@ describe("the caller is the driver", () => {
         createCaller: () => ({ loads: { list: async () => ({}) } }),
       })
     ).rejects.toBeInstanceOf(StepBudgetExhausted);
+  });
+});
+
+describe("CP1.5 — no agent tool can return anything to service", () => {
+  it("refuses, by permission, every procedure that releases a hold or returns a unit to service", () => {
+    for (const procedure of ["fleet.holdRelease", "records.maintenance.recordRelease", "records.maintenance.resolveDefect", "records.maintenance.revokeRelease", "enforcement.orderRelease", "maintenance.returnToService", "maintenance.defectTriage"]) {
+      expect(agentMayNotCall(procedure), procedure).toMatch(/never performed by an agent|a person's act/);
+    }
+  });
+  it("leaves every tool the Secretary has reachable — reading and proposing are not releasing", () => {
+    for (const tool of SECRETARY_TOOLS) expect(agentMayNotCall(tool.procedure), tool.key).toBeNull();
   });
 });

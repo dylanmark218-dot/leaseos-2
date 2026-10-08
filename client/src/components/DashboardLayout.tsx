@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/sidebar";
 import { startLogin } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
-import {
+import { Building2,
   Activity,
   BriefcaseBusiness,
   Camera,
@@ -41,6 +41,8 @@ import {
   Factory,
   Timer,
   GraduationCap,
+  Store,
+  Cylinder,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -58,10 +60,15 @@ const menuItems = [
   { icon: FileCheck2, label: "Compliance engine", path: "/compliance-engine" },
   { icon: CloudOff, label: "Offline vault", path: "/offline-vault" },
   { icon: DollarSign, label: "Billing & unit safety", path: "/billing-safety" },
+  { icon: Building2, label: "Customers", path: "/customers" },
+  { icon: Cylinder, label: "Source profiles", path: "/source-profiles" },
+  { icon: DollarSign, label: "Billing", path: "/billing" },
+  { icon: DollarSign, label: "Receivables", path: "/receivables" },
   { icon: Navigation, label: "Route safety", path: "/route-safety" },
   { icon: Factory, label: "Disposal directory", path: "/disposal-directory" },
   { icon: Timer, label: "Trip operations", path: "/trip-operations" },
   { icon: GraduationCap, label: "Training Academy", path: "/training-academy" },
+  { icon: Store, label: "Marketplace", path: "/marketplace" },
 ];
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";

@@ -156,6 +156,19 @@ describe("exceptions are derived from state, never stored", () => {
     expect(xs.find(x => x.key === "conflict:1")!.severity).toBe("high");
   });
 
+  it("raises an Integration Hub dead letter, a failing critical connector, and a pending conflict — none of them silently", () => {
+    const xs = deriveExceptions({ ...empty(), integrationHub: {
+      deadLetters: [{ deadLetterRef: "DL-1", kind: "outbound_delivery", eventType: "ticket.received", reason: "dead_exhausted", deadLetteredAt: days(-1), connectorName: "ERP webhook" }],
+      connectors: [{ connectorRef: "CONN-1", name: "ERP webhook", healthState: "authentication_required", lastError: "authentication_or_configuration", critical: true, since: days(-2) }],
+      conflicts: [{ conflictRef: "CFL-1", entityType: "integration_observation", entityRef: "T-9", detectedAt: days(0) }],
+    } });
+    expect(xs.map(x => x.key).sort()).toEqual(["integration-conflict:CFL-1", "integration-connector:CONN-1", "integration-dl:DL-1"]);
+    expect(xs.every(x => x.category === "integration")).toBe(true);
+    expect(xs.find(x => x.key === "integration-dl:DL-1")!.severity).toBe("high");
+    expect(xs.find(x => x.key === "integration-connector:CONN-1")!.severity).toBe("high"); // critical + authentication_required
+    expect(xs.find(x => x.key === "integration-conflict:CFL-1")!.severity).toBe("medium");
+  });
+
   it("dedupes by key and sorts critical → high → medium → low, then by due date", () => {
     const xs = deriveExceptions({ ...empty(),
       purchaseRequests: [{ id: 1, authorizationRef: "PA", estimatedAmount: 1, emergency: false, requestedAt: days(0), expiresAt: days(3), status: "requested" }],
@@ -237,7 +250,7 @@ describe("inbox and my day are self-scoped", () => {
 const URL = process.env.DATABASE_URL;
 const d = URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let userSeq = 260000 + Math.floor(Math.random() * 50000);
+let userSeq = 400_000_000 + Math.floor(Math.random() * 50000);
 const nextUser = () => userSeq++;
 const key = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
 beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, connectionLimit: 6 }); });
@@ -256,7 +269,10 @@ d("one company's morning, through the five surfaces", () => {
     await pool.execute("INSERT INTO maintenanceDefects (unitId, title, severity, status, reportedAt, reportedBy) VALUES (?, 'Steer tire failure', 'critical', 'open', NOW(), ?)", [unitId, driver]);
     const [ven] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (name, category) VALUES (?, 'tires')", [key("ABC Tire").slice(0, 60)]);
     const billRef = key("BILL").slice(0, 40);
-    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, vendorInvoiceNumber, invoiceDate, receivedAt, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?, 1, ?, ?, NOW(), NOW(), 205000, 10250, 215250, 'mismatch', 'mismatch')", [billRef, Number(ven.insertId), key("INV").slice(0, 40)]);
+    // P0-A3: search is scoped to the caller's books. This company's people hold no membership, so they are the
+    // historical single tenant and see the books that carry no organization — the bill goes into one of those.
+    const [book] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction) VALUES (?, 'Surfaces fixture books', 'corporation', 'CA-AB')", [key("FE").slice(0, 40)]);
+    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, vendorInvoiceNumber, invoiceDate, receivedAt, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?, ?, ?, ?, NOW(), NOW(), 205000, 10250, 215250, 'mismatch', 'mismatch')", [billRef, Number(book.insertId), Number(ven.insertId), key("INV").slice(0, 40)]);
     const [op] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (userId, name) VALUES (?, 'J. Smith')", [driver]);
     await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('operator', ?, 'tdg_certificate', 'TDG', NOW(), DATE_ADD(NOW(), INTERVAL 10 DAY), 'verified')", [Number(op.insertId)]);
     const proposalId = key("PROP");

@@ -5,13 +5,13 @@ Every field below was checked against the publisher and is now seeded into
 `externalDataSources` by `seedExternalDataSources()`. This document describes
 what the runtime enforces; it is not the enforcement itself.
 
-## Ten verified, eighteen not
+## Ten verified, twenty not
 
 | | Count |
 |---|---|
 | Verified — usable per their licence | **10** |
-| Unverified — inspection only | **18** |
-| Total | **28** |
+| Unverified — inspection only | **20** |
+| Total | **30** |
 
 > **Correction.** The research summary stated "nine of eleven are clean" while
 > separately flagging three as unresolved. Eleven minus three is eight. Seeding
@@ -55,8 +55,10 @@ what the runtime enforces; it is not the enforcement itself.
 | `bc_resource_road_maps` | The province states these are planning tools and that the posted road sign takes precedence. |
 | `statcan_boundaries` | The provincial/territorial boundary file. Licence not reviewed here, so nothing imports from it — which is exactly why a coordinate still cannot establish a province. |
 | `crtc_coverage` | Modelled coverage layers published for regulatory purposes, not a guarantee of service at a position. |
+| `sk_petroleum_gis` | The facility directory's Saskatchewan Petroleum facilities layer (0143), registered in 0233 so the approved-source registry governs its importer. The licence is named (Standard Unrestricted Use Data Licence v2.0); commercial use, redistribution and attribution are recorded here only when a person clears it. The importer's own licence gate reads the facility licence register, where 0143 recorded the grant. |
+| `bcer_gis` | The BC Energy Regulator's facility-point and sump layers (0143). Same treatment: licence named (BCER Open Data Licence), not cleared here. |
 
-All ten carry `attributionText: null` deliberately, as a second barrier: a
+Every unverified source carries `attributionText: null` deliberately, as a second barrier: a
 source cannot reach operational use by editing `status` and the permission flags
 alone — somebody has to have actually recorded what the publisher requires shown.
 Test-pinned.
@@ -102,38 +104,18 @@ required attribution** rather than skipping it.
 
 ## Canadian road-information providers
 
-Read from each publisher's developer page on 2026-09-24. The adapters are in
-`server/_core/transport/`: the collector, fetcher and ingester they plug into
-already existed. **Needs a key** is about access. **Licence** is about what may
-be done with the answer. They are separate questions, and only the second one
-opens the gate.
+The per-province matrix is in
+[`docs/transport/CANADIAN_PROVIDER_MATRIX.md`](docs/transport/CANADIAN_PROVIDER_MATRIX.md): what
+each publisher offers, whether it needs a key, its licence, and LeaseOS's status. It covers every
+province and territory, including Nova Scotia, PEI, the Northwest Territories and Nunavut, which
+are surveyed there and not registered here. How a collected event reaches an approved route is in
+[`docs/transport/CANADIAN_PROVIDER_RUNTIME.md`](docs/transport/CANADIAN_PROVIDER_RUNTIME.md).
 
-| Province | Key | Needs a key | Licence | Gate | Adapter |
-|---|---|---|---|---|---|
-| Alberta | `ab511` | yes — `AB_511_API_KEY` | none published | **rights review** | 511 platform |
-| British Columbia | `drivebc_open511` | no | OGL – BC | open | Open511 |
-| Saskatchewan | `sk_highway_hotline` | — | none published | **no API** | none |
-| Manitoba | `mb511` | yes — `MB_511_API_KEY` | none published | **rights review** | 511 platform |
-| Ontario | `on511` | **yes** — `ON_511_API_KEY` | OGL – Ontario | open once the key is set | 511 platform |
-| Québec | `qc_mtmd_roadworks` | no | CC BY 4.0 | open | MTMD WFS |
-| New Brunswick | `nb511` | yes — `NB_511_API_KEY` | none published | **rights review** | 511 platform |
-| Newfoundland and Labrador | `nl511` | yes — `NL_511_API_KEY` | none published | **rights review** | 511 platform |
-| Yukon | `yt511` | yes — `YT_511_API_KEY` | none published | **rights review** | 511 platform |
-
-- **Ontario needs a key.** Its developer page says "Requires a developer key"
-  and "Ten calls every 60 seconds". Its Developer Resources page puts the data
-  under OGL – Ontario and names commercial vendors, which is why it clears
-  where Alberta does not. Ontario calls its 511 logo "mandatory", but OGL –
-  Ontario excludes logos from the grant, so no logo is shown until Ontario says
-  in writing where it may appear. The licence attribution line is shown instead.
-- **Six provinces, one platform.** AB, ON, MB, NB, YT and NL all document
-  `GET /api/v2/get/event` with the same fields, so they share one parser.
-- **DriveBC caps a page at 500.** It does not say when it has cut a listing
-  short, so a response that fills the page is refused rather than treated as
-  the whole listing. Treating it as whole would withdraw live events.
-- **Québec's roadworks carry clearances** ("Hauteur libre : 4,3 mètres"). These
-  are shown in the headline and typed as restrictions. They stay advisory.
-- Nova Scotia, PEI, the Northwest Territories and Nunavut have not been surveyed yet.
+This file stays the licence record per source key, and the tables above are the authority for each
+key's licence and verification. In short: `drivebc_open511`, `qc_mtmd_roadworks` and `on511` are
+cleared. Ontario still needs a developer key on the server. The other five 511s are blocked for
+rights, and Saskatchewan publishes no feed. Clearing a source is not the same as collecting from it:
+no feed is enabled in production.
 
 ## Software components — a separate registry
 
@@ -161,3 +143,7 @@ All eight are usable in a closed-source commercial product.
 No dataset has been imported. No PostGIS, Valhalla, Martin or MapLibre component
 has been deployed. This tranche made the verification machine-enforced; the
 import itself is P5 and remains gated on the reserved Spatial branch.
+
+No provincial road feed is collected in production either. The collection runtime is built and
+tested against a real database (`server/transportFeedRuntime.ts`), and nothing schedules it. Where
+the recurring tick runs is an owner decision, set out in `docs/transport/CANADIAN_PROVIDER_RUNTIME.md`.

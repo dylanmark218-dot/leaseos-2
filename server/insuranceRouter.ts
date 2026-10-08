@@ -8,55 +8,32 @@
  */
 
 import { TRPCError } from "@trpc/server";
+import { requireCallerUnits } from "./unitScope";
 import { z } from "zod";
 import { and, eq, inArray, isNull, or, gte } from "drizzle-orm";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
 import { requireOwnedEntity } from "./_core/entityScope";
-import { claimInScope, policyInScope, requireCoveredEntity, requireEvidence, requireIncidentReport, requireJob, requireRoadsideEventId, requireUnit, vendorBillIdInScope } from "./financeScope";
+import { claimInScope, policyInScope, requireCoveredEntity, requireEvidence, requireIncidentReport, requireJob, requireRoadsideEventId, vendorBillIdInScope } from "./financeScope";
 import { requireProvableOwnership } from "./ownershipDomain";
 import { getDb } from "./db";
 import {
   complianceDocuments, evidenceRelationships, incidentReports, insuranceCertificates, insuranceClaimCosts, insuranceClaimRecoveries,
   insuranceClaims, insuranceCoveredEntities, insurancePolicies, insurancePolicyCoverages, insuranceProviders, insuranceRequirements,
 } from "../drizzle/schema";
+import { policiesForFinancialEntity } from "./_core/insuranceCoverage";
 import {
   assessCoverage, certificatesAffectedByRenewal, claimFinancials, dispatchInsuranceGate, matchCustomerRequirements,
-  renewalCalendar, roadsideInsuranceItems, INSURANCE_PROOF_DOC_TYPES, proofFromDocuments, type PolicyRecord,
+  renewalCalendar, roadsideInsuranceItems, type PolicyRecord,
 } from "./_core/insuranceRisk";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 const ENTITY = z.enum(["unit", "trailer", "equipment", "operator", "branch", "facility", "company"]);
 
-/** Every policy covering an entity (or the whole company), as the engine sees it. */
+/** 0240 — the loader lives in _core/insuranceCoverage.ts so the marketplace reads cover through the same code. */
 async function policiesFor(financialEntityId: number, entity: { type: string; id: number } | null, now: Date): Promise<PolicyRecord[]> {
   const db = await getDb();
   if (!db) return [];
-  const rows = await db.select().from(insurancePolicies).where(eq(insurancePolicies.financialEntityId, financialEntityId));
-  const out: PolicyRecord[] = [];
-  // SPINE item 2: every proof row the entity owns, judged canonically. This used to take the
-  // first `insurance_proof` row the database returned — any row, in any state — and ignored
-  // `insurance_card`, which dispatch accepts. Both paths now read the same types the same way.
-  const proof = entity
-    ? proofFromDocuments(await db.select().from(complianceDocuments).where(and(eq(complianceDocuments.ownerType, entity.type as never), eq(complianceDocuments.ownerId, entity.id), inArray(complianceDocuments.docType, [...INSURANCE_PROOF_DOC_TYPES]))), now)
-    : null;
-  for (const p of rows) {
-    if (entity) {
-      const covered = await db.select({ id: insuranceCoveredEntities.id }).from(insuranceCoveredEntities).where(and(
-        eq(insuranceCoveredEntities.insurancePolicyId, p.id),
-        or(and(eq(insuranceCoveredEntities.entityType, entity.type as never), eq(insuranceCoveredEntities.entityId, entity.id)), eq(insuranceCoveredEntities.entityType, "company")),
-        or(isNull(insuranceCoveredEntities.coveredUntil), gte(insuranceCoveredEntities.coveredUntil, now)),
-      )).limit(1);
-      if (!covered[0]) continue;
-    }
-    const coverages = await db.select().from(insurancePolicyCoverages).where(eq(insurancePolicyCoverages.insurancePolicyId, p.id));
-    out.push({
-      policyRef: p.policyRef, policyType: p.policyType, effectiveAt: p.effectiveAt, expiresAt: p.expiresAt, status: p.status,
-      coverageVerificationStatus: p.coverageVerificationStatus,
-      coverages: coverages.map(c => ({ coverageType: c.coverageType, limitAmount: c.limitAmount, additionalInsuredEndorsement: c.additionalInsuredEndorsement })),
-      document: proof,
-    });
-  }
-  return out;
+  return policiesForFinancialEntity(db, financialEntityId, entity, now);
 }
 
 export const insuranceRouter = router({
@@ -204,12 +181,12 @@ export const insuranceRouter = router({
       claimType: z.enum(["collision","cargo","property","equipment","environmental","theft","glass","liability","other"]), estimatedLoss: z.number().nonnegative().nullable().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      await requireCallerUnits(ctx.user.id, { unitId: input.unitId });   // CP1.5
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       const p = await policyInScope(db, ctx.money, input.policyRef);
       await requireIncidentReport(db, ctx.money, input.incidentReportId);
       await requireRoadsideEventId(db, ctx.money, input.roadsideEventId);
-      await requireUnit(ctx.money, input.unitId);
       await requireJob(ctx.money, input.jobId);
       if (input.lossOccurredAt < p.effectiveAt || input.lossOccurredAt > p.expiresAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Loss date falls outside the policy period" });
       let statementPreserved: boolean | null = null;

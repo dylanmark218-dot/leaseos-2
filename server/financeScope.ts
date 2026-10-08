@@ -21,11 +21,12 @@
  *   - audit package → its subject, resolved the same way as when it was prepared.
  */
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray, isNull, notInArray, or, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
-import { auditPackages, bankAccounts, incidentReports, insuranceClaims, insurancePolicies, bankStatements, capitalAssets, ccaSchedules, customerAccounts, customerCredits, disputeCases, externalIdentities, fuelAccounts, fuelStatements, fuelTransactions, gstReturns, iftaReturns, invoices, jurisdictionDistanceRecords, bulkFuelTanks, loads, organizationMemberships, portalSubmissions, purchaseAuthorizations, roadsideServiceEvents, safetyEvents, units, vendorBills, vendors, writeOffRequests } from "../drizzle/schema";
-import { bookOrgWhere, notFound, ownsBookOrg, ownsEntity, requireOwnedEntity, type FinanceScope } from "./_core/entityScope";
+import { auditPackages, bankAccounts, changeOrders, clientAdjustments, customerContractTerms, fieldTicketRevisions, fieldTickets, incidentReports, insuranceClaims, insurancePolicies, bankStatements, capitalAssets, ccaSchedules, customerAccounts, customerCredits, disputeCases, externalIdentities, fuelAccounts, fuelStatements, fuelTransactions, gstReturns, iftaReturns, invoices, jurisdictionDistanceRecords, bulkFuelTanks, loads, organizationMemberships, portalSubmissions, projectBudgets, purchaseAuthorizations, quotes, rfis, roadsideServiceEvents, safetyEvents, units, vendorBills, vendors, writeOffRequests } from "../drizzle/schema";
+import { bookOrgWhere, notFound, ownedEntityWhere, ownsBookOrg, ownsEntity, requireOwnedEntity, type FinanceScope } from "./_core/entityScope";
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
+import { requireUnitInScope, type UnitArgument } from "./unitScope";
 import { requireProvableOwnership } from "./ownershipDomain";
 import { evidenceInScope, fieldTicketInScope, getDb, incidentInScope, jobInScope, jobScopeSubquery, operatorInScope, ownershipScopeWhere, tripInScope, unitInScope, userInScope } from "./db";
 
@@ -42,14 +43,27 @@ function owned<T>(row: T | undefined, entityOf: (r: T) => number | null | undefi
 export { requireOwnedEntity };
 
 // ── AR ────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * 0247 — invoice and credit numbers are unique per ORGANIZATION (each mints its own series), so a number is looked
+ * up among the caller's books, never globally: another organization's INV-2026-000001 is not found, and a number
+ * that names two records in the caller's own books (only possible for pre-0247 data) is refused, not guessed.
+ */
+async function oneInBooks<T extends { financialEntityId: number | null }>(rows: T[], fs: FinanceScope, what: string): Promise<T> {
+  const mine = rows.filter(r => ownsEntity(fs, r.financialEntityId));
+  if (mine.length === 0) throw missing(what);
+  if (mine.length > 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `${what}: the number names more than one record in your books` });
+  return mine[0]!;
+}
 export async function invoiceInScope(db: Db, fs: FinanceScope, invoiceNumber: string, what = "Invoice") {
-  return owned((await db.select().from(invoices).where(eq(invoices.invoiceNumber, invoiceNumber)).limit(1))[0], r => r.financialEntityId, fs, what);
+  if (!fs.entityIds.length) throw missing(what);
+  return oneInBooks(await db.select().from(invoices).where(and(eq(invoices.invoiceNumber, invoiceNumber), inArray(invoices.financialEntityId, fs.entityIds))).limit(2), fs, what);
 }
 export async function invoiceByIdInScope(db: Db, fs: FinanceScope, invoiceId: number, what = "Invoice") {
   return owned((await db.select().from(invoices).where(eq(invoices.id, invoiceId)).limit(1))[0], r => r.financialEntityId, fs, what);
 }
 export async function customerCreditInScope(db: Db, fs: FinanceScope, creditRef: string) {
-  return owned((await db.select().from(customerCredits).where(eq(customerCredits.creditRef, creditRef)).limit(1))[0], r => r.financialEntityId, fs, "Credit");
+  if (!fs.entityIds.length) throw missing("Credit");
+  return oneInBooks(await db.select().from(customerCredits).where(and(eq(customerCredits.creditRef, creditRef), inArray(customerCredits.financialEntityId, fs.entityIds))).limit(2), fs, "Credit");
 }
 export async function writeOffInScope(db: Db, fs: FinanceScope, requestRef: string) {
   const w = (await db.select().from(writeOffRequests).where(eq(writeOffRequests.requestRef, requestRef)).limit(1))[0];
@@ -65,10 +79,73 @@ export async function disputeCaseInScope(db: Db, fs: FinanceScope, caseNumber: s
   const c = (await db.select().from(disputeCases).where(eq(disputeCases.caseNumber, caseNumber)).limit(1))[0];
   if (!c) throw notFound("Dispute case");
   // A case that names no invoice has no book to prove; it is nobody's through this path.
-  if (!c.invoiceNumber) throw notFound("Dispute case");
-  const inv = (await db.select({ financialEntityId: invoices.financialEntityId }).from(invoices).where(eq(invoices.invoiceNumber, c.invoiceNumber)).limit(1))[0];
-  if (!inv || !ownsEntity(fs, inv.financialEntityId)) throw notFound("Dispute case");
+  // 0247 — a case names its invoice by id and carries its book; an older case is proved through its number, in the caller's books.
+  if (c.financialEntityId != null || c.invoiceId != null) {
+    const inv = c.invoiceId != null ? (await db.select({ financialEntityId: invoices.financialEntityId }).from(invoices).where(eq(invoices.id, c.invoiceId)).limit(1))[0] : undefined;
+    if (!ownsEntity(fs, c.financialEntityId ?? inv?.financialEntityId)) throw notFound("Dispute case");
+    return c;
+  }
+  if (!c.invoiceNumber || !fs.entityIds.length) throw notFound("Dispute case");
+  const inv = (await db.select({ financialEntityId: invoices.financialEntityId }).from(invoices).where(and(eq(invoices.invoiceNumber, c.invoiceNumber), inArray(invoices.financialEntityId, fs.entityIds))).limit(1))[0];
+  if (!inv) throw notFound("Dispute case");
   return c;
+}
+
+// ── Projects and site closeout (P0-A3) ───────────────────────────────────────────────────────────
+/**
+ * The chain, read from the schema: a quote carries its book (`quotes.financialEntityId`); a budget,
+ * change order, RFI, contract terms and client adjustment carry the customer account
+ * (`customerAccountId`), and the account carries the book (`customerAccounts.financialEntityId`).
+ * `jobId` on any of them is a reference to an operational record, never ownership;
+ * `customerAccounts.orgRef` is the CLIENT organization a person linked (0136), never ownership.
+ * A field-ticket revision is its ticket's, and a ticket is its job's (P4.1, `fieldTicketInScope`).
+ */
+/** Subquery of the customer accounts whose book the caller owns. */
+export function ownedAccountIds(db: Db, fs: FinanceScope) {
+  return db.select({ id: customerAccounts.id }).from(customerAccounts).where(ownedEntityWhere(customerAccounts.financialEntityId, fs));
+}
+/** WHERE clause: rows keyed to a customer account whose book the caller owns. No books means no rows. */
+export function ownedAccountWhere(db: Db, customerAccountIdColumn: MySqlColumn, fs: FinanceScope): SQL {
+  return fs.entityIds.length ? inArray(customerAccountIdColumn, ownedAccountIds(db, fs)) : sql`false`;
+}
+async function accountBook(db: Db, customerAccountId: number): Promise<number | null> {
+  return (await db.select({ financialEntityId: customerAccounts.financialEntityId }).from(customerAccounts).where(eq(customerAccounts.id, customerAccountId)).limit(1))[0]?.financialEntityId ?? null;
+}
+/** A row keyed to a customer account: the account's book must be the caller's; otherwise the words a missing row gets. */
+async function ownedThroughAccount<T extends { customerAccountId: number }>(db: Db, row: T | undefined, fs: FinanceScope, what: string): Promise<T> {
+  if (!row || !ownsEntity(fs, await accountBook(db, row.customerAccountId))) throw missing(what);
+  return row;
+}
+export async function quoteInScope(db: Db, fs: FinanceScope, quoteRef: string) {
+  return owned((await db.select().from(quotes).where(eq(quotes.quoteRef, quoteRef)).limit(1))[0], r => r.financialEntityId, fs, "Quote not found");
+}
+export async function projectBudgetInScope(db: Db, fs: FinanceScope, budgetRef: string) {
+  return ownedThroughAccount(db, (await db.select().from(projectBudgets).where(eq(projectBudgets.budgetRef, budgetRef)).limit(1))[0], fs, "Budget not found");
+}
+export async function changeOrderInScope(db: Db, fs: FinanceScope, changeOrderRef: string) {
+  return ownedThroughAccount(db, (await db.select().from(changeOrders).where(eq(changeOrders.changeOrderRef, changeOrderRef)).limit(1))[0], fs, "Change order not found");
+}
+export async function rfiInScope(db: Db, fs: FinanceScope, rfiRef: string) {
+  return ownedThroughAccount(db, (await db.select().from(rfis).where(eq(rfis.rfiRef, rfiRef)).limit(1))[0], fs, "RFI not found");
+}
+export async function contractTermsInScope(db: Db, fs: FinanceScope, termsRef: string) {
+  return ownedThroughAccount(db, (await db.select().from(customerContractTerms).where(eq(customerContractTerms.termsRef, termsRef)).limit(1))[0], fs, "Terms not found");
+}
+export async function clientAdjustmentInScope(db: Db, fs: FinanceScope, adjustmentRef: string) {
+  return ownedThroughAccount(db, (await db.select().from(clientAdjustments).where(eq(clientAdjustments.adjustmentRef, adjustmentRef)).limit(1))[0], fs, "Adjustment not found");
+}
+/** A field ticket named by number, through its job (else its unit, else the single tenant): the closeout router's own wording. */
+export async function requireTicket(fs: FinanceScope, ticketNumber: string) {
+  const t = await fieldTicketInScope(ticketNumber, fs);
+  if (!t) throw new TRPCError({ code: "NOT_FOUND", message: `Ticket ${ticketNumber} not found` });
+  return t;
+}
+/** A ticket revision (a signed document) is its ticket's. */
+export async function ticketRevisionInScope(db: Db, fs: FinanceScope, documentRef: string) {
+  const rev = (await db.select().from(fieldTicketRevisions).where(eq(fieldTicketRevisions.documentRef, documentRef)).limit(1))[0];
+  const t = rev ? (await db.select({ ticketNumber: fieldTickets.ticketNumber }).from(fieldTickets).where(eq(fieldTickets.id, rev.fieldTicketId)).limit(1))[0] : undefined;
+  if (!rev || !t || !(await fieldTicketInScope(t.ticketNumber, fs))) throw new TRPCError({ code: "NOT_FOUND", message: "Revision not found" });
+  return { rev, ticketNumber: t.ticketNumber };
 }
 
 // ── Bank ──────────────────────────────────────────────────────────────────────────────────────────
@@ -108,8 +185,9 @@ export async function roadsideEventInScope(db: Db, fs: FinanceScope, eventRef: s
 }
 
 // ── Operational references a finance record may name ─────────────────────────────────────────────
-export async function requireUnit(fs: FinanceScope, unitId: number | null | undefined) {
-  if (unitId != null && !(await unitInScope(unitId, fs))) throw notFound("Unit");
+/** CP1.5 — the one unit refusal (`server/unitScope.ts`): "Unit <id> not found", another organization's or missing alike. */
+export async function requireUnit(fs: FinanceScope, unitId: number | null | undefined, label: UnitArgument = "Unit") {
+  await requireUnitInScope(unitId, fs, label);
 }
 export async function requireJob(fs: FinanceScope, jobId: number | null | undefined) {
   if (jobId != null && !(await jobInScope(jobId, fs))) throw notFound("Job");

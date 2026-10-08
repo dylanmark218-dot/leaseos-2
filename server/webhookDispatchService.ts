@@ -52,9 +52,10 @@ import { domainEventOutbox, webhookDeliveries, webhookSubscriptions } from "../d
 import { deliveryOutcome, signPayload, subscribed } from "./_core/integrationGateway";
 import { mfaKey } from "./_core/externalIdentityPolicy";
 import { resolveWebhookSigningSecret } from "./webhookSecretService";
-import { environmentSecretKeys } from "./_core/secretKeys";
+import { secretKeyProvider } from "./_core/secretKeys";
 import { ENV } from "./_core/env";
 import { affectedRows } from "./_core/enforcementCommit";
+import { egressPost } from "./_core/egressHttp";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
@@ -75,7 +76,28 @@ export const WEBHOOK_ATTEMPT_TIMEOUT_MS = 10_000;
 export const WEBHOOK_CLAIM_LEASE_MS = 5 * 60_000;
 
 export type Poster = (url: string, body: string, headers: Record<string, string>) => Promise<{ status: number } | { error: string }>;
-const defaultPoster: Poster = async (url, body, headers) => { try { const r = await fetch(url, { method: "POST", body, headers, signal: AbortSignal.timeout(WEBHOOK_ATTEMPT_TIMEOUT_MS) }); return { status: r.status }; } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; } };
+/**
+ * Through the egress guard, not `fetch`.
+ *
+ * The destination is typed by a tenant administrator and `integration.webhookSubscribe`
+ * checked only that it began with `https://`. A bare `fetch` therefore delivered wherever
+ * they pointed it — a loopback admin port, the database host, the cloud metadata endpoint at
+ * 169.254.169.254 — and the retry schedule delivered there six times over about fifteen
+ * hours. The permission decides who may subscribe; it says nothing about where the request
+ * goes, and only a check at connect time can, because the name is resolved again at send
+ * time, hours after it was stored.
+ *
+ * A refusal is returned as this attempt's `error`, so it is recorded and retried like any
+ * other delivery failure and stays visible in the attempt history rather than vanishing.
+ */
+const defaultPoster: Poster = async (url, body, headers) => {
+  try {
+    const r = await egressPost(url, { body, headers, timeoutMs: WEBHOOK_ATTEMPT_TIMEOUT_MS });
+    return { status: r.status };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+};
 let poster: Poster = defaultPoster;
 export function setWebhookPoster(p: Poster) { poster = p; }
 export function currentWebhookPoster(): Poster { return poster; }
@@ -154,14 +176,36 @@ export async function dispatchWebhooks(args: DispatchArgs = {}): Promise<Dispatc
   const now = args.now ?? new Date();
   const leaseNow = args.leaseNow ?? new Date();
   const workerId = args.workerId ?? DEFAULT_WORKER_ID;
-  const subs = args.orgRef
-    ? await db.select().from(webhookSubscriptions).where(and(eq(webhookSubscriptions.status, "active"), eq(webhookSubscriptions.orgRef, args.orgRef)))
-    : await db.select().from(webhookSubscriptions).where(eq(webhookSubscriptions.status, "active"));
-  if (!subs.length) return { attempted: 0, results: [], skipped: null };
+  /*
+   * Tenant first (B1). Events are loaded before subscriptions because they carry the tenancy that
+   * decides which subscriptions may be read at all: only the organizations these events belong to,
+   * narrowed — never widened — by an explicit `orgRef`. A batch may legitimately span organizations
+   * (the retry sweep collects every due delivery), so the scope is the SET of the events' tenants.
+   * Another organization's row is never selected, so nothing in it — its secret, its event-type
+   * list — can be read, resolved, or fail on behalf of this dispatch. A NULL-`orgRef` subscription
+   * is excluded by the same `inArray`.
+   */
   const events = args.eventIds?.length ? await db.select().from(domainEventOutbox).where(inArray(domainEventOutbox.eventId, args.eventIds)) : await db.select().from(domainEventOutbox).orderBy(desc(domainEventOutbox.id)).limit(args.maxEvents ?? 100);
+  const tenants = Array.from(new Set(events.map(e => e.tenantId))).filter(t => !args.orgRef || t === args.orgRef);
+  if (!tenants.length) return { attempted: 0, results: [], skipped: null };
+  const subs = await db.select().from(webhookSubscriptions).where(and(eq(webhookSubscriptions.status, "active"), inArray(webhookSubscriptions.orgRef, tenants)));
+  if (!subs.length) return { attempted: 0, results: [], skipped: null };
   const results: DispatchResult["results"] = [];
   for (const s of subs) {
-    const types = JSON.parse(s.eventTypesJson) as string[];
+    /*
+     * A damaged event-type list is this subscription's problem alone, exactly as an unreadable
+     * secret is below: skipped and named, never thrown through the loop. The batch may hold other
+     * tenants' events, and one row must not decide whether their deliveries go out. The warning
+     * carries the reference only — not the list, not the url.
+     */
+    let types: string[];
+    try {
+      types = JSON.parse(s.eventTypesJson) as string[];
+      if (!Array.isArray(types) || !types.every(t => typeof t === "string")) throw new Error("not a list of event types");
+    } catch {
+      console.warn(`[webhooks] ${s.subscriptionRef}: event-type list unreadable; skipped`);
+      continue;
+    }
     /*
      * Resolved on first use, not up front: a subscription whose secret cannot be read is skipped on
      * its own instead of aborting dispatch for every other subscription (SEC-004).
@@ -181,7 +225,7 @@ export async function dispatchWebhooks(args: DispatchArgs = {}): Promise<Dispatc
     const secretFor = async () => {
       if (secret === undefined) {
         try {
-          secret = await resolveWebhookSigningSecret(s, { keys: environmentSecretKeys(), legacyKey: key, isProduction: ENV.isProduction });
+          secret = await resolveWebhookSigningSecret(s, { keys: secretKeyProvider(), legacyKey: key, isProduction: ENV.isProduction });
         } catch (e) {
           secret = null;
           console.warn(`[webhooks] ${s.subscriptionRef}: signing secret unavailable; skipped — ${e instanceof Error ? e.message : String(e)}`);

@@ -38,11 +38,17 @@ d("the owner's decisions are the seeded defaults", () => {
     expect((await c.commercialOffice.numbering.list()).map(n => n.sequenceType).sort()).toEqual(["CLI", "INV", "MF", "PO", "VEN"]);
     expect(await c.commercialOffice.settings.get()).toMatchObject({ accountingTarget: "quickbooks_online", layer: "default" });
     const ladder = await c.commercialOffice.approvals.policies();
-    expect(ladder.filter(p => p.bookOrgRef === null).length).toBe(18);
-    expect(ladder.every(p => p.source.startsWith("owner_decision_2026-09-17"))).toBe(true);
+    // The commercial office's own ladder: 18 default rows, every one from the owner decision of 2026-09-17.
+    const defaults = ladder.filter(p => p.bookOrgRef === null);
+    const commercial = defaults.filter(p => p.category !== "compensation_agreement");
+    expect(commercial.length).toBe(18);
+    expect(commercial.every(p => p.source.startsWith("owner_decision_2026-09-17"))).toBe(true);
+    // Payroll P1 (0226, owner decision D4 of 2026-10-02) reuses the same ladder for compensation approval: one row.
+    const compensation = defaults.filter(p => p.category === "compensation_agreement");
+    expect(compensation.map(p => [p.approverRole, p.source.startsWith("owner_decision_2026-10-02")])).toEqual([["controller", true]]);
     expect((await c.commercialOffice.categories.list({ kind: "profitability_dimension" })).length).toBe(7);
     expect((await c.commercialOffice.categories.list({ kind: "load_category" })).length).toBe(0);
-    expect((await c.commercialOffice.categories.list({ kind: "document_type" })).filter(t => t.builtIn).length).toBe(10);   // 0144: the canonical document kinds LeaseOS itself produces are built in; a business adds its own
+    expect((await c.commercialOffice.categories.list({ kind: "document_type" })).filter(t => t.builtIn).length).toBeGreaterThanOrEqual(15);   // 0144: the ten canonical kinds LeaseOS itself produces; 0178 (Document Control) adds the five received kinds; the catalog seed adds a built-in row per definition
   }, 20_000);
 });
 
@@ -213,7 +219,7 @@ d("P7.4 — receivables through the approval ladder, and by organization", () =>
     const first = await callerFor(mgr1).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" });
     expect(first).toMatchObject({ status: "requested", ledger: { outcome: "awaiting", approvals: 1, required: 2, awaiting: expect.stringContaining("second person") } });
     await expect(callerFor(mgr1).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" })).rejects.toThrow(/already approved/);
-    const [still] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM customerCredits WHERE creditRef = ?", [req.creditRef]);
+    const [still] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM customerCredits WHERE creditRef = ? AND financialEntityId = ?", [req.creditRef, entityId]);
     expect(still[0]!.status).toBe("requested");
     const second = await callerFor(mgr2).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" });
     expect(second).toMatchObject({ status: "approved", ledger: { outcome: "satisfied", approvals: 2, required: 2 } });
@@ -351,9 +357,15 @@ d("P7.7 — the commercial document registry over the vault", () => {
     const book = await org(), client = await org();
     const office = await member(book, ["office"]), mgr = await member(book, ["management"]);
     const c = callerFor(office);
-    // A generated field-ticket document in the vault's neighbour table, with its own hash.
+    // A generated field-ticket document in the vault's neighbour table, with its own hash. It hangs off a
+    // ticket this test creates: it used to name fieldTicketId 1, which is whichever suite's ticket the
+    // auto-increment hands out first, and auditPackage.test.ts then found this invoice in its job package.
+    const ticketJob = `JOB-${rnd()}`;
+    await c.fieldRoute.jobs.create({ jobCode: ticketJob, type: "Hydrovac", customer: "Fixture Energy", location: "LSD 04-12-045-08W4" } as never);
+    const [tj] = await pool.query<mysql.RowDataPacket[]>("SELECT id FROM jobs WHERE jobCode = ?", [ticketJob]);
+    const [ft] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTickets (ticketNumber, jobId) VALUES (?, ?)", [`FT-${rnd()}`, tj[0].id]);
     const genHash = sha("field ticket pdf bytes");
-    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, 1, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, genHash, sha("snapshot")]);
+    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, ?, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, ft.insertId, genHash, sha("snapshot")]);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: genHash })).rejects.toThrow(/needs a pointer to its bytes/);
     await expect(c.commercialOffice.documents.register({ documentType: "not_a_type", title: "x", contentHash: genHash, storageKey: "k" })).rejects.toThrow(/not an active document type/);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: sha("something else"), fieldTicketDocumentId: ftd.insertId })).rejects.toThrow(/is not the generated document's hash/);

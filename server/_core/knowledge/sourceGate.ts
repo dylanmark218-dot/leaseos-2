@@ -61,7 +61,19 @@ export type SourceLicenceRecord = {
   reasons: readonly string[];
   conditions_to_unblock: readonly string[];
   sources: readonly string[];
+  /**
+   * What the licence requires LeaseOS to do while it relies on it. A permission that comes with
+   * conditions is only honoured if the conditions travel with it into the product, so they are
+   * typed codes that code can enforce, not prose filed beside the flags.
+   */
+  obligations?: readonly LicenceObligation[];
 };
+
+export type LicenceObligation =
+  /** Every reproduction shown to a person carries `text`: it is not the official version. */
+  | { code: "LABEL_UNOFFICIAL"; text: string }
+  /** Reproduced text must be checked for accuracy before it is relied on; `text` says how LeaseOS does it. */
+  | { code: "VERIFY_ACCURACY"; text: string };
 
 /* ------------------------------------------------------------------ */
 /* The registry                                                        */
@@ -123,13 +135,174 @@ export const AB_511: SourceLicenceRecord = {
  * source is assessed on its own. `gov-ab-511` blocked says nothing about any
  * other Alberta dataset.
  */
-const REGISTRY = new Map<string, SourceLicenceRecord>([[AB_511.source_id, AB_511]]);
+/* ------------------------------------------------------------------ */
+/* Intelligence Engine seed sources, assessed 2026-10-08               */
+/* ------------------------------------------------------------------ */
+
+const SI_97_5 = "https://laws-lois.justice.gc.ca/eng/regulations/SI-97-5/page-1.html";
+
+/**
+ * The federal hours-of-service regulation, under the Reproduction of Federal Law Order.
+ *
+ * SI/97-5 is an explicit licence for exactly this, and it is quoted here rather than summarised:
+ *
+ *   "Anyone may, without charge or request for permission, reproduce enactments and consolidations
+ *    of enactments of the Government of Canada, … provided due diligence is exercised in ensuring
+ *    the accuracy of the materials reproduced and the reproduction is not represented as an
+ *    official version."
+ *
+ * It has no commercial carve-out, so it is recorded as the permission document and the commercial
+ * flags follow from it. The flags are exactly what `authorizeCommercialUse` returns for a
+ * permission scoped to linking, metadata, rag_ingestion and commercial_redisplay — a test pins
+ * that equality, so this literal cannot grant anything that path would not.
+ *
+ * **Model training is not authorized.** The Order licenses reproduction. Training a model on the
+ * text is a different act the Order does not clearly cover, and it was deliberately left out.
+ *
+ * Its two conditions are obligations, enforced where the text is used:
+ *   - not represented as official → `LABEL_UNOFFICIAL`, attached to every passage the assistant
+ *     returns from this source (`reproductionNoticeFor`) and rendered with it;
+ *   - accuracy due diligence → `VERIFY_ACCURACY`: no rule may be promoted from a revision a named
+ *     person has not verified (`promotionLedger`), and a detected amendment sends rules back to a
+ *     person (`rulesOnStaleSources`).
+ */
+export const CA_SOR_2005_313: SourceLicenceRecord = {
+  assessment_id: "LIC-CA-SOR-2005-313-2026-10-08",
+  source_id: "ca-justice-sor-2005-313",
+  source_name: "Commercial Vehicle Drivers Hours of Service Regulations (SOR/2005-313)",
+  jurisdiction: "CA-FEDERAL",
+  owner: "Government of Canada — Department of Justice (Justice Laws Website)",
+  assessed_at: "2026-10-08",
+  commercial_product: true,
+  status: "authorized_commercial",
+
+  commercial_reuse_authorized: true,
+  api_production_authorized: false,
+  rag_ingestion_authorized: true,
+  model_training_authorized: false,
+  linking_authorized: true,
+  metadata_only_authorized: true,
+
+  permission_document_id: "SI/97-5",
+
+  reasons: [
+    "Reproduction of Federal Law Order, SI/97-5: \"Anyone may, without charge or request for permission, reproduce enactments and consolidations of enactments of the Government of Canada … provided due diligence is exercised in ensuring the accuracy of the materials reproduced and the reproduction is not represented as an official version.\"",
+    "The Order contains no commercial carve-out; storing the text, answering from it and showing it in a paid product are reproduction within its terms.",
+    "Model training is not authorized: the Order licenses reproduction, and training a model on the text is a different act it does not clearly cover.",
+    "Two independent readings of SI/97-5 (the owner's research and the operative text read on 2026-10-08) agree. This is an operational licence assessment, not legal advice.",
+  ],
+  conditions_to_unblock: [
+    "Model training: obtain an explicit licence or a written legal opinion that SI/97-5 covers training, and record it here.",
+  ],
+  sources: [SI_97_5, "https://laws-lois.justice.gc.ca/eng/regulations/SOR-2005-313/"],
+  obligations: [
+    { code: "LABEL_UNOFFICIAL",
+      text: "Reproduced from the Justice Laws Website under the Reproduction of Federal Law Order (SI/97-5). This is not an official version. The official version: https://laws-lois.justice.gc.ca/eng/regulations/SOR-2005-313/" },
+    { code: "VERIFY_ACCURACY",
+      text: "A named person verifies each source revision before any rule relies on it, and a detected amendment returns those rules to a person (promotionLedger.verifySourceRevision, rulesOnStaleSources)." },
+  ],
+};
+
+/**
+ * A source whose publisher allows non-commercial reproduction and requires prior written
+ * permission for commercial reproduction. LeaseOS is a paid product, so until permission arrives
+ * it may link to the page and record metadata — and fingerprint the page to notice changes, which
+ * keeps no text — but may not store, answer from or redisplay the text.
+ */
+const blockedPendingPermission = (o: {
+  source_id: string; source_name: string; owner: string; terms: string; termsUrl: string;
+  pageUrl: string; ask: string;
+}): SourceLicenceRecord => ({
+  assessment_id: `LIC-${o.source_id.toUpperCase()}-2026-10-08`,
+  source_id: o.source_id,
+  source_name: o.source_name,
+  jurisdiction: "CA-AB",
+  owner: o.owner,
+  assessed_at: "2026-10-08",
+  commercial_product: true,
+  status: "blocked_pending_written_permission",
+  commercial_reuse_authorized: false,
+  api_production_authorized: false,
+  rag_ingestion_authorized: false,
+  model_training_authorized: false,
+  linking_authorized: true,
+  metadata_only_authorized: true,
+  permission_document_id: null,
+  reasons: [
+    o.terms,
+    "LeaseOS is a commercial product: storing this text to answer questions, or showing it to customers, is commercial reproduction and needs that permission.",
+    "Linking and metadata are not reproduction of the material. Change detection hashes the extracted text in memory and stores only the hash, so no text is kept.",
+    "This is an operational licence assessment, not legal advice.",
+  ],
+  conditions_to_unblock: [
+    `Written permission from ${o.ask} covering: storing the text, answering questions from it, and showing it to customers inside a paid product.`,
+    "Record the permission document id here, through authorizeCommercialUse, scoped to exactly the uses the letter grants.",
+    "Request drafted in docs/P6_DATA_PERMISSION_REQUESTS.md (not yet sent).",
+  ],
+  sources: [o.termsUrl, o.pageUrl],
+});
+
+const ALBERTA_TERMS =
+  "alberta.ca Disclaimer and copyright: \"This website (and materials on it) may not be copied and/or distributed for commercial purposes without prior written permission from Communications and Public Engagement.\" Non-commercial reproduction is permitted without charge. The King's Printer permission for statutes and regulations does not apply: these are guidance pages.";
+const ALBERTA_ASK = "Government of Alberta, Communications and Public Engagement (alberta.ca general inquiries, topic \"Copyright permission\")";
+
+const AER_TERMS =
+  "AER Copyright and Disclaimer: \"Reproduction of multiple copies of materials on this site, in whole or in part, for the purposes of commercial redistribution is prohibited except with prior written permission of the AER.\" Non-commercial or educational reproduction is permitted without charge.";
+const AER_ASK = "the Alberta Energy Regulator, Integrated Communications (media@aer.ca)";
+const AER_TERMS_URL = "https://www.aer.ca/node/2584";
+
+export const AB_TEC_COMMERCIAL_CARRIERS = blockedPendingPermission({
+  source_id: "ab-tec-commercial-carriers",
+  source_name: "Alberta commercial carriers (NSC, audits, certificates, operating status)",
+  owner: "Government of Alberta — Transportation and Economic Corridors", terms: ALBERTA_TERMS,
+  termsUrl: "https://www.alberta.ca/disclaimer", pageUrl: "https://www.alberta.ca/commercial-carriers", ask: ALBERTA_ASK,
+});
+export const AB_TEC_CARRIER_REQUIREMENTS = blockedPendingPermission({
+  source_id: "ab-tec-carrier-requirements",
+  source_name: "Alberta commercial carrier requirements (hours of service and permits)",
+  owner: "Government of Alberta — Transportation and Economic Corridors", terms: ALBERTA_TERMS,
+  termsUrl: "https://www.alberta.ca/disclaimer", pageUrl: "https://www.alberta.ca/commercial-carrier-requirements-alberta", ask: ALBERTA_ASK,
+});
+export const AER_DIRECTIVE_047 = blockedPendingPermission({
+  source_id: "aer-directive-047",
+  source_name: "AER Directive 047 — Waste Reporting Requirements for Oilfield Waste Management Facilities",
+  owner: "Alberta Energy Regulator", terms: AER_TERMS, termsUrl: AER_TERMS_URL,
+  pageUrl: "https://www.aer.ca/regulating-development/rules-and-directives/directives/directive-047", ask: AER_ASK,
+});
+export const AER_DIRECTIVE_058 = blockedPendingPermission({
+  source_id: "aer-directive-058",
+  source_name: "AER Directive 058 — Oilfield Waste Management Requirements for the Upstream Petroleum Industry",
+  owner: "Alberta Energy Regulator", terms: AER_TERMS, termsUrl: AER_TERMS_URL,
+  pageUrl: "https://www.aer.ca/regulating-development/rules-and-directives/directives/directive-058", ask: AER_ASK,
+});
+export const AER_ST107 = blockedPendingPermission({
+  source_id: "aer-st107",
+  source_name: "AER ST107 — Approved oilfield waste management facilities",
+  owner: "Alberta Energy Regulator", terms: AER_TERMS, termsUrl: AER_TERMS_URL,
+  pageUrl: "https://www.aer.ca/providing-information/data-and-reports/statistical-reports/st107", ask: AER_ASK,
+});
+
+const REGISTRY = new Map<string, SourceLicenceRecord>([
+  AB_511, CA_SOR_2005_313,
+  AB_TEC_COMMERCIAL_CARRIERS, AB_TEC_CARRIER_REQUIREMENTS, AER_DIRECTIVE_047, AER_DIRECTIVE_058, AER_ST107,
+].map((r) => [r.source_id, r]));
 /* The real assessments, snapshotted before any test seam can add to the map. __clearTestAssessments
  * restores exactly this set, so adding a second real assessment above does not silently make it
  * something tests delete. */
 const REAL_SOURCE_IDS: ReadonlySet<string> = new Set(REGISTRY.keys());
 
 export const licenceFor = (sourceId: string): SourceLicenceRecord | null => REGISTRY.get(sourceId) ?? null;
+
+/**
+ * The notice a reproduction from this source must carry when shown to a person, or null when its
+ * licence requires none. Every surface that returns a source's text calls this; a licence that
+ * permits redisplay only on condition of a label is not honoured by a surface that drops the label.
+ */
+export function reproductionNoticeFor(sourceId: string | null | undefined): string | null {
+  if (!sourceId) return null;
+  const o = licenceFor(sourceId)?.obligations?.find((x) => x.code === "LABEL_UNOFFICIAL");
+  return o ? o.text : null;
+}
 
 /**
  * A test seam, in the style of `setWebhookPoster`. The registry holds real assessments of real
