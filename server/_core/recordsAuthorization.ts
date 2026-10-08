@@ -3586,6 +3586,8 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   /* ---- v21.9: bank and receivables ---- */
   "bank.accountRegister": "bank.import",
   "bank.statementImport": "bank.import",
+  // Finance repair D5 — explaining a line is the importer's work, as fuel.statementLineResolve is fuel's importer's.
+  "bank.statementLineResolve": "bank.import",
   "bank.reconciliation": "bank.read",
   "ar.paymentRecord": "ar.payment.record",
   "ar.paymentAllocate": "ar.payment.apply",

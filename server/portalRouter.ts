@@ -11,7 +11,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray, isNotNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { externalProcedure, router, type ExternalContext } from "./_core/trpc";
 import { getDb } from "./db";
 import { CUSTOMER_ALERT_KINDS, changeOrders, clientAdjustments, customerAccounts, customerCredits, customerPurchaseOrders, disposalTickets, disputeCases, externalAccessLog, externalAlertPreferences, externalIdentities, facilities, fieldTicketDocuments, fieldTicketEvents, fieldTicketRevisions, fieldTickets, invoices, jobs, loads, paymentAllocations, portalSubmissions, quoteLines, quotes, rfis, roadHazardObservations, safetyEvents, trips, vendorBills, vendors, weatherObservations, workflowNotifications, invoiceLines } from "../drizzle/schema";
@@ -125,6 +125,26 @@ async function accountVisibility(accountId: number, job: { status: string; updat
 }
 
 const portalActor = (e: ExternalContext): CustomerActor => ({ kind: "portal_identity", externalIdentityId: e.identityId, displayName: e.displayName });
+
+/**
+ * The disputes on a statement, found by IDENTITY, never by invoice number: since 0247 every organization mints its
+ * own `INV-<year>-000001`, so a number names one invoice per book and many across books — matching on it showed a
+ * customer other organizations' disputes. A case is this account's when it names one of the statement's invoices by
+ * id; or, for a case recorded before that id was kept (`invoiceId` NULL), when this account's own accepted portal
+ * submission produced it. A NULL-id case with neither is not shown — no evidence says whose it is (fail closed).
+ */
+export async function statementDisputes(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, accountId: number, inv: { id: number; invoiceNumber: string }[]) {
+  const ids = inv.map(i => i.id);
+  const byId = await db.select().from(disputeCases).where(inArray(disputeCases.invoiceId, ids));
+  const produced = await db.select({ resultRef: portalSubmissions.resultRef }).from(portalSubmissions)
+    .innerJoin(externalIdentities, eq(externalIdentities.id, portalSubmissions.externalIdentityId))
+    .where(and(eq(externalIdentities.customerAccountId, accountId), eq(portalSubmissions.kind, "invoice_dispute"), eq(portalSubmissions.status, "accepted"), isNotNull(portalSubmissions.resultRef)));
+  const caseNumbers = produced.map(p => p.resultRef!);
+  const legacy = caseNumbers.length
+    ? await db.select().from(disputeCases).where(and(isNull(disputeCases.invoiceId), inArray(disputeCases.caseNumber, caseNumbers), inArray(disputeCases.invoiceNumber, inv.map(i => i.invoiceNumber))))
+    : [];
+  return [...byId, ...legacy];
+}
 
 export const portalRouter = router({
   /** The dashboard: the account's jobs by bucket, tickets awaiting the customer, open tickets, outstanding invoices, recent documents. Counts only; each has its own view. */
@@ -716,7 +736,7 @@ export const portalRouter = router({
       ids.length ? db.select().from(paymentAllocations).where(inArray(paymentAllocations.invoiceId, ids)) : [],
       db.select().from(customerCredits).where(and(eq(customerCredits.customerAccountId, acct.id), eq(customerCredits.status, "approved"))),
       db.select().from(customerPurchaseOrders).where(eq(customerPurchaseOrders.customerAccountId, acct.id)),
-      inv.length ? db.select().from(disputeCases).where(inArray(disputeCases.invoiceNumber, inv.map(i => i.invoiceNumber))) : [],
+      ids.length ? statementDisputes(db, acct.id, inv) : [],
     ]);
     const rows = inv.map(i => ({ invoiceNumber: i.invoiceNumber, issuedAt: i.issuedAt ?? i.createdAt, dueAt: i.dueAt, totalCents: i.totalCents, balanceCents: invoiceBalanceCents({ id: i.id, invoiceNumber: i.invoiceNumber, customer: i.customer, totalCents: i.totalCents, dueAt: i.dueAt, issuedAt: i.issuedAt ?? i.createdAt, status: i.status, disputed: false }, allocs.map(a => ({ invoiceId: a.invoiceId, amountCents: a.amountCents })), creds.map(c => ({ invoiceId: c.invoiceId, customer: c.customer, amountCents: c.amountCents, status: c.status }))), status: i.status, purchaseOrder: i.purchaseOrder, afeNumber: i.afeNumber }));
     await logAccess(e, "view", "customerStatement", "account", null, null);

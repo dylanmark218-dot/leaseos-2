@@ -124,7 +124,7 @@ const source = (p: Proc) => String(p._def.resolver)
 describe("F1 / F1.1 — every money procedure is money-scoped, structurally", () => {
   const money = Object.entries(procs).filter(([k]) => MONEY_NAMESPACES.includes(k.split(".")[0]!));
 
-  it("finds the procedures it is guarding: 72 in the ten F1 routers, 12 in insurance, 9 in projects, 25 in payroll, 3 in contractors, 11 in compensation, 12 in schedules and 38 in billing", () => {
+  it("finds the procedures it is guarding: 73 in the ten F1 routers (72 + bank.statementLineResolve, finance repair D5), 12 in insurance, 9 in projects, 25 in payroll, 3 in contractors, 11 in compensation, 12 in schedules and 38 in billing", () => {
     expect(money.filter(([k]) => k.startsWith("insurance.")).length).toBe(12);
     expect(money.filter(([k]) => k.startsWith("project.")).length).toBe(9);
     expect(money.filter(([k]) => k.startsWith("payroll.")).length).toBe(25);   // payroll P0: 22 + runCollect, runSubmit, earningApprove
@@ -132,7 +132,7 @@ describe("F1 / F1.1 — every money procedure is money-scoped, structurally", ()
     expect(money.filter(([k]) => k.startsWith("payrollCompensation.")).length).toBe(11);   // payroll P1 (0226)
     expect(money.filter(([k]) => k.startsWith("payrollSchedule.")).length).toBe(12);   // payroll P2 (0227)
     expect(money.filter(([k]) => k.startsWith("billing.")).length).toBe(38);   // v23.32 billing, invoicing & AR (0247)
-    expect(money.length).toBe(182);
+    expect(money.length).toBe(183);   // finance repair D5: + bank.statementLineResolve
   });
 
   it("marks every one of them moneyScoped", () => {

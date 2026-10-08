@@ -8,7 +8,7 @@ import { nextTrackingNumber } from "./_core/trackingNumbers";
 import { createHash } from "node:crypto";
 import { INVITATION_TTL_MS, newToken } from "./_core/externalIdentityPolicy";
 import { queueCustomerAlert } from "./customerAlertService";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
 import { requireOwnedEntity } from "./_core/entityScope";
 import { customerAccountInScope, externalIdentityInScope, invoiceInScope, portalSubmissionInScope, requireEvidence, requireLoad, vendorInScope } from "./financeScope";
@@ -161,8 +161,15 @@ export const portalAdminRouter = router({
         } else if (sub.kind === "invoice_dispute") {
           const p = JSON.parse(sub.payloadJson) as { invoiceNumber: string; disputedAmountCents: number; reason: string };
           const inv = await invoiceInScope(db, ctx.money, p.invoiceNumber);
+          // The invoice must be the disputing customer's own — the number was checked on their account at submission,
+          // and is checked again here rather than trusted from the stored payload.
+          if (identity.customerAccountId == null || inv.customerAccountId !== identity.customerAccountId) throw new TRPCError({ code: "NOT_FOUND", message: `No invoice ${p.invoiceNumber} on the disputing customer's account` });
+          // Recorded by identity (invoice id and book), as billing.disputeOpen records it: a case found only by invoice
+          // number is ambiguous across organizations, and the one-open-dispute key (`openKey`) needs the id to hold.
+          const open = (await db.select({ caseNumber: disputeCases.caseNumber }).from(disputeCases).where(and(eq(disputeCases.invoiceId, inv.id), isNull(disputeCases.invoiceLineId), sql`${disputeCases.openKey} IS NOT NULL`)).limit(1))[0];
+          if (open) throw new TRPCError({ code: "CONFLICT", message: `Invoice ${inv.invoiceNumber} already has an open dispute (${open.caseNumber})` });
           const caseNumber = ref("DISP");
-          await db.insert(disputeCases).values({ caseNumber, invoiceNumber: inv.invoiceNumber, jobId: inv.jobId, customer: inv.customer, raisedByName: identity.displayName, raisedByCompany: inv.customer, disputedAmountCents: p.disputedAmountCents, reasonStated: p.reason, status: "raised", raisedAt: sub.submittedAt });
+          await db.insert(disputeCases).values({ caseNumber, invoiceNumber: inv.invoiceNumber, invoiceId: inv.id, financialEntityId: inv.financialEntityId, openedByUserId: ctx.user.id, jobId: inv.jobId, customer: inv.customer, raisedByName: identity.displayName, raisedByCompany: inv.customer, disputedAmountCents: p.disputedAmountCents, reasonStated: p.reason, status: "raised", raisedAt: sub.submittedAt });
           await db.update(invoices).set({ status: "disputed", disputeReason: p.reason, disputedAt: sub.submittedAt }).where(eq(invoices.id, inv.id));
           resultRef = caseNumber;
         }

@@ -20,7 +20,8 @@ import { getDb, listActiveUserRoleNames } from "./db";
 import { requireCallerUnits } from "./unitScope";
 import {
   maintenanceDefects, purchaseAuthorizations, roadsideServiceEvents, spendingLimits,
-  vendorBillLines, vendorBills, vendors, customerRecoveryProposals, customerAccounts } from "../drizzle/schema";
+  vendorBillLines, vendorBills, vendors, customerRecoveryProposals, customerAccounts,
+  commercialApprovals, commercialApprovalSignatures } from "../drizzle/schema";
 import {
   assessAccrual, decideApproval, fourWayMatch, proposeCustomerRecovery,
   reconcileBillLines, roadsideConsequences, routeApproval, type SpendingLimit,
@@ -203,6 +204,14 @@ const LINE = z.object({
   amount: z.number(),
 });
 
+/** Everyone who signed APPROVED on a bill's approval ledger (`vendor_bill`), across every tier of the ladder. */
+async function billApprovalSigners(db: { select: NonNullable<Awaited<ReturnType<typeof getDb>>>["select"] }, billRef: string): Promise<Set<number>> {
+  const rows = await db.select({ userId: commercialApprovalSignatures.userId }).from(commercialApprovalSignatures)
+    .innerJoin(commercialApprovals, eq(commercialApprovals.id, commercialApprovalSignatures.commercialApprovalId))
+    .where(and(eq(commercialApprovals.subjectType, "vendor_bill"), eq(commercialApprovals.subjectRef, billRef), eq(commercialApprovalSignatures.decision, "approved")));
+  return new Set(rows.map(r => r.userId));
+}
+
 export const vendorRouter = router({
   billRecord: moneyScoped(roleProcedure("vendor.billRecord"))
     .input(z.object({
@@ -344,13 +353,19 @@ export const vendorRouter = router({
       if (bill.status !== "ready_to_pay") throw new TRPCError({ code: "CONFLICT", message: `Bill is ${bill.status}, not ready to pay` });
       // The person who approved coding does not release payment.
       if (bill.approvedByUserId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "The person who approved the bill does not release its payment" });
+      // A payment is made into the period it is released in; a closed period refuses it.
+      const releasedAt = new Date();
+      await assertPeriodOpen(bill.financialEntityId, releasedAt, "Payment release");
       // P7.5 — a payment is its own decision on the ladder (category `payment`); the approver prepared it.
       // F2 (moratorium-safe) — signature and release commit together, under the bill's lock: a bill is paid once.
       const ledger = await db.transaction(async tx => {
         const cur = (await tx.select().from(vendorBills).where(eq(vendorBills.id, bill.id)).for("update").limit(1))[0]!;
         if (cur.status !== "ready_to_pay") throw new TRPCError({ code: "CONFLICT", message: `Bill is ${cur.status}, not ready to pay` });
+        // D2 — EVERY person who signed the bill's approval is excluded from releasing it, not only the last signer
+        // (`approvedByUserId`). On a two-signature bill the first approver was otherwise free to sign the release.
+        if ((await billApprovalSigners(tx, bill.billRef)).has(ctx.user.id)) throw new TRPCError({ code: "FORBIDDEN", message: "A person who approved the bill does not release its payment" });
         const decided = await ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "payment", subjectType: "vendor_bill_payment", subjectRef: bill.billRef, amountCents: bill.totalCents, preparedByUserId: cur.approvedByUserId ?? null, decision: "approved" });
-        if (decided.outcome === "satisfied") await tx.update(vendorBills).set({ paymentReleasedByUserId: ctx.user.id, paymentReleasedAt: new Date(), status: "paid" }).where(eq(vendorBills.id, bill.id));
+        if (decided.outcome === "satisfied") await tx.update(vendorBills).set({ paymentReleasedByUserId: ctx.user.id, paymentReleasedAt: releasedAt, status: "paid" }).where(eq(vendorBills.id, bill.id));
         return decided;
       });
       if (ledger.outcome === "blocked") throw new TRPCError({ code: ledger.reason.startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason });

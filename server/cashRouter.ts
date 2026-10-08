@@ -18,6 +18,7 @@ import { reconcileBank, reconciliationStatement, type BankLine, type Movement } 
 import { aging, allocatePayment, invoiceBalanceCents, writeOffDecision, type ArCredit, type ArInvoice } from "./_core/accountsReceivable";
 import { assertPeriodOpen } from "./periodCloseService";
 import { bindNumber, ledgerSubjectRef, mintScopedNumber, prepareSeries } from "./billingNumbers";
+import { emit } from "./customerCommercialService";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -32,7 +33,11 @@ async function movementsFor(financialEntityId: number, from: Date, to: Date): Pr
     db.select().from(vendorBills).where(and(eq(vendorBills.financialEntityId, financialEntityId), eq(vendorBills.status, "paid"))),
     db.select().from(fuelStatements).where(and(eq(fuelStatements.financialEntityId, financialEntityId), gte(fuelStatements.periodEnd, new Date(from.getTime() - pad)), lte(fuelStatements.periodEnd, new Date(to.getTime() + pad)))),
   ]);
-  const matchedLines = await db.select({ matchedType: bankStatementLines.matchedType, matchedId: bankStatementLines.matchedId }).from(bankStatementLines).where(eq(bankStatementLines.matchOutcome, "matched"));
+  // Only THIS book's statement lines: a payment id matched in another entity's books says nothing about this one's.
+  const matchedLines = await db.select({ matchedType: bankStatementLines.matchedType, matchedId: bankStatementLines.matchedId }).from(bankStatementLines)
+    .innerJoin(bankStatements, eq(bankStatements.id, bankStatementLines.bankStatementId))
+    .innerJoin(bankAccounts, eq(bankAccounts.id, bankStatements.bankAccountId))
+    .where(and(eq(bankStatementLines.matchOutcome, "matched"), eq(bankAccounts.financialEntityId, financialEntityId)));
   const already = new Set(matchedLines.map(l => `${l.matchedType}:${l.matchedId}`));
   const out: Movement[] = [];
   for (const p of pays) if (p.status !== "reversed") out.push({ kind: "customer_payment", id: p.id, ref: p.paymentRef, amountCents: p.amountCents, at: p.receivedAt, alreadyMatched: already.has(`customer_payment:${p.id}`) });
@@ -88,6 +93,67 @@ export const bankRouter = router({
       }
       const stmt = reconciliationStatement({ bankClosingCents: input.closingBalanceCents, bookOpeningCents: input.openingBalanceCents, movements, periodEnd: input.periodEnd, rec, lines });
       return { statementRef, alreadyImported: false as const, counts: rec.counts, findings: rec.results.filter(r => r.outcome !== "matched").map(r => ({ lineNo: r.lineNo, outcome: r.outcome, reason: r.reason })), outstandingWithdrawals: rec.outstandingWithdrawals.map(m => m.ref), depositsInTransit: rec.depositsInTransit.map(m => m.ref), reconciliation: stmt };
+    }),
+
+  /**
+   * D5 — a person explains a statement line the matcher could not: to a customer payment or a paid vendor bill in the
+   * statement's own book, or as a bank fee, transfer or other item with a reason. Before this, nothing ever wrote a line
+   * after import, so one unexplained line blocked its period's close for good (`bank_lines_unexplained`). The line is
+   * locked and re-read, a counterpart is locked and must be unmatched, of the same amount and in the same book, the
+   * period must be open, and the decision — who, when, why, what it was before — goes on the outbox in the same
+   * transaction. A line already matched is never re-pointed: that is a correction, not a resolution.
+   */
+  statementLineResolve: moneyScoped(roleProcedure("bank.statementLineResolve"))
+    .input(z.object({
+      statementRef: z.string().min(1).max(64),
+      lineNo: z.number().int().positive(),
+      resolution: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("customer_payment"), paymentRef: z.string().min(1).max(64) }),
+        z.object({ kind: z.literal("vendor_bill"), billRef: z.string().min(1).max(64) }),
+        z.object({ kind: z.enum(["bank_fee", "transfer", "other"]) }),
+      ]),
+      reason: z.string().trim().min(10).max(300),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      const { st, acct } = await bankStatementInScope(db, ctx.money, input.statementRef);
+      const at = new Date();
+      return db.transaction(async tx => {
+        const line = (await tx.select().from(bankStatementLines).where(and(eq(bankStatementLines.bankStatementId, st.id), eq(bankStatementLines.lineNo, input.lineNo))).for("update").limit(1))[0];
+        if (!line) throw new TRPCError({ code: "NOT_FOUND", message: "Line not found" });
+        if (line.matchOutcome === "matched") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Line ${line.lineNo} is already matched (${line.matchedType ?? "unknown"}); a matched line is not re-pointed` });
+        // Explaining a line changes that period's reconciliation, so the period it posted in must be open.
+        await assertPeriodOpen(acct.financialEntityId, line.postedAt, "Bank line resolution");
+        let matchedId: number | null = null, counterpartRef: string | null = null;
+        const r = input.resolution;
+        if (r.kind === "customer_payment") {
+          const p = (await tx.select().from(customerPayments).where(and(eq(customerPayments.paymentRef, r.paymentRef), eq(customerPayments.financialEntityId, acct.financialEntityId))).for("update").limit(1))[0];
+          if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "Payment not found" });
+          if (p.status === "reversed") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Payment ${p.paymentRef} is reversed` });
+          if (p.bankStatementLineId != null) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Payment ${p.paymentRef} is already matched to a statement line` });
+          if (p.amountCents !== line.amountCents) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Payment ${p.paymentRef} is ${p.amountCents} cents; the line is ${line.amountCents}` });
+          await tx.update(customerPayments).set({ bankStatementLineId: line.id }).where(eq(customerPayments.id, p.id));
+          matchedId = p.id; counterpartRef = p.paymentRef;
+        } else if (r.kind === "vendor_bill") {
+          const b = (await tx.select().from(vendorBills).where(and(eq(vendorBills.billRef, r.billRef), eq(vendorBills.financialEntityId, acct.financialEntityId))).for("update").limit(1))[0];
+          if (!b) throw new TRPCError({ code: "NOT_FOUND", message: "Bill not found" });
+          if (b.status !== "paid") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Bill ${b.billRef} is ${b.status}, not paid` });
+          if (-b.totalCents !== line.amountCents) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Bill ${b.billRef} paid ${b.totalCents} cents; the line is ${line.amountCents}` });
+          const taken = (await tx.select({ id: bankStatementLines.id }).from(bankStatementLines).innerJoin(bankStatements, eq(bankStatements.id, bankStatementLines.bankStatementId)).innerJoin(bankAccounts, eq(bankAccounts.id, bankStatements.bankAccountId))
+            .where(and(eq(bankStatementLines.matchedType, "vendor_bill"), eq(bankStatementLines.matchedId, b.id), eq(bankStatementLines.matchOutcome, "matched"), eq(bankAccounts.financialEntityId, acct.financialEntityId))).limit(1))[0];
+          if (taken) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Bill ${b.billRef} is already matched to a statement line` });
+          matchedId = b.id; counterpartRef = b.billRef;
+        }
+        const matchReason = `Resolved by user ${ctx.user.id} on ${at.toISOString().slice(0, 10)}: ${input.reason}`.slice(0, 400);
+        await tx.update(bankStatementLines).set({ matchedType: r.kind, matchedId, matchOutcome: "matched", matchReason }).where(eq(bankStatementLines.id, line.id));
+        await emit(tx, {
+          tenantId: ctx.money.tenantId, type: "bank.statement_line.resolved", entityType: "bank_statement_line", entityId: `${st.statementRef}#${line.lineNo}`,
+          actor: { userId: ctx.user.id, roles: [] }, at,
+          payload: { statementRef: st.statementRef, lineNo: line.lineNo, financialEntityId: acct.financialEntityId, amountCents: line.amountCents, postedAt: line.postedAt.toISOString(), before: { matchOutcome: line.matchOutcome, matchedType: line.matchedType, matchReason: line.matchReason }, resolvedAs: r.kind, counterpartRef, reason: input.reason },
+        });
+        return { statementRef: st.statementRef, lineNo: line.lineNo, outcome: "matched" as const, resolvedAs: r.kind, counterpartRef };
+      });
     }),
 
   reconciliation: moneyScoped(roleProcedure("bank.reconciliation"))
@@ -277,6 +343,16 @@ export const arRouter = router({
       const out = await db.transaction(async tx => {
         const cur = (await tx.select().from(writeOffRequests).where(eq(writeOffRequests.id, w.id)).for("update").limit(1))[0]!;
         if (cur.status !== "requested") throw new TRPCError({ code: "CONFLICT", message: `Request was decided meanwhile (${cur.status})` });
+        // D6 — the balance is re-read under the invoice's lock: the one above was read unlocked, and a payment
+        // allocated or a credit approved since then would otherwise let the write-off take the invoice below zero.
+        // Allocation and credit approval lock this same row, so they wait for this decision or are seen by it.
+        const lockedInv = (await tx.select().from(invoices).where(eq(invoices.id, w.invoiceId)).for("update").limit(1))[0]!;
+        const [allocsNow, credsNow] = await Promise.all([tx.select().from(paymentAllocations).where(eq(paymentAllocations.invoiceId, w.invoiceId)), tx.select().from(customerCredits).where(eq(customerCredits.invoiceId, w.invoiceId))]);
+        const balanceNow = invoiceBalanceCents({ id: lockedInv.id, invoiceNumber: lockedInv.invoiceNumber, customer: lockedInv.customer, totalCents: lockedInv.totalCents, dueAt: lockedInv.dueAt, issuedAt: lockedInv.issuedAt ?? lockedInv.createdAt, status: lockedInv.status, disputed: false }, allocsNow.map(a => ({ invoiceId: a.invoiceId, amountCents: a.amountCents })), credsNow.map(c => ({ invoiceId: c.invoiceId, customer: c.customer, amountCents: c.amountCents, status: c.status })) as ArCredit[]);
+        if (input.decision === "approved") {
+          const now = writeOffDecision({ requestedByUserId: w.requestedByUserId, deciderUserId: ctx.user.id, amountCents: w.amountCents, invoiceBalanceCents: balanceNow });
+          if (!now.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The invoice changed meanwhile: ${now.refusals.join("; ")}` });
+        }
         const ledger = await ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "write_off", subjectType: "write_off_request", subjectRef: w.requestRef, amountCents: w.amountCents, preparedByUserId: w.requestedByUserId, decision: input.decision, note: input.reason });
         if (ledger.outcome === "blocked") return { ledger, creditRef: null };
         if (ledger.outcome === "awaiting") {
@@ -289,13 +365,13 @@ export const arRouter = router({
         const n = await mintScopedNumber(tx, ctx.money, "CR", { recordType: "customer_credit", actorUserId: ctx.user.id });
         const ins = await tx.insert(customerCredits).values({ creditRef: n.number, numberScope: n.numberScope, numberAllocationRef: n.allocationRef, source: "write_off", financialEntityId: invRow.financialEntityId!, customer: invRow.customer, customerAccountId: invRow.customerAccountId, invoiceId: invRow.id, amountCents: w.amountCents, reason: `Write-off ${w.requestRef}: ${w.reason}`, requestedByUserId: w.requestedByUserId, approvedByUserId: ctx.user.id, approvedAt: new Date(), status: "approved" });
         await bindNumber(tx, n.allocationRef, Number(ins[0]?.insertId ?? 0));
-        if (balance - w.amountCents === 0) await tx.update(invoices).set({ status: "paid" }).where(eq(invoices.id, invRow.id));
-        return { ledger, creditRef: n.number };
+        if (balanceNow - w.amountCents === 0) await tx.update(invoices).set({ status: "paid" }).where(eq(invoices.id, invRow.id));
+        return { ledger, creditRef: n.number, balanceAfterCents: balanceNow - w.amountCents };
       });
       const { ledger } = out;
       if (ledger.outcome === "blocked") throw new TRPCError({ code: ledger.reason.startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason });
       if (ledger.outcome === "awaiting") return { requestRef: w.requestRef, status: "requested" as const, ledger };
-      if (input.decision === "approved") return { requestRef: w.requestRef, status: "approved" as const, creditRef: out.creditRef!, invoiceBalanceAfterCents: balance - w.amountCents };
+      if (input.decision === "approved") return { requestRef: w.requestRef, status: "approved" as const, creditRef: out.creditRef!, invoiceBalanceAfterCents: "balanceAfterCents" in out ? out.balanceAfterCents : balance - w.amountCents };
       return { requestRef: w.requestRef, status: "refused" as const };
     }),
 

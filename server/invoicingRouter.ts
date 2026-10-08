@@ -120,29 +120,36 @@ export const invoicingRouter = router({
   /** Void: recorded on the invoice, never by deleting it. Refused where money is applied — that is a credit. The book's entries are released. */
   void: moneyScoped(roleProcedure("invoicing.void")).input(z.object({ invoiceNumber: z.string().min(1).max(64), reason: z.string().min(5).max(400) })).mutation(async ({ ctx, input }) => {
     const d = await db();
-    const inv = await invoiceInScope(d, ctx.money, input.invoiceNumber, "No such invoice");
-    fieldTicketOrigin(inv);
-    const allocated = (await d.select({ amountCents: paymentAllocations.amountCents }).from(paymentAllocations).where(eq(paymentAllocations.invoiceId, inv.id))).reduce((a, r) => a + r.amountCents, 0);
-    const credited = (await d.select({ amountCents: customerCredits.amountCents, status: customerCredits.status }).from(customerCredits).where(eq(customerCredits.invoiceId, inv.id))).filter(c => c.status === "approved").reduce((a, r) => a + r.amountCents, 0);
-    const check = voidCheck({ status: inv.status, allocatedCents: allocated, approvedCreditCents: credited });
-    if (!check.permitted) return { voided: false as const, refusals: check.refusals };
+    const found = await invoiceInScope(d, ctx.money, input.invoiceNumber, "No such invoice");
+    fieldTicketOrigin(found);
     // F1 — a void changes the period the invoice was issued in. Like every other dated finance write, it is
     // refused when that period is not open (soft-closed or closed): the correction is a credit dated in an
     // open period, or a controller reopening the period with a reason — never a silent rewrite.
-    await assertPeriodOpen(inv.financialEntityId!, inv.issuedAt ?? inv.createdAt, `Void of invoice ${inv.invoiceNumber}`);
-    const voidedAt = new Date();
-    await d.update(invoices).set({ status: "void", voidedAt, voidedByUserId: ctx.user.id, voidReason: input.reason }).where(eq(invoices.id, inv.id));
-    // v23.32 — the lines are released (the row stays): a released ticket line may be drafted again (0247's live-line UNIQUE).
-    await d.update(invoiceLines).set({ releasedAt: voidedAt }).where(eq(invoiceLines.invoiceId, inv.id));
-    const lineIds = (await d.select({ fieldTicketLineId: invoiceLines.fieldTicketLineId }).from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id))).map(l => l.fieldTicketLineId).filter((x): x is number => x != null);
-    if (lineIds.length) await d.update(billingBookEntries).set({ billingStatus: "ready", holdReason: `Released: invoice ${inv.invoiceNumber} voided — ${input.reason}`.slice(0, 300) }).where(and(eq(billingBookEntries.billingBookId, inv.billingBookId), inArray(billingBookEntries.fieldTicketLineId, lineIds)));
-    await d.update(billingBooks).set({ billingState: "billing_review" }).where(eq(billingBooks.id, inv.billingBookId));
-    // 0245 — the tickets this invoice was drawn from return to FINALIZED, audited; the invoice itself stays void on record.
-    if (lineIds.length) {
-      const ticketIds = Array.from(new Set((await d.select({ fieldTicketId: fieldTicketLines.fieldTicketId }).from(fieldTicketLines).where(inArray(fieldTicketLines.id, lineIds))).map(r => r.fieldTicketId)));
-      for (const ticketId of ticketIds) await d.transaction(async tx => transitionBilling(tx, { ticketId, action: "invoice_voided", actor: { userId: ctx.user.id }, eventType: "ticket_voided", payload: { invoiceNumber: inv.invoiceNumber, reason: input.reason, invoiceVoided: true }, refuse: false }));
-    }
-    return { voided: true as const, invoiceNumber: inv.invoiceNumber, releasedLines: lineIds.length };
+    await assertPeriodOpen(found.financialEntityId!, found.issuedAt ?? found.createdAt, `Void of invoice ${found.invoiceNumber}`);
+    // D6 — one transaction under the invoice's row lock. The "no money applied" check and the void used to be separate
+    // statements, so an allocation or credit approval landing between them left a void invoice with money on it.
+    // Allocation (payment → invoice) and credit approval both lock this row, so they now wait for the void or see it.
+    return d.transaction(async tx => {
+      const inv = (await tx.select().from(invoices).where(eq(invoices.id, found.id)).for("update").limit(1))[0]!;
+      const allocated = (await tx.select({ amountCents: paymentAllocations.amountCents }).from(paymentAllocations).where(eq(paymentAllocations.invoiceId, inv.id))).reduce((a, r) => a + r.amountCents, 0);
+      const credited = (await tx.select({ amountCents: customerCredits.amountCents, status: customerCredits.status }).from(customerCredits).where(eq(customerCredits.invoiceId, inv.id))).filter(c => c.status === "approved").reduce((a, r) => a + r.amountCents, 0);
+      const check = voidCheck({ status: inv.status, allocatedCents: allocated, approvedCreditCents: credited });
+      if (!check.permitted) return { voided: false as const, refusals: check.refusals };
+      const voidedAt = new Date();
+      await tx.update(invoices).set({ status: "void", voidedAt, voidedByUserId: ctx.user.id, voidReason: input.reason }).where(eq(invoices.id, inv.id));
+      // v23.32 — the lines are released (the row stays): a released ticket line may be drafted again (0247's live-line UNIQUE).
+      await tx.update(invoiceLines).set({ releasedAt: voidedAt }).where(eq(invoiceLines.invoiceId, inv.id));
+      const lineIds = (await tx.select({ fieldTicketLineId: invoiceLines.fieldTicketLineId }).from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id))).map(l => l.fieldTicketLineId).filter((x): x is number => x != null);
+      if (lineIds.length) await tx.update(billingBookEntries).set({ billingStatus: "ready", holdReason: `Released: invoice ${inv.invoiceNumber} voided — ${input.reason}`.slice(0, 300) }).where(and(eq(billingBookEntries.billingBookId, inv.billingBookId!), inArray(billingBookEntries.fieldTicketLineId, lineIds)));
+      await tx.update(billingBooks).set({ billingState: "billing_review" }).where(eq(billingBooks.id, inv.billingBookId!));
+      // 0245 — the tickets this invoice was drawn from return to FINALIZED, audited, in the void's own transaction
+      // (invoice, then tickets — the order billing.invoiceVoid locks in); the invoice itself stays void on record.
+      if (lineIds.length) {
+        const ticketIds = Array.from(new Set((await tx.select({ fieldTicketId: fieldTicketLines.fieldTicketId }).from(fieldTicketLines).where(inArray(fieldTicketLines.id, lineIds))).map(r => r.fieldTicketId)));
+        for (const ticketId of ticketIds) await transitionBilling(tx, { ticketId, action: "invoice_voided", actor: { userId: ctx.user.id }, eventType: "ticket_voided", payload: { invoiceNumber: inv.invoiceNumber, reason: input.reason, invoiceVoided: true }, refuse: false });
+      }
+      return { voided: true as const, invoiceNumber: inv.invoiceNumber, releasedLines: lineIds.length };
+    });
   }),
 
   /** Resolve a dispute: upheld, credited or partial. A credit is requested here and approved by a second person in AR; the invoice returns to its delivery state. */

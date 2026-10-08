@@ -279,14 +279,16 @@ d("P7.5 — payables through the same ledger, and by organization", () => {
     expect(first).toMatchObject({ status: "needs_approval", ledger: { outcome: "awaiting", approvals: 1, required: 2 } });
     const second = await callerFor(mgr2).vendor.billApprove({ billRef, codingCategory: "fleet_capital" });
     expect(second).toMatchObject({ status: "ready_to_pay", ledger: { outcome: "satisfied" } });
-    // Payment: the bill's approver (mgr2) prepared it and does not release; mgr1 is a different person but the payment tier above $25,000 wants two.
+    // Payment: NEITHER approver releases — not the last (mgr2), and not the first (mgr1), who until the finance repair
+    // checkpoint (D2) was allowed to sign the release of a bill they had approved. The tier above $25,000 wants two others.
     await expect(callerFor(mgr2).vendor.paymentRelease({ billRef })).rejects.toThrow(/does not release/);
-    const rel1 = await callerFor(mgr1).vendor.paymentRelease({ billRef });
+    await expect(callerFor(mgr1).vendor.paymentRelease({ billRef })).rejects.toThrow(/approved the bill does not release/);
+    const mgr3 = await member(book, ["management"]), mgr4 = await member(book, ["management"]);
+    const rel1 = await callerFor(mgr3).vendor.paymentRelease({ billRef });
     expect(rel1).toMatchObject({ status: "ready_to_pay", ledger: { outcome: "awaiting", required: 2 } });
-    const mgr3 = await member(book, ["management"]);
-    expect(await callerFor(mgr3).vendor.paymentRelease({ billRef })).toMatchObject({ status: "paid", ledger: { outcome: "satisfied", approvals: 2 } });
+    expect(await callerFor(mgr4).vendor.paymentRelease({ billRef })).toMatchObject({ status: "paid", ledger: { outcome: "satisfied", approvals: 2 } });
     const ledger = await callerFor(mgr1).commercialOffice.ar.approvalLedger({ subjectType: "vendor_bill_payment", subjectRef: billRef });
-    expect(ledger!.signatures.map(s => s.userId)).toEqual([mgr1, mgr3]);
+    expect(ledger!.signatures.map(s => s.userId)).toEqual([mgr3, mgr4]);
     // AP aging: a second, unpaid bill from an unlinked vendor.
     const [v2] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (vendorRef, name, category, status) VALUES (?,?,'parts','active')", [`VEN-${rnd()}`, "Nobody Linked Me Ltd"]);
     await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, vendorInvoiceNumber, invoiceDate, receivedAt, dueAt, currency, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?,?,?,?, '2026-06-01', '2026-06-02 00:00:00', '2026-07-01 00:00:00', 'CAD', 90000, 0, 90000, 'match', 'needs_approval')", [`BILL-${rnd()}`, entityId, v2.insertId, `VI-${rnd()}`]);
