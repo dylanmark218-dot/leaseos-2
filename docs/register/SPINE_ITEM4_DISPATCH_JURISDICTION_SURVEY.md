@@ -256,28 +256,59 @@ They may become related inputs later.
 
 ## Commit B (proposed; not built until A is reviewed and green)
 
-**Where it plugs in.** `composeReadiness` already resolves route geography for a `routeApprovalRef` (`readinessComposer.ts:979`). Commit B calls `routeJurisdictionsOf` on that same resolution, so there is no new read path and no client input.
+**Where it plugs in.** `composeReadiness` already resolves route geography for a `routeApprovalRef` (`readinessComposer.ts`, the communications block). Commit B calls `routeJurisdictionsOf` on that same resolution, so there is no new read path and no client input.
+
+**Correction to the first draft of this section.** The first draft proposed that an incomplete jurisdiction set would *replace* `communication_geometry_missing`, calling that code mislabelled. It is not mislabelled:
+- It says that segments have no road geometry, so **radio authorization** there is unknown.
+- `complianceFinding` classifies it under `comms.plan_unknown` (communications, WARN).
+
+Replacing it would have silently changed communications semantics. Commit B therefore leaves it untouched and adds a new code beside it.
 
 | Route jurisdiction result | Readiness outcome (existing vocabulary) |
 |---|---|
-| no `routeApprovalRef` | unchanged: `route_not_evaluated` (unknown, manager). Missing route data is never turned into a jurisdiction guess. |
-| `complete`, `probable`/`confirmed` | recorded in the facts, then the existing checks continue. No new pass and no permit block (there is no permit model). |
-| `complete: false` (unknown segments, rejected codes) | a review-level unknown blocker: route jurisdiction not established. It replaces the current mislabelled `communication_geometry_missing` for jurisdiction gaps. |
-| `ambiguous` (conflict or crossing segment) | review/blocked per the existing unknown-blocker policy. Never ready on its own strength. |
+| no `routeApprovalRef` | Unchanged: `route_not_evaluated`. Missing route data is never turned into a jurisdiction guess. |
+| `complete`, `probable`/`confirmed` | Recorded in the facts; the existing checks continue. No new pass, and no permit block (there is no permit model). |
+| `complete: false` (unknown segments, rejected codes) | New producer code `route_jurisdiction_unknown` (severity `unknown`, subject `route`). It is added to the existing `route.unknown` rule beside `route_not_evaluated`, `route_approval_missing` and `route_data_unverified`, so it is classified **UNKNOWN, BLOCK, APPROVED_POLICY_ONLY**: only an owner-approved policy may release it. `communication_geometry_missing` is unchanged. |
+| `ambiguous` (conflict, or a crossing segment) | The same code, labelled as conflicting evidence. Never ready on its own strength; the same release path. |
 
-**Fingerprint.** `EligibilityFacts` gains a stable `routeJurisdictionVersion`: a hash of the canonical sorted result. An AB-only evaluation and a later AB+BC route give different fingerprints, so a stale check refuses at award. Input order does not move it.
+**How strict this is.** It is not new strictness in kind. `route_data_unverified` already maps to the same BLOCK through `route.unknown` (`classifyBlocker` is monotonic: never softer than the rule). The new cases are:
+- segments the resolver cannot place;
+- invalid codes;
+- conflicting evidence.
 
-**Unchanged in Commit B:**
-- Emergency stays out of it: `priority` remains a non-input, and unknown is never promoted.
-- Tenant scope is unchanged: geography is built only from the in-scope subject's `routeApprovalRef` via `assertReadinessSubjectInScope`.
+Each of these today passes silently.
+
+**Fingerprint.** `EligibilityFacts` gains `routeJurisdictionVersion`, a SHA-256 over the canonical result's **decision fields only**:
+- `jurisdictions`, `confidence` and `complete`;
+- the unknown and conflicting segment ids;
+- the rejected codes.
+
+`evidenceRefs` are excluded, so re-importing a source with new run refs does not churn checks. The result is sorted, so segment order does not move the hash.
+
+What a mismatch does (`dispatchAward.ts`): `requiresReEvaluation: true`, `invalidatedBy: "dependency_change"`. The award is refused until readiness is re-run.
+
+The cost is real:
+- **Overrides must be re-granted.** Granted overrides bind to the eligibility check id (`loadGrantedOverrides`), so a re-evaluation needs any manager or owner overrides granted again.
+- **When it triggers.** Only when the set itself changes, for example a route edit or a source's verification status changing. Route geometry changes already invalidate today through `communicationPlanVersion`.
+- **Once at deploy.** Adding a fingerprint field moves every outstanding check's fingerprint, so each re-evaluates once. This is the same effect C1a's prefix change had.
+
+**Unchanged:**
+- **Emergency:** `priority` stays a non-input, and unknown is never promoted.
+- **Tenant scope:** geography comes only from the in-scope subject's `routeApprovalRef` via `assertReadinessSubjectInScope`.
 
 **Tests to add:**
-- AB-only, then AB+BC → fingerprint moves;
-- incomplete → review;
+- AB-only, then AB+BC → the fingerprint moves;
+- the same set in a different segment order → no move;
+- new `evidenceRefs` only → no move;
+- incomplete → `route_jurisdiction_unknown`, classified BLOCK / APPROVED_POLICY_ONLY;
 - conflict → not ready;
 - no route → `route_not_evaluated` unchanged;
+- `communication_geometry_missing` still emitted and still WARN;
 - emergency with unknown jurisdiction is still not ready;
-- org A cannot pull org B's route approval into its readiness;
-- input-order stability.
+- org A cannot pull org B's route approval into its readiness.
 
 **No migration.** The result rides in the fingerprint facts and blockers.
+
+**Owner decisions needed before Commit B:**
+1. Incomplete or ambiguous → UNKNOWN / BLOCK / APPROVED_POLICY_ONLY, which is the existing `route.unknown` class. The alternative is review/WARN, which would be more permissive than `route_data_unverified` is today.
+2. Fingerprint invalidation, with its re-grant-overrides cost and its one-time re-evaluation at deploy.
