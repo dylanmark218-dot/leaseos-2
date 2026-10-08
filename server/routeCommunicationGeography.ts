@@ -24,6 +24,17 @@ import type { getDb } from "./db";
 import { haversineMetres, type LngLat } from "./_core/geoImport";
 import type { JurisdictionConfidence, JurisdictionCrossing } from "./_core/commRoute";
 import { hashOf } from "./_core/commPackage";
+import { decideJurisdiction, type BoundaryPolygon } from "./_core/jurisdiction";
+import { aggregateRouteJurisdictions, canonicalJurisdiction, type RouteJurisdictionResult, type SegmentJurisdictionEvidence } from "./_core/routeJurisdiction";
+
+/**
+ * SPINE item 4a — the province/territory boundary layer `decideJurisdiction` consults (Level 2).
+ * None is loaded: no boundary-polygon table exists. With an empty layer the engine answers from the
+ * verified dataset's province as fallback evidence — `probable`, never `confirmed`, never
+ * authorization-eligible — or `unknown`. Loading verified polygons later sharpens the answer (and
+ * must join the geometry hash); nothing here pretends to have them.
+ */
+const BOUNDARY_LAYER: readonly BoundaryPolygon[] = [];
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 
@@ -97,9 +108,9 @@ export function parseRoadPath(raw: string): LngLat[] | null {
  * foreign, malformed, or absent remains unknown.
  */
 export function provinceFromJurisdiction(jurisdiction: string | null | undefined): string | null {
-  if (!jurisdiction) return null;
-  const m = /^CA-([A-Z]{2})$/.exec(jurisdiction.trim().toUpperCase());
-  return m?.[1] ?? null;
+  // SPINE item 4a: one normalization boundary (`routeJurisdiction.canonicalJurisdiction`). A code
+  // that is not a Canadian province or territory — CA-ZZ included — is unknown.
+  return canonicalJurisdiction(jurisdiction);
 }
 
 /**
@@ -205,24 +216,27 @@ export async function resolveRouteCommunicationGeography(
     }
 
     const source = sourcesByKey.get(road.sourceKey);
-    // A source that is not verified may describe a jurisdiction, but it may not
-    // establish one operationally. UNKNOWN is safer than promoting metadata.
-    const province = source?.status === "verified"
-      ? provinceFromJurisdiction(source.jurisdiction)
-      : null;
-    // Critical distinction: externalDataSources.jurisdiction describes the DATASET,
-    // not the jurisdiction at every coordinate inside a polyline. Treating that as
-    // confirmed made a genuine AB/BC crossing look confidently Alberta. Until an
-    // authoritative coordinate boundary layer is wired, it is probable evidence
-    // only and therefore cannot authorize a province-limited rule.
-    const jurisdictionConfidence: JurisdictionConfidence = province ? "probable" : "unknown";
-    const jurisdictionCandidates = province ? [province] : [];
-    const jurisdictionEvidenceRefs = source ? [`externalDataSources:${source.sourceKey}:${source.jurisdiction ?? "unknown"}`] : [];
-    const crossing: JurisdictionCrossing | null = null;
-
     const from: LngLat = [fromNode.longitude, fromNode.latitude];
     const to: LngLat = [toNode.longitude, toNode.latitude];
     const path = orientPath(parsed, from, to);
+
+    // A source that is not verified may describe a jurisdiction, but it may not establish one
+    // operationally: its province is not even offered as fallback evidence.
+    // Critical distinction: externalDataSources.jurisdiction describes the DATASET, not the
+    // jurisdiction at every coordinate inside a polyline. Treating that as confirmed made a genuine
+    // AB/BC crossing look confidently Alberta. `decideJurisdiction` is the one per-segment answer: from
+    // a verified boundary layer when one exists, otherwise the dataset province as probable fallback.
+    const datasetProvince = source?.status === "verified" ? provinceFromJurisdiction(source.jurisdiction) : null;
+    const decision = decideJurisdiction({ path, boundaries: BOUNDARY_LAYER, fallbackProvince: datasetProvince });
+    const province = decision.province;
+    const jurisdictionConfidence: JurisdictionConfidence = decision.confidence;
+    const jurisdictionCandidates = decision.crossing?.detected
+      ? [decision.crossing.fromProvince, decision.crossing.toProvince].filter((p): p is string => !!p)
+      : province ? [province] : [];
+    const jurisdictionEvidenceRefs = source ? [`externalDataSources:${source.sourceKey}:${source.jurisdiction ?? "unknown"}`] : [];
+    const crossing: JurisdictionCrossing | null = decision.crossing?.detected
+      ? { fromProvince: decision.crossing.fromProvince, toProvince: decision.crossing.toProvince, evidenceRefs: [...jurisdictionEvidenceRefs, ...decision.evidence] }
+      : null;
 
     const geometryHash = hashOf({
       buildRef: input.buildRef,
@@ -284,4 +298,25 @@ export async function resolveRouteCommunicationGeography(
   });
 
   return { buildRef: input.buildRef, segmentIds, geographyBySegment, missing, geographyHash };
+}
+
+/**
+ * SPINE item 4a — the route's jurisdiction SET from one resolved geography, in the one aggregation
+ * (`routeJurisdiction.aggregateRouteJurisdictions`). A segment the resolver could not place —
+ * missing edge, endpoint or geometry — is unknown evidence, so it makes the set incomplete rather than
+ * silently shrinking the route.
+ */
+export function routeJurisdictionsOf(geo: RouteCommunicationGeography): RouteJurisdictionResult {
+  const evidence: SegmentJurisdictionEvidence[] = Array.from(new Set(geo.segmentIds)).map(segmentId => {
+    const g = geo.geographyBySegment[segmentId];
+    if (!g) return { segmentId, province: null, confidence: "unknown", sourceVerified: false, crossing: null, evidenceRefs: [] };
+    return {
+      segmentId, province: g.province, confidence: g.jurisdictionConfidence,
+      // The resolver only states a province from a verified source.
+      sourceVerified: g.province !== null || g.crossing !== null,
+      crossing: g.crossing ? { fromProvince: g.crossing.fromProvince, toProvince: g.crossing.toProvince } : null,
+      evidenceRefs: g.jurisdictionEvidenceRefs,
+    };
+  });
+  return aggregateRouteJurisdictions(evidence);
 }

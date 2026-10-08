@@ -170,6 +170,10 @@ export type Permission =
   | "payroll.void"
   // Contractor settlement is its own ledger, never employee payroll.
   | "contractor.read" | "contractor.write" | "contractor.approve"
+  // 0237 — the marketplace: a client organization posts work, contractor organizations bid,
+  // the client AWARDS. Posting and bidding are two sides and two permissions, so a company
+  // that only ever tenders work never holds the right to bid on its own postings by accident.
+  | "marketplace.read" | "marketplace.posting.manage" | "marketplace.bid.manage" | "marketplace.award"
   | "finance.entity.write"
   /* --- B20.13: funding & incentives --- */
   // Reading the opportunity pipeline is broad; recording a claim against an
@@ -192,6 +196,9 @@ export type Permission =
   /* P1.2 — running the seal's third leg against the stored object. */
   | "device.verifySeal"
   | "sync.push_own" | "sync.resolve_conflict"
+  /* 0220 — the ELD event ledger. A device appends its own events (self-scoped in code: the device
+     must be enrolled to the session user); reading a device's chain is an office act. */
+  | "eld.event.record_own" | "eld.read" | "eld.dutyday.designate"
   // v20.21 — compliance master registry. Reading a passport is broad
   // verifying evidence, loading requirements and reading private credential
   // detail are not.
@@ -267,6 +274,11 @@ export type Permission =
   | "commercial.job.assign" | "commercial.job.snapshot" | "commercial.job.summary" | "commercial.billing.context"
   // v22.9 — an invoice is drafted by the office from a ticket's decisions and finalized by a second permission into a frozen snapshot.
   | "invoicing.draft" | "invoicing.finalize" | "invoicing.read" | "invoicing.render" | "invoicing.send" | "invoicing.void" | "invoicing.dispute.resolve"
+  // v23.32 — Billing, Invoicing & AR: a job's billing is prepared and submitted by one person and approved by another;
+  // a billing invoice is submitted, approved by someone else, then issued; reversals, adjustments and exports are named acts.
+  | "billing.workspace.read" | "billing.prepare" | "billing.review.submit" | "billing.review.approve" | "billing.charge.override" | "billing.charge.override.approve" | "billing.hold"
+  | "invoicing.submit" | "invoicing.approve" | "invoicing.issue"
+  | "ar.allocation.reverse" | "ar.payment.reverse" | "ar.adjustment.request" | "ar.adjustment.decide" | "ar.dispute.manage" | "ar.export.read" | "ar.export.mark"
   // v22.13 — the mapping foundation: importing open geospatial data, reading it, and verifying a coordinate from the imported grid.
   | "geo.import" | "geo.read" | "geo.locationVerifyFromGrid" | "geo.access.propose" | "geo.access.decide" | "geo.access.passage" | "geo.graph.build"
   // v22.15 — structures on a road, and an approved route that knows when it has gone stale.
@@ -332,6 +344,9 @@ export type Permission =
   // fact, issue consumes a number, void explains a gap.
   | "document.read" | "document.intake" | "document.confirm" | "document.issue" | "document.void"
   | "document.catalog.manage" | "document.series.manage" | "document.template.manage"
+  // DC-G (0244) — verifying a disposal record against the facility's paper. The disposal domain's act, the
+  // office's: not commercial.write (an external accountant holds that), never a driver's.
+  | "disposal.verify"
   /* P8.5 — the vault. `restricted.read` is the permission the break-glass prompt sits behind; it is
      NOT implied by an administration role, which is the point of the whole subsystem. */
   | "vault.matter.manage" | "restricted.read" | "restricted.audit.read"
@@ -379,6 +394,10 @@ export type Permission =
   | "academy.read_own" | "academy.progress_own" | "academy.assessment_own" | "academy.certificate.sign_own" | "academy.direct_supervision_attest_own"
   | "academy.assign" | "academy.manage" | "academy.evaluate" | "academy.source.review"
   | "academy.certificate.issue" | "academy.requirement.manage" | "academy.direct_supervision.manage"
+  // 0245 — client services: one-time tracking links, customer document releases, the open-ticket
+  // billing lifecycle. Managing a link, releasing a document and moving a ticket's billing state
+  // each change what a customer may see or owe, and each fails closed without its audit row.
+  | "client_services.read" | "client_services.link.manage" | "client_services.document.release" | "client_services.ticket.manage"
   // 0212 — Driver Portfolio. The `_own` three are universal and self-scoped in the router: they read
   // the operator linked to ctx.user.id and take no operator id. Reading another driver's portfolio is
   // safety/HR/management's; managing requirements is safety's and management's. Verification reuses
@@ -407,7 +426,11 @@ export type Permission =
   // in the router (the caller's own policies, the caller's own signature); manage, approve and verify are
   // the acts that change what the company is taken to require, make a version binding, or close a loop.
   | "safety_program.read" | "safety_program.write" | "safety_program.manage" | "safety_program.approve" | "safety_program.verify"
-  | "safety_program.read_own" | "safety_program.acknowledge_own";
+  | "safety_program.read_own" | "safety_program.acknowledge_own"
+  // Analytics Checkpoint B — read-only metrics over existing records. `analytics.read` opens the
+  // organization's metrics, each still gated by its source records' own read permission;
+  // `analytics.read_own` is universal and self-scoped in code (analyticsRouter.mine).
+  | "analytics.read" | "analytics.read_own";
 
 /** The read categories, so a coverage test can assert none is orphaned. */
 export const EVIDENCE_READ_CATEGORIES: readonly Permission[] = [
@@ -519,6 +542,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   dispatcher: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
     // 0221 — opening a work order from a defect.
     "maintenance.defect.send_to_shop",
     // SA1 — Sign & Attest
@@ -527,10 +553,14 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.field.place",
     "attest.signer.assign",
     "board.publish",
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "live_assist.use",
     "document.read",
     "document.intake",
     "document.confirm",
+    "marketplace.read",
+    "marketplace.bid.manage",
     "hos.recordScannedLog",
     "hos.attest",
     "automation.policy.read",
@@ -559,6 +589,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "enforcement.panel.view",
     "enforcement.latch",
     "enforcement.read",
+    "eld.read",
     "hos.read",
     "comms.package.build",
     "comms.package.fetch",
@@ -650,6 +681,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   mechanic: [
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "live_assist.use",
     "document.read",
     "document.intake",
@@ -730,6 +763,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "fleet.meter.verify",
   ],
   shop_lead: [
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "live_assist.use",
     "document.read",
     "document.intake",
@@ -849,6 +884,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.finalize",
     "board.publish",
     "board.moderate",
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "live_assist.review",
     "document.read",
     "document.intake",
@@ -901,6 +938,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "enforcement.finding.record",
     "enforcement.release",
     "oos.policy.manage",
+    "eld.read",
+    "eld.dutyday.designate",
     "hos.read",
     "comms.package.build",
     "comms.policy.manage",
@@ -991,6 +1030,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.triage",
   ],
   office: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
+    "client_services.ticket.manage",
     // SA1 — Sign & Attest
     "attest.read",
     "attest.document.open",
@@ -1001,6 +1044,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.void",
     "attest.supersede",
     "attest.export",
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "live_assist.use",
     "document.read",
     "document.intake",
@@ -1008,6 +1053,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.issue",
     "document.void",
     "document.template.manage",
+    "disposal.verify",
     "safety_program.read",
     "device.verifySeal",
     "vault.matter.manage",
@@ -1041,6 +1087,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "timeOff.schedulingRead",
     "enforcement.latch",
     "enforcement.read",
+    "eld.read",
     "hos.read",
     "comms.package.build",
     /* v22.17 — communications */
@@ -1101,6 +1148,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "hos.write",
     "contractor.read",
     "contractor.write",
+    "marketplace.read",
+    "marketplace.posting.manage",
+    "marketplace.bid.manage",
     "tax.expense.create",
     "funding.read",
     "funding.manage",
@@ -1148,6 +1198,15 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.rates.read",
     "invoicing.draft",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (the office prepares and submits; approval is someone else's).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.charge.override",
+    "invoicing.submit",
+    "invoicing.issue",
+    "ar.adjustment.request",
+    "ar.dispute.manage",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -1184,6 +1243,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.send_to_shop",
   ],
   management: [
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
+    "client_services.ticket.manage",
     "portfolio.read",
     "portfolio.requirement.manage",
     // SA1 — Sign & Attest
@@ -1198,6 +1261,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "attest.export",
     "board.publish",
     "board.moderate",
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "live_assist.use",
     "live_assist.administer",
     "live_assist.review",
@@ -1209,6 +1274,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.catalog.manage",
     "document.series.manage",
     "document.template.manage",
+    "disposal.verify",
     /* C1b-2b — requirement verification */
     "compliance.requirement.verify",
     "compliance.requirement.second_approve",
@@ -1289,6 +1355,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "oos.policy.manage",
     "oos.policy.approve",
     "geo.source.review",
+    "eld.read",
+    "eld.dutyday.designate",
     // 0233 — the approved external source registry: the whole lifecycle, as for licence review.
     "source.directory.read", "source.registry.submit", "source.registry.review", "source.registry.approve",
     "source.registry.suspend", "source.registry.revoke", "source.endpoint.edit", "source.credential_ref.edit",
@@ -1375,6 +1443,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "contractor.read",
     "contractor.write",
     "contractor.approve",
+    "marketplace.read",
+    "marketplace.posting.manage",
+    "marketplace.bid.manage",
+    "marketplace.award",
     "finance.entity.write",
     "tax.expense.create",
     "funding.read",
@@ -1443,6 +1515,21 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   "invoicing.void",
   "invoicing.dispute.resolve",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (management approves; never its own submission).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.review.approve",
+    "billing.charge.override",
+    "billing.charge.override.approve",
+    "billing.hold",
+    "invoicing.submit",
+    "invoicing.approve",
+    "invoicing.issue",
+    "ar.adjustment.request",
+    "ar.adjustment.decide",
+    "ar.dispute.manage",
+    "ar.export.read",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -1503,6 +1590,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
   hr: [
     "portfolio.read",
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "document.read",
     "safety_program.read",
     "safety_program.write",
@@ -1585,13 +1674,17 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "closeout.terms.approve",
   ],
   auditor: [
+    "client_services.read",
     // 0233 — the source registry, read-only: what is approved, by whom, and how it is answering.
     "source.directory.read", "source.health.review",
     // SA1 — Sign & Attest
     "attest.read",
     "attest.export",
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
     "document.read",
     "safety_program.read",
+    "marketplace.read",
     "facility.directory.read",
     "evidence.read_job_operational",
     "evidence.browse",
@@ -1609,6 +1702,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "delivery.read",
     "fleet.read",
     "inspection.read",
+    "eld.read",
     "hos.read",
     "gps.read",
     "route.read",
@@ -1636,6 +1730,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.job.summary",
     "commercial.rates.read",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (read only).
+    "billing.workspace.read",
+    "ar.export.read",
     "closeout.read",
     "shop.read",
     "asset.read",
@@ -1650,6 +1747,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   /* ---- B20.5 finance and payroll functions ---- */
 
   bookkeeper: [
+    "client_services.read",
+    "client_services.ticket.manage",
     "document.read",
     "document.intake",
     "facility.directory.read",
@@ -1711,6 +1810,18 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.rates.read",
     "invoicing.draft",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (the bookkeeper prepares, applies, reverses and exports).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.charge.override",
+    "invoicing.submit",
+    "invoicing.issue",
+    "ar.allocation.reverse",
+    "ar.adjustment.request",
+    "ar.dispute.manage",
+    "ar.export.read",
+    "ar.export.mark",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -1788,6 +1899,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   controller: [
+    // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
+    "analytics.read",
+    "client_services.read",
+    "client_services.link.manage",
+    "client_services.document.release",
+    "client_services.ticket.manage",
     "document.read",
     "document.confirm",
     "document.issue",
@@ -1848,6 +1965,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "finance.entity.write",
     "contractor.read",
     "contractor.approve",
+    "marketplace.read",
+    "marketplace.award",
     "tax.rules.manage",
     "funding.read",
     "funding.manage",
@@ -1923,6 +2042,24 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "invoicing.void",
     "invoicing.dispute.resolve",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (the controller holds every authority).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.review.approve",
+    "billing.charge.override",
+    "billing.charge.override.approve",
+    "billing.hold",
+    "invoicing.submit",
+    "invoicing.approve",
+    "invoicing.issue",
+    "ar.allocation.reverse",
+    "ar.payment.reverse",
+    "ar.adjustment.request",
+    "ar.adjustment.decide",
+    "ar.dispute.manage",
+    "ar.export.read",
+    "ar.export.mark",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -2060,6 +2197,11 @@ export const UNIVERSAL_PERMISSIONS: readonly Permission[] = [
   // 0228 — your own policies to acknowledge, your own signature. The router resolves the person from ctx.user.id.
   "safety_program.read_own",
   "safety_program.acknowledge_own",
+  // Analytics Checkpoint B — your own numbers. analyticsRouter.mine resolves the operator from
+  // `ctx.user.id`; the input cannot name one.
+  "analytics.read_own",
+  // 0220 — an ELD batch is admitted only for a device enrolled to `ctx.user.id`; the store re-checks it.
+  "eld.event.record_own",
 ] as const;
 
 export function isUniversalPermission(p: Permission): boolean {
@@ -2079,11 +2221,20 @@ const COMPENSATION_PERMISSIONS: readonly Permission[] = ["payroll.compensation.r
   // P2 — the payroll calendar and the period machine, denied to the same roles for the same reason.
   "payroll.schedule.read", "payroll.schedule.manage", "payroll.finalize", "payroll.void"];
 
+/**
+ * v23.32 — the billing and receivables authorities this checkpoint adds, denied by name to the field and shop roles:
+ * a driver or a mechanic shares the job, never its invoice, its rate-backed charges or the customer's balance. Deny
+ * beats grant across every role a person holds, so the set is the NEW permissions only (an existing grant is not
+ * silently withdrawn from anyone), and the dispatcher — often also the office in a small company — is not in it.
+ */
+const BILLING_AR_PERMISSIONS: readonly Permission[] = ["billing.workspace.read", "billing.prepare", "billing.review.submit", "billing.review.approve", "billing.charge.override", "billing.charge.override.approve", "billing.hold",
+  "invoicing.submit", "invoicing.approve", "invoicing.issue", "ar.allocation.reverse", "ar.payment.reverse", "ar.adjustment.request", "ar.adjustment.decide", "ar.dispute.manage", "ar.export.read", "ar.export.mark"];
+
 const DENIALS: Partial<Record<DomainRole, readonly Permission[]>> = {
-  mechanic: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
-  shop_lead: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
+  mechanic: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
+  shop_lead: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
   dispatcher: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
-  driver: ["billing.read", "billing.write", "payroll.read", "personnel.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
+  driver: ["billing.read", "billing.write", "payroll.read", "personnel.read", "personnel.write", "incident.read_investigation", "analytics.read", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS],
   auditor: ["payroll.read", "billing.write", "personnel.write", ...COMPENSATION_PERMISSIONS],
 
   // The banking and tax-identifier reads are held by nobody in this model.
@@ -2120,6 +2271,8 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "portfolio.submit_own",
   "portfolio.share_own",
   "portfolio.requirement.manage",
+  // ELD 2c (0224) — where an operator's duty day begins decides how every later day is counted.
+  "eld.dutyday.designate",
   "live_assist.use",
   "live_assist.administer",
   "live_assist.review",
@@ -2132,6 +2285,8 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "document.catalog.manage",
   "document.series.manage",
   "document.template.manage",
+  // DC-G (0244) — a verified disposal record is what billing counts.
+  "disposal.verify",
   "safety_program.manage",
   "safety_program.approve",
   "safety_program.verify",
@@ -2146,6 +2301,15 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // fail-closed set. Each creates or changes operational/commercial truth.
   "invoicing.void",
   "invoicing.dispute.resolve",
+  // v23.32 — each approves, reverses or releases money a second person relies on.
+  "billing.review.approve",
+  "billing.charge.override.approve",
+  "billing.hold",
+  "invoicing.approve",
+  "ar.allocation.reverse",
+  "ar.payment.reverse",
+  "ar.adjustment.decide",
+  "ar.export.mark",
   "geo.import",
   "geo.locationVerifyFromGrid",
   "geo.access.decide",
@@ -2357,6 +2521,11 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // self-service grant into the restricted sector with no row saying the glass was
   // broken is that category, and without this it proceeded when the audit insert failed.
   "restricted.read",
+  // 0245 — client services writes: a link decides who sees a job, a release decides which
+  // document leaves the building, a billing-state change decides what the customer owes.
+  "client_services.link.manage",
+  "client_services.document.release",
+  "client_services.ticket.manage",
   // 0199 — a cancelled work order can leave a defect unrepaired. It may not happen unrecorded.
   "maintenance.workorder.cancel",
   // 0200 — a hold placed or released decides whether a unit may move; a verified meter reading counts.
@@ -2378,6 +2547,10 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "attest.void",
   "attest.supersede",
   "attest.export",
+  // 0237 — an award binds two organizations to a hashed bid; a submission freezes an immutable
+  // revision. Neither may happen with no record of who authorized it.
+  "marketplace.award",
+  "marketplace.bid.manage",
 ] as const;
 
 export function isSensitivePermission(p: Permission): boolean {
@@ -2935,6 +3108,7 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "commercialOffice.facilityStatementLines": "commercial.read",
   "commercialOffice.facilityStatementLineResolve": "commercial.write",
   "commercialOffice.facilityStatementClose": "commercial.write",
+  "commercialOffice.disposalTicketVerify": "disposal.verify",
   "commercialOffice.linkSet": "commercial.write",
   "commercialOffice.linkEnd": "commercial.write",
   "commercialOffice.linksList": "commercial.read",
@@ -3146,6 +3320,17 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "sync.receivePackage": "sync.push_own",
   "sync.resolveConflict": "sync.resolve_conflict",
 
+  /* ---- 0220: the ELD event ledger ---- */
+  "eld.eventsAppend": "eld.event.record_own",
+  "eld.deviceIntegrity": "eld.read",
+  // 0224: where a duty day begins changes how every later day is counted, so it is safety's and
+  // management's to record, and an audited (sensitive) act. Reading the history is the office's.
+  "eld.dutyDayDesignate": "eld.dutyday.designate",
+  "eld.dutyDayHistory": "eld.read",
+  // ELD checkpoint 2b: the gate is hos.read (a driver reads their own hours); the procedure also
+  // requires eld.read in code before it names another operator.
+  "eld.hosStatus": "hos.read",
+
   /* ---- v20.21: compliance master registry ---- */
   "compliance.passport": "compliance.passport.read",
   "compliance.jobPassport": "compliance.passport.read",
@@ -3197,6 +3382,13 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "widgets.offerable": "myday.read_own",
   "widgets.boardResolve": "myday.read_own",
   "widgets.layoutSave": "myday.read_own",
+  // Analytics Checkpoint B (docs/analytics/CHECKPOINT_B.md). Read-only; the organization is
+  // resolved server-side and each metric is also gated by its own source permission.
+  "analytics.catalog": "analytics.read",
+  "analytics.metric": "analytics.read",
+  "analytics.drilldown": "analytics.read",
+  "analytics.mine": "analytics.read_own",
+  "analytics.mineDrilldown": "analytics.read_own",
   "surfaces.search": "surface.search",
   // P3.6: no permission of its own — every hop is gated by the permission of the record it is,
   // and a caller with none of them gets an empty chain and the same notice everybody gets.
@@ -3258,6 +3450,47 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "contractorOperations.payablesMine": "contractor.read",
   "contractorOperations.payableSubmitReview": "contractor.write",
   "contractorOperations.payableApprove": "contractor.approve",
+
+  /* ---- 0237: marketplace — posting + bid + award (checkpoint 1) ---- */
+  "marketplace.postingCreate": "marketplace.posting.manage",
+  "marketplace.postingUpdate": "marketplace.posting.manage",
+  "marketplace.postingPublish": "marketplace.posting.manage",
+  "marketplace.postingOpenBidding": "marketplace.posting.manage",
+  "marketplace.postingCloseBidding": "marketplace.posting.manage",
+  "marketplace.postingCancel": "marketplace.posting.manage",
+  "marketplace.postingInvite": "marketplace.posting.manage",
+  "marketplace.bidShortlist": "marketplace.posting.manage",
+  "marketplace.award": "marketplace.award",
+  "marketplace.postingGet": "marketplace.read",
+  "marketplace.postingsList": "marketplace.read",
+  "marketplace.postingEvents": "marketplace.read",
+  "marketplace.bidsForPosting": "marketplace.read",
+  "marketplace.bidsMine": "marketplace.read",
+  "marketplace.bidReadiness": "marketplace.bid.manage",
+  "marketplace.bidDraftSave": "marketplace.bid.manage",
+  "marketplace.bidSubmit": "marketplace.bid.manage",
+  "marketplace.bidWithdraw": "marketplace.bid.manage",
+  /* ---- 0238: the award → dispatch bridge. Issuing is the client's posting right; dispatching is the
+     contractor's DISPATCH right — the same permission its dispatcher's screen needs to create a posting. ---- */
+  "marketplace.contractIssue": "marketplace.posting.manage",
+  "marketplace.contractDispatch": "dispatch.assign",
+  "marketplace.contractGet": "marketplace.read",
+  "marketplace.contractsMine": "marketplace.read",
+  /* ---- 0239: the social layer — tender discussion, following, profiles, preferred contractors ---- */
+  "marketplace.questionAsk": "marketplace.bid.manage",
+  "marketplace.questionAnswer": "marketplace.posting.manage",
+  "marketplace.clarificationPublish": "marketplace.posting.manage",
+  "marketplace.noticeIssue": "marketplace.posting.manage",
+  "marketplace.clarifications": "marketplace.read",
+  "marketplace.followSet": "marketplace.bid.manage",
+  "marketplace.followRemove": "marketplace.bid.manage",
+  "marketplace.followsMine": "marketplace.read",
+  "marketplace.profileUpsert": "marketplace.bid.manage",
+  "marketplace.profileGet": "marketplace.read",
+  "marketplace.preferredAdd": "marketplace.posting.manage",
+  "marketplace.preferredRemove": "marketplace.posting.manage",
+  "marketplace.preferredList": "marketplace.read",
+  "marketplace.postingInvitePreferred": "marketplace.posting.manage",
 
   /* ---- v21.3: IFTA ---- */
   "ifta.distanceRecord": "ifta.distance.record",
@@ -3372,6 +3605,45 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "invoicing.send": "invoicing.send",
   "invoicing.void": "invoicing.void",
   "invoicing.disputeResolve": "invoicing.dispute.resolve",
+  /* ---- v23.32: Billing, Invoicing & AR — the billing workspace, billing invoices and receivables ---- */
+  "billing.dashboard": "billing.workspace.read",
+  "billing.workspace": "billing.workspace.read",
+  "billing.readiness": "billing.workspace.read",
+  "billing.readinessRefresh": "billing.prepare",
+  "billing.prepare": "billing.prepare",
+  "billing.recalculate": "billing.prepare",
+  "billing.chargeAddManual": "billing.charge.override",
+  "billing.chargeManualDecide": "billing.charge.override.approve",
+  "billing.chargeOverrideRequest": "billing.charge.override",
+  "billing.chargeOverrideDecide": "billing.charge.override.approve",
+  "billing.reviewSubmit": "billing.review.submit",
+  "billing.reviewDecide": "billing.review.approve",
+  "billing.holdSet": "billing.hold",
+  "billing.invoiceDraft": "invoicing.draft",
+  "billing.invoiceRecalculate": "invoicing.draft",
+  "billing.invoiceSubmit": "invoicing.submit",
+  "billing.invoiceReturn": "invoicing.approve",
+  "billing.invoiceApprove": "invoicing.approve",
+  "billing.invoiceIssue": "invoicing.issue",
+  "billing.invoiceVoid": "invoicing.void",
+  "billing.invoiceGet": "invoicing.read",
+  "billing.invoicesList": "invoicing.read",
+  "billing.receivables": "ar.read",
+  "billing.customerBalance": "ar.read",
+  "billing.unappliedPayments": "ar.read",
+  "billing.paymentRecord": "ar.payment.record",
+  "billing.paymentAllocate": "ar.payment.apply",
+  "billing.allocationReverse": "ar.allocation.reverse",
+  "billing.paymentReverse": "ar.payment.reverse",
+  "billing.creditCreate": "ar.credit.request",
+  "billing.creditDecide": "ar.credit.decide",
+  "billing.adjustmentRequest": "ar.adjustment.request",
+  "billing.adjustmentDecide": "ar.adjustment.decide",
+  "billing.disputeOpen": "ar.dispute.manage",
+  "billing.disputeResolve": "invoicing.dispute.resolve",
+  "billing.overdueSweep": "ar.collect",
+  "billing.exportQueue": "ar.export.read",
+  "billing.exportMark": "ar.export.mark",
   /* ---- v22.13: the mapping foundation ---- */
   "geo.atsImportTownship": "geo.import",
   "geo.accessRoadsImport": "geo.import",
@@ -3801,6 +4073,25 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "closeout.termsRecord": "closeout.terms.record",
   "closeout.termsApprove": "closeout.terms.approve",
   "closeout.termsApply": "closeout.terms.record",
+  /* ---- 0245: client services — tracking links, releases, open-ticket billing ---- */
+  "clientServices.trackingLinkCreate": "client_services.link.manage",
+  "clientServices.trackingLinkRevoke": "client_services.link.manage",
+  "clientServices.trackingLinkRegenerate": "client_services.link.manage",
+  "clientServices.trackingLinkConfigure": "client_services.link.manage",
+  "clientServices.trackingLinks": "client_services.read",
+  "clientServices.documentRelease": "client_services.document.release",
+  "clientServices.documentWithdraw": "client_services.document.release",
+  "clientServices.documentReleases": "client_services.read",
+  "clientServices.ticketPresent": "client_services.ticket.manage",
+  "clientServices.ticketReopen": "client_services.ticket.manage",
+  "clientServices.ticketFinalize": "client_services.ticket.manage",
+  "clientServices.ticketVoid": "client_services.ticket.manage",
+  "clientServices.ticketAmend": "client_services.ticket.manage",
+  "clientServices.lineUpdate": "client_services.ticket.manage",
+  "clientServices.ticketBilling": "client_services.read",
+  "clientServices.jobCustomerAssign": "client_services.link.manage",
+  "clientServices.auditTrail": "client_services.read",
+  "clientServices.auditVerify": "client_services.read",
 
   /* ---- 0212: Driver Portfolio API ---- */
   "driverPortfolio.myWallet": "portfolio.read_own",
@@ -3984,6 +4275,17 @@ export const EXTERNAL_PROCEDURE_PERMISSIONS = {
   "portal.alertPreferences": "portal.customer.read",
   "portal.alertPreferencesSet": "portal.credential.manage",
   "portal.me": "portal.self",
+  // 0245 — the authenticated client portal: the account's jobs, tickets, documents and people, from the canonical records.
+  "portal.clientDashboard": "portal.customer.read",
+  "portal.clientJobs": "portal.customer.read",
+  "portal.clientJob": "portal.customer.read",
+  "portal.clientJobLoads": "portal.customer.read",
+  "portal.clientTickets": "portal.customer.read",
+  "portal.clientTicketAct": "portal.customer.decide",
+  "portal.clientTicketDispute": "portal.customer.dispute",
+  "portal.clientDocuments": "portal.customer.documents",
+  "portal.clientDocumentDownload": "portal.customer.documents",
+  "portal.clientContacts": "portal.customer.read",
   "portal.customerStatement": "portal.customer.read",
   "portal.invoiceDispute": "portal.customer.dispute",
   "portal.invoices": "portal.customer.read",
@@ -4036,4 +4338,37 @@ export const INTEGRATION_SENSITIVE_PERMISSIONS: readonly IntegrationPermission[]
 
 export function integrationPermissionForProcedure(name: string): IntegrationPermission | null {
   return (INTEGRATION_PROCEDURE_PERMISSIONS as Record<string, IntegrationPermission>)[name] ?? null;
+}
+
+/* ==================================================================
+ * 0245 — One-time tracking links
+ *
+ * A recipient of a tracking link is not a person with roles and not a portal
+ * identity: they hold exactly what the link's scope grants, for one job, for
+ * the life of the link. The map is consulted at wiring time; an unmapped
+ * tracking procedure refuses to mount. Everything here lives in
+ * server/trackingRouter.ts and nowhere else.
+ * ================================================================== */
+
+export type TrackingPermission = "tracking.read" | "tracking.loads" | "tracking.documents" | "tracking.billing" | "tracking.act";
+
+export const TRACKING_PROCEDURE_PERMISSIONS = {
+  "tracking.resolve": "tracking.read",
+  "tracking.status": "tracking.read",
+  "tracking.loads": "tracking.loads",
+  "tracking.documents": "tracking.documents",
+  "tracking.documentDownload": "tracking.documents",
+  "tracking.openTicket": "tracking.billing",
+  "tracking.acknowledge": "tracking.act",
+  "tracking.approve": "tracking.act",
+  "tracking.dispute": "tracking.act",
+  "tracking.comment": "tracking.act",
+  "tracking.sign": "tracking.act",
+} as const satisfies Record<string, TrackingPermission>;
+
+/** A customer action and a document download are refused when their audit row cannot be written. */
+export const TRACKING_SENSITIVE_PERMISSIONS: readonly TrackingPermission[] = ["tracking.act", "tracking.documents"];
+
+export function trackingPermissionForProcedure(name: string): TrackingPermission | null {
+  return (TRACKING_PROCEDURE_PERMISSIONS as Record<string, TrackingPermission>)[name] ?? null;
 }
