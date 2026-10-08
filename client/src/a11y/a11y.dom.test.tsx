@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NEEDS_A_RENDERER, VIEWPORTS, describeRun, runAxe, setViewport } from "./axeHarness";
 import { DisposalFinderView, type DisposalFinderViewProps } from "../pages/DisposalFinderView";
 import { CommercialOfficeView, type CommercialOfficeViewProps } from "../pages/CommercialOfficeView";
+import { MarketplaceView, type MarketplaceViewProps } from "../pages/MarketplaceView";
 import { DispatchReadinessView, type DispatchReadinessViewProps } from "../dispatch/DispatchReadinessView";
+import { DispatchJobDetailView, type DispatchJobDetailViewProps } from "../dispatch/DispatchJobDetailView";
 import { SourcedPanel } from "../showcase/SourcedPanel";
 import { WidgetBoard } from "../widgets/WidgetBoard";
 import { WidgetTileShell } from "../widgets/WidgetTileShell";
@@ -17,11 +19,75 @@ import type { BoardTileView } from "../widgets/WidgetBoard";
 import { listOfferable } from "../../../server/_core/widgetService";
 import type { RoleActor } from "../../../server/_core/roleActor";
 import { demonstration, fromQuery } from "../showcase/panelSource";
-import { LoginView } from "../pages/LoginView";
-import { NoPortalAvailable, OrganizationSelectionRequired, PortalChooser } from "../portal/PortalChooser";
 import { WorkCalendarView, type WorkCalendarViewProps } from "../pages/WorkCalendarView";
+import { TrackingView } from "../tracking/TrackingView";
+import { fixtureLoaded, fixtureStatus, fixtureTicket } from "../tracking/trackingFixtures";
+import { ClientPortalView } from "../portal/client/ClientPortalView";
+import { fixtureClient } from "../portal/client/clientFixtures";
+import { SignInView } from "../session/SignInView";
+import { WorkspaceChooserView } from "../session/WorkspaceChooserView";
+import { AccessDeniedView } from "../session/AccessDeniedView";
+import { PeopleAccessView, type PeopleAccessViewProps } from "../people/PeopleAccessView";
+import { CustomersView, type CustomerProfile, type CustomersViewProps } from "../pages/CustomersView";
+import { ContractView, type ContractDetail, type ContractViewProps } from "../pages/ContractView";
+import { RateSheetView, type RateSheetDetail, type RateSheetViewProps } from "../pages/RateSheetView";
+import { FileManagerView } from "../records/FileManagerView";
+import { counts as fileCounts, detail as fileDetail, fileManagerProps } from "../test/fileManagerFixtures";
+import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/BoardPanelView";
+import { presentOpenWork } from "../portal/boardModel";
+import { HosLogbookView, type SchedulesOnRecord } from "../showcase/hos/HosLogbookView";
+import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/hos/hosDemoLedger";
+import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
+
+/** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
+const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
+  <HosLogbookView scenarios={HOS_SCENARIOS} selected={key} onSelect={() => {}} model={buildHosShowcase(scenarioByKey(key))} schedules={schedules} />
+);
+
+/** 0205/0206 — the Board, read in a cab: conversations with a queued message, and an open-work card. */
+function board(o: Partial<BoardPanelViewProps> = {}): BoardPanelViewProps {
+  const at = new Date("2026-10-20T14:00:00Z");
+  const channels = [{ channelRef: "CH-D", type: "dispatch", name: "Dispatch — North", unacknowledged: 0 }, { channelRef: "CH-S", type: "safety", name: "Safety", unacknowledged: 1 }];
+  return {
+    online: false, durableQueue: false, tab: "dispatch", onTab: () => {},
+    channels: { kind: "loaded", value: channels }, visibleChannels: channels.slice(0, 1), selectedChannel: "CH-D", onSelectChannel: () => {},
+    messages: { kind: "loaded", value: [{ messageRef: "MSG-1", authorLabel: "User 7", mine: false, priority: "urgent", body: "Road closed at KM 42", deviceCreatedAt: at, serverReceivedAt: at, requiresAcknowledgement: true, acknowledgedByMe: false, pendingAcknowledgement: null }] },
+    pendingMessages: [{ localId: "L-1", body: "Leaving the lease now", state: "queued", lastError: null, capturedAt: at }],
+    onSend: () => {}, onAcknowledge: () => {},
+    work: { kind: "loaded", value: [{ postRef: "OS-1", title: "Hydrovac operator", requiredRole: "driver", startsAt: new Date("2026-10-21T06:00:00Z"), place: "Hinton area", overtime: true, myResponse: "interested" }] },
+    selectedPost: null, onSelectPost: () => {}, card: { kind: "none" }, myResponse: null, pendingResponse: null, onRespond: () => {},
+    offerAnswer: { kind: "idle" }, onAnswerOffer: () => {}, queueSummary: { waiting: 1, refused: 0 }, onRetry: () => {},
+    ...o,
+  };
+}
+const boardCard = presentOpenWork(
+  { postRef: "OS-1", title: "Hydrovac operator", status: "open", requiredRole: "driver", requiredQualifications: ["H2S", "First Aid"], requiredEquipmentClass: "hydrovac",
+    location: "Hinton area", regionCode: "HINTON", startsAt: new Date("2026-10-21T06:00:00Z"), endsAt: new Date("2026-10-21T18:00:00Z"), estimatedHours: 12, overtime: true, priority: "callout" },
+  { verdict: "unknown", reasons: [{ code: "qualification_unknown", detail: "No First Aid on record — unknown is not satisfied" }], availability: "available", interestExpressed: true, readinessNotEvaluated: ["route restrictions"] },
+  { offerRef: "OFF-1", status: "offered", expiresAt: null },
+);
+import { AnalyticsDashboardView, type AnalyticsDashboardViewProps, type MetricAnswer } from "../analytics/AnalyticsDashboardView";
 
 afterEach(cleanup);
+
+/** Analytics Checkpoint C — one tile per state a reader can meet, and the drill-down open. */
+const ANALYTICS_NOW = new Date("2026-09-24T15:00:00Z");
+const metricAnswer = (o: Partial<MetricAnswer> = {}): MetricAnswer => ({
+  metricId: "maintenance.defects.open", value: 2, determination: "computed", unknowns: [], basis: 2,
+  breakdown: { critical: 1, advisory: 1 }, range: null, computedAt: new Date(ANALYTICS_NOW.getTime() - 30_000), freshnessSeconds: 120, ...o,
+});
+const analyticsProps = (o: Partial<AnalyticsDashboardViewProps> = {}): AnalyticsDashboardViewProps => ({
+  mode: "organization", onMode: () => {}, failure: null, loading: false, hiddenCount: 2, emptyReason: null,
+  scope: { derivedFrom: "membership" }, range: "today", onRange: () => {}, zone: "America/Edmonton", now: ANALYTICS_NOW,
+  onRefresh: () => {}, refreshing: false, drill: null, onDrill: () => {},
+  cards: [
+    { id: "maintenance.defects.open", name: "Open defects", family: "maintenance", description: "Defects not yet resolved.", formula: "Count of open defects.", unit: "count", unavailable: null, state: { kind: "loaded", answer: metricAnswer() } },
+    { id: "ops.trips.completed", name: "Trips completed", family: "operations", description: "Trips completed in the range.", formula: "Count of completed trips.", unit: "count", unavailable: null,
+      state: { kind: "failed", message: "network unreachable", last: metricAnswer({ metricId: "ops.trips.completed", value: 4, determination: "partial", breakdown: null, unknowns: [{ reason: "Trips marked complete with no completedAt", count: 1 }], range: { from: new Date("2026-09-24T06:00:00Z"), to: new Date("2026-09-25T06:00:00Z") } }) } },
+    { id: "maintenance.work_orders.overdue", name: "Overdue work orders", family: "maintenance", description: "Work orders past due.", formula: "Not computed.", unit: "count", unavailable: { determination: "not_derivable", reason: "Work orders carry no due date" }, state: { kind: "loading" } },
+  ],
+  ...o,
+});
 
 const finder = (): DisposalFinderViewProps => ({
   lsd: "07-18-053-18 W5M", onLsdChange: () => {}, wasteCode: "", onWasteCodeChange: () => {}, wasteCodes: ["produced_water"], onFind: () => {}, finding: false,
@@ -85,6 +151,52 @@ const readinessBlocked: DispatchReadinessViewProps["state"] = {
   },
 };
 
+/**
+ * The dispatch detail screen: a posting with one filled slot and one nobody is on — the shape that
+ * exercises both the controls and the states that say less. A required slot left open is the case
+ * the screen could not represent before the canonical slot model, so it belongs in the a11y sweep.
+ */
+const jobDetail = (o: Partial<DispatchJobDetailViewProps> = {}): DispatchJobDetailViewProps => ({
+  jobId: 41,
+  job: { kind: "loaded", job: {
+    id: 41, jobCode: "WH-2291", type: "water_haul", mode: "transport", customer: "Northgate Energy",
+    location: "04-12-052-09W5", status: "dispatched", progress: 0, eta: "14:30",
+    vehicleText: "the blue vac", driverText: "Dana",
+  } },
+  slots: {
+    kind: "loaded",
+    rows: [
+      { roleId: 900, postingId: 60, roleCode: "PRIMARY_UNIT", roleLabel: "Primary unit",
+        displayName: "Primary unit", required: true, status: "assigned",
+        operatorId: 77, operatorName: "J. Mercer", unitId: 512, unitName: "HV-0031",
+        trailerId: 640, trailerName: "TR-640",
+        requiredEquipmentClass: "vac_truck", requiredTrailerClass: null, lastEventId: 4100 },
+      { roleId: 901, postingId: 60, roleCode: "SUPPORT_UNIT", roleLabel: "Support unit",
+        displayName: "Support unit", required: true, status: "open",
+        operatorId: null, operatorName: null, unitId: null, unitName: null,
+        trailerId: null, trailerName: null,
+        requiredEquipmentClass: null, requiredTrailerClass: null, lastEventId: null },
+    ],
+    staffing: { state: "partially_staffed", filled: 1, requiredTotal: 2,
+      unfilledRoles: ["Support unit"],
+      message: "1 of 2 required roles filled. Outstanding: Support unit." },
+    planningState: "partially_staffed",
+    history: [
+      { id: 4100, roleId: 900, eventType: "assignment_created",
+        fromOperatorId: null, fromUnitId: null, toOperatorId: 77, toUnitId: 512,
+        reason: null, actorUserId: 3, occurredAt: new Date("2026-09-21T13:00:00Z") },
+    ],
+  },
+  namesResolved: true,
+  operatorChoices: [{ id: 77, label: "J. Mercer" }, { id: 78, label: "R. Okonkwo" }],
+  unitChoices: [{ id: 512, label: "HV-0031" }, { id: 513, label: "HV-0032" }],
+  mutation: { kind: "idle" },
+  canAssign: true,
+  readiness: <DispatchReadinessView {...readinessPanel(readinessBlocked)} as="panel" />,
+  onAssign: () => {}, onUnassign: () => {},
+  onRefresh: () => {}, refreshing: false, ...o,
+});
+
 const A11Y_NOW = new Date("2026-09-12T14:00:00Z");
 const a11yProv: Provenance = { source: "measured", verification: "verified", exact: true, observedAt: A11Y_NOW };
 const a11yTiles: BoardTileView[] = [
@@ -95,10 +207,91 @@ const a11yTiles: BoardTileView[] = [
 ];
 const A11Y_DRIVER: RoleActor = { roles: ["driver"], permissions: [] } as never;
 
-const a11yPortals = [
-  { portal: "field_workforce", displayName: "Field Workforce", purpose: "Perform daily work — assignments, inspections, loads, tickets, evidence" },
-  { portal: "fleet_maintenance", displayName: "Fleet Maintenance", purpose: "Work orders, defects and vehicle maintenance" },
-];
+const PERSON = {
+  userId: 123, displayName: "Dylan Hutchings", membershipStatus: "active" as const, membershipType: "employee",
+  roles: ["driver"], workspaces: ["field_workforce"], defaultWorkspace: "field_workforce",
+  effectiveFrom: "2026-01-04T00:00:00Z", effectiveTo: null, live: true,
+};
+const peopleProps = (over: Partial<PeopleAccessViewProps> = {}): PeopleAccessViewProps => ({
+  organizationName: "ABC Transport",
+  people: [PERSON, { ...PERSON, userId: 456, displayName: "Former Person", membershipStatus: "ended" as const, roles: [], workspaces: [], live: false, effectiveTo: "2026-08-01T00:00:00Z" }],
+  invitations: [
+    { invitationRef: "INV-1", emailHint: "new@example.test", displayNameHint: "R. Cardinal", roles: ["driver"], view: "pending" as const, expiresAt: "2027-10-01T00:00:00Z", invitedAt: "2026-01-02T00:00:00Z" },
+    { invitationRef: "INV-2", emailHint: "old@example.test", displayNameHint: null, roles: ["office"], view: "expired" as const, expiresAt: "2026-01-01T00:00:00Z", invitedAt: "2026-08-01T00:00:00Z" },
+  ],
+  needsResolution: [{ legacyGrantId: 88, userId: 123, displayName: "Dylan Hutchings", role: "mechanic", grantedAt: "2025-03-02T00:00:00Z" }],
+  roleCatalogue: [
+    { role: "driver", description: "Field jobs, trips and field paperwork.", workspaces: [{ key: "field_workforce", label: "Field Workforce" }] },
+    { role: "mechanic", description: "Maintenance work and work orders.", workspaces: [{ key: "fleet_maintenance", label: "Fleet Maintenance" }] },
+  ],
+  ...over,
+});
+
+/* v23.31 — the commercial screens: customers, one contract, one rate sheet, in the states a person meets. */
+const a11yHistory = [{ id: 1, eventType: "customer_created", fromStatus: null, toStatus: "active", reason: null, actorUserId: 3, actorRole: "office", occurredAt: "2026-06-01T12:00:00Z", changesJson: '{"name":{"from":null,"to":"Bighorn Energy"}}' }];
+const a11yProfile = (o: Partial<CustomerProfile> = {}): CustomerProfile => ({
+  accountRef: "CUST-1", customerNumber: "CN-2026-000007", name: "Bighorn Energy", legalName: "Bighorn Energy Ltd.", tradeName: null, customerType: "producer_operator", status: "active", holdReason: null, province: "AB", archivedAt: null, paymentTermsDays: 45,
+  taxStatus: "taxable", gstNumber: "123456789RT0001", defaultCurrency: "CAD", creditLimitCents: 25_000_000, requiresPurchaseOrder: true, requiresAfe: false, requiredReferenceKinds: ["cost_centre"], billingFrequency: "per_job", notes: null,
+  billingAddress: { line1: "1 Main St", city: "Calgary", province: "AB", postalCode: "T2P 1A1" }, physicalAddress: null, country: "CA", rowVersion: 2, archiveReason: null, createdAt: "2026-06-01", updatedAt: "2026-06-02",
+  contacts: [{ contactRef: "CT-1", displayName: "Kyle", title: "Company man", company: "Consultants Inc", phone: "403-555-0100", mobile: null, email: null, status: "active", roles: [{ roleKey: "site_contact", isPrimary: true, status: "active" }] }],
+  contracts: [{ contractRef: "CTR-1", contractNumber: "MSA-2026-014", title: "Master service agreement", status: "active", effectiveFrom: "2026-06-01", effectiveTo: null, version: 1 }],
+  rateSheets: [{ rateSheetRef: "RSH-1", name: "2026 hydrovac", sheetNumber: "RSHT-2026-000001", status: "active", currentVersion: { versionRef: "RSV-1", version: 1, effectiveFrom: "2026-06-01", effectiveTo: null }, pending: 0 }],
+  purchaseOrders: [{ poRef: "PO-1", poNumber: "PO-4471", afeNumber: null, authorizedCents: 5_000_000, validFrom: "2026-06-01", validTo: null, status: "open" }],
+  jobs: [{ snapshotRef: "JCS-1", jobId: 42, capturedAt: "2026-06-15", contractRef: "CTR-1", rateSheetVersionRef: "RSV-1", poNumber: "PO-4471", job: { jobCode: "JOB-2026-000042", status: "dispatched", type: "Hydrovac", location: "LSD 4-12" } }],
+  ...o,
+});
+const customers = (o: Partial<CustomersViewProps> = {}): CustomersViewProps => ({
+  offline: false, filter: { q: "", status: "", customerType: "", includeArchived: false }, onFilter: () => {},
+  list: { kind: "loaded", data: [{ accountRef: "CUST-1", customerNumber: "CN-2026-000007", name: "Bighorn Energy", legalName: null, customerType: "producer_operator", status: "active", holdReason: null, province: "AB", archivedAt: null, paymentTermsDays: 45 }] },
+  selected: "CUST-1", onSelect: () => {}, profile: { kind: "loaded", data: a11yProfile() }, tab: "overview", onTab: () => {},
+  history: { kind: "loaded", data: a11yHistory }, documents: { kind: "loaded", data: [] }, canWrite: true, canArchive: true,
+  onCreate: () => {}, creating: false, financialEntityId: "12", onFinancialEntityId: () => {}, onHold: () => {}, onArchive: () => {}, onReactivate: () => {}, onContactCreate: () => {},
+  onOpenContract: () => {}, onOpenRateSheet: () => {}, onOpenJob: () => {}, ...o,
+});
+const a11yContract = (o: Partial<ContractDetail> = {}): ContractDetail => ({
+  contractRef: "CTR-1", contractNumber: "MSA-2026-014", title: "Master service agreement", contractType: "msa", status: "active", version: 1, effectiveFrom: "2026-06-01", effectiveTo: "2027-05-31", poRequirement: "required", requiredReferenceKinds: [], customerReferences: { msa: "MSA-2026-014" },
+  paymentTermsDays: 30, billingInstructions: "Attach the signed ticket", notes: null, renewalKind: "manual", renewalNoticeDays: 60, usedOperationallyAt: "2026-06-15", rowVersion: 3,
+  submittedByUserId: 3, submittedAt: "2026-06-01", approvedByUserId: 4, approvedAt: "2026-06-02", approvalNote: "signed copy in the vault", suspensionReason: null, terminationReason: null,
+  customer: { accountRef: "CUST-1", name: "Bighorn Energy", customerNumber: "CN-2026-000007" }, terms: null,
+  rateSheets: [{ rateSheetRef: "RSH-1", name: "2026 hydrovac", sheetNumber: "RSHT-2026-000001", status: "active" }], documents: [{ documentRef: "DOC-1", documentType: "msa", title: "Signed MSA", version: 1, status: "current", registeredAt: "2026-06-01" }],
+  jobs: [{ snapshotRef: "JCS-1", jobId: 42, status: "current", capturedAt: "2026-06-15", job: { jobCode: "JOB-2026-000042", status: "dispatched" } }], lineage: [], history: a11yHistory, renewal: { state: "in_term", daysRemaining: 240, noticeDue: "2027-04-01" }, ...o,
+});
+const contractProps = (o: Partial<ContractViewProps> = {}): ContractViewProps => ({ offline: false, contract: { kind: "loaded", data: a11yContract() }, canWrite: true, canApprove: true, canGovern: true, busy: false, onSubmit: () => {}, onDecide: () => {}, onStatus: () => {}, onSupersede: () => {}, onOpenCustomer: () => {}, onOpenRateSheet: () => {}, onOpenContract: () => {}, onOpenJob: () => {}, ...o });
+const a11ySheet = (o: Partial<RateSheetDetail> = {}): RateSheetDetail => ({
+  rateSheetRef: "RSH-1", name: "2026 hydrovac", sheetNumber: "RSHT-2026-000001", currency: "CAD", status: "active", notes: null, confidential: true, currentVersion: "RSV-1",
+  customer: { accountRef: "CUST-1", name: "Bighorn Energy", customerNumber: "CN-2026-000007" }, contract: { contractRef: "CTR-1", contractNumber: "MSA-2026-014", title: "MSA", status: "active" },
+  versions: [
+    { versionRef: "RSV-2", version: 2, status: "draft", effectiveFrom: "2026-07-01", effectiveTo: null, contentHash: null, notes: null, submittedByUserId: null, approvedByUserId: null, approvedAt: null, rejectionReason: null, usedOperationallyAt: null, rowVersion: 1, jobs: [], lines: [{ definitionRef: "CHG-3", lineNo: 1, serviceCode: "hydrovac_hour", lineKind: "hourly_equipment", label: "Hydrovac truck", pricingMethod: "per_unit", unit: "hour", measurementBasis: "any", conditionKey: null, applicability: [], approvalStatus: "proposed", version: 1, sourceClause: null, effectiveFrom: "2026-07-01", effectiveTo: null, rateMillis: 215_000, flatCents: null, basisPoints: null, multiplierMillis: null, minimumQuantityMillis: 4000, minimumChargeCents: null, billingIncrementMillis: 250, roundingMode: "nearest", currency: "CAD" }] },
+    { versionRef: "RSV-1", version: 1, status: "approved", effectiveFrom: "2026-06-01", effectiveTo: null, contentHash: "a".repeat(64), notes: null, submittedByUserId: 3, approvedByUserId: 4, approvedAt: "2026-06-02", rejectionReason: null, usedOperationallyAt: "2026-06-15", rowVersion: 3, jobs: [{ snapshotRef: "JCS-1", jobId: 42, status: "current", capturedAt: "2026-06-15", job: { jobCode: "JOB-2026-000042" } }], lines: [
+      { definitionRef: "CHG-1", lineNo: 1, serviceCode: "hydrovac_hour", lineKind: "hourly_equipment", label: "Hydrovac truck", pricingMethod: "per_unit", unit: "hour", measurementBasis: "any", conditionKey: null, applicability: [], approvalStatus: "approved", version: 1, sourceClause: "§4.1", effectiveFrom: "2026-06-01", effectiveTo: null, rateMillis: 185_000, flatCents: null, basisPoints: null, multiplierMillis: null, minimumQuantityMillis: 4000, minimumChargeCents: null, billingIncrementMillis: 250, roundingMode: "nearest", currency: "CAD" },
+      { definitionRef: "CHG-2", lineNo: 2, serviceCode: "hydrovac_hour", lineKind: "night_shift", label: "Night shift", pricingMethod: "per_unit", unit: "hour", measurementBasis: "any", conditionKey: null, applicability: [{ kind: "shift", op: "eq", value: "night" }], approvalStatus: "approved", version: 1, sourceClause: null, effectiveFrom: "2026-06-01", effectiveTo: null, rateMillis: 215_000, flatCents: null, basisPoints: null, multiplierMillis: null, minimumQuantityMillis: null, minimumChargeCents: null, billingIncrementMillis: null, roundingMode: "nearest", currency: "CAD" },
+    ] },
+  ],
+  documents: [], history: a11yHistory, ...o,
+});
+const withheld = (): RateSheetDetail => { const s = a11ySheet({ confidential: false }); return { ...s, versions: s.versions.map(v => ({ ...v, lines: v.lines.map(({ rateMillis: _r, flatCents: _f, basisPoints: _b, multiplierMillis: _m, minimumQuantityMillis: _q, minimumChargeCents: _c, billingIncrementMillis: _i, roundingMode: _o, currency: _cu, ...rest }) => rest) })) }; };
+const sheetProps = (o: Partial<RateSheetViewProps> = {}): RateSheetViewProps => ({ offline: false, sheet: { kind: "loaded", data: a11ySheet() }, selectedVersion: null, onSelectVersion: () => {}, canPropose: true, canApprove: true, busy: false, onVersionCreate: () => {}, onLineAdd: () => {}, onLineRemove: () => {}, onSubmit: () => {}, onDecide: () => {}, onOpenCustomer: () => {}, onOpenContract: () => {}, onOpenJob: () => {}, ...o });
+
+/** P10.5 — the Marketplace at every tab, as a bidder and as the client. */
+const marketplace = (tab: MarketplaceViewProps["tab"], role: "bidder" | "client" = "bidder"): MarketplaceViewProps => {
+  const posting = { postingRef: "MKT-1", title: "Produced water haul", workType: "FLUID_HAULING", operatingArea: "Fox Creek", pickupLocation: "Fox Creek, AB", destination: "Disposal XYZ", unitsRequired: 4, equipmentType: "Tri-drive vac", requestedStart: "2026-10-24T07:00:00Z", biddingClosesAt: "2026-10-22T18:00:00Z", state: (role === "client" ? "bidding_closed" : "bidding") as "bidding" | "bidding_closed", visibility: "sealed" as const, distribution: "invite_only" as const, biddingWindow: { open: true as const, closesAt: "2026-10-22T18:00:00Z", remainingMs: 3_600_000 }, isClient: role === "client", version: 1, clientOrgRef: "ORG-CLIENT" };
+  const readiness = { verdict: "blocked" as const, dependencyFingerprint: "MR-" + "a".repeat(64), checks: [{ check: "organization", result: "PASS" as const, blocking: false, detail: "Active." }, { check: "insurance", result: "BLOCK" as const, blocking: true, detail: "Policy limit below the minimum." }, { check: "equipment", result: "WARN" as const, blocking: false, detail: "3 of 4." }, { check: "worker_qualifications", result: "UNKNOWN" as const, blocking: true, detail: "No linked worker." }], notEvaluated: [{ capability: "hos", decidedBy: "dispatch gate at assignment" }] };
+  const myBid = { bidRef: "BID-1", posting: { postingRef: "MKT-1", title: "Produced water haul", state: "bidding" as const }, state: "draft" as const, version: 1, revisions: [{ revisionNumber: 1, submittedAt: "2026-10-01T12:00:00Z", summary: "CA$21,000.00 fixed", comparableTotalCents: 2_100_000, readinessVerdict: "submittable" }], currentReadiness: readiness, readinessChangedSinceSubmission: true };
+  return {
+    tab, onTab: () => {}, busy: false,
+    postings: [posting, { ...posting, postingRef: "MKT-2", title: "Gravel haul", state: "awarded" as const, isClient: true }], selectedRef: "MKT-1", onSelect: () => {},
+    detail: { ...posting, description: "600 m³ produced water.", requirements: { workerQualificationCodes: ["H2S_ALIVE", "TDG_ROAD"], organizationDocTypes: ["wcb_clearance"], tdgRequired: true, insurance: { coverageType: "general_liability", minimumLimitCents: 500_000_000, additionalInsuredRequired: false }, equipmentClasses: ["TRI_DRIVE_VAC"], jurisdiction: "CA-AB", clientSpecific: ["Site orientation"] }, liveBidCount: 2, openBidRange: null, award: role === "client" ? { awardRef: "AWD-1", contractorOrgRef: "ORG-PRAIRIE", state: "awarded", comparableTotalCents: 1_940_000, currency: "CAD", rationale: "Four units on the date." } : null, invitations: [] },
+    clarifications: [{ clarificationRef: "CLQ-1", kind: "question" as const, status: (role === "client" ? "open" : "published") as "open" | "published", askerOrgRef: role === "client" ? "ORG-PRAIRIE" : null, question: "Is disposal included?", answer: role === "client" ? null : "Billed separately.", mine: false }, { clarificationRef: "CLQ-2", kind: "question" as const, status: "answered" as const, askerOrgRef: "ORG-ABC", question: "Tri-drive mandatory?", answer: "Yes.", mine: false }],
+    onAsk: () => {}, onAnswer: () => {}, onPublishClarification: () => {}, onNotice: () => {},
+    onPublish: () => {}, onOpenBidding: () => {}, onCloseBidding: () => {}, onCancel: () => {},
+    clientBids: role === "client" ? [{ bidRef: "BID-A", bidderOrgRef: "ORG-PRAIRIE", state: "submitted" as const, revisionCount: 2, pricing: { visible: true as const, summary: "CA$19,400.00 fixed", comparableTotalCents: 1_940_000 }, submissionReadiness: { eligibility: "eligible" as const, checks: [{ check: "insurance", result: "PASS" as const }], blockerCount: 0, warningCount: 0 }, currentReadiness: { eligibility: "not_currently_eligible" as const, checks: [{ check: "insurance", result: "BLOCK" as const }], blockerCount: 1, warningCount: 0 }, readinessChangedSinceSubmission: true, unitsOffered: 4 }, { bidRef: "BID-B", bidderOrgRef: "ORG-ABC", state: "shortlisted" as const, revisionCount: 1, pricing: { visible: false as const, reason: "sealed" }, submissionReadiness: null, currentReadiness: { eligibility: "eligible_with_warnings" as const, checks: [{ check: "equipment", result: "WARN" as const }], blockerCount: 0, warningCount: 1 }, readinessChangedSinceSubmission: false, unitsOffered: 3 }] : [],
+    onShortlist: () => {}, onAward: () => {}, onIssueContract: () => {}, onNewPosting: () => {},
+    readiness: role === "bidder" ? readiness : null, myBidOnSelected: role === "bidder" ? myBid : null, onSaveDraft: () => {}, onSubmit: () => {}, onWithdraw: () => {},
+    myBids: [myBid, { ...myBid, bidRef: "BID-9", state: "rejected" as const }],
+    contracts: [{ contractRef: "CON-1", postingTitle: null, clientOrgRef: "ORG-CLIENT", contractorOrgRef: "ORG-ME", isClient: role === "client", isContractor: role === "bidder", state: "issued" as const, jobCode: "JOB-X", chainNumber: "JOB-X-C01", dispatchPostingNumber: null }, { contractRef: "CON-2", postingTitle: null, clientOrgRef: "ORG-CLIENT", contractorOrgRef: "ORG-ME", isClient: false, isContractor: true, state: "dispatched" as const, jobCode: "JOB-Y", chainNumber: "JOB-Y-C01", dispatchPostingNumber: "POST-1" }],
+    onDispatch: () => {},
+  };
+};
 
 /** The work calendar, the board and the reminders, one tab each. A projected entry and a redacted one are both on the calendar, because both are states a reader must be able to tell apart. */
 const A11Y_TZ = "America/Edmonton";
@@ -122,34 +315,116 @@ const surfaces = [
   { name: "work — calendar", render: () => render(<WorkCalendarView {...workProps("calendar")} />) },
   { name: "work — tasks", render: () => render(<WorkCalendarView {...workProps("tasks")} />) },
   { name: "work — reminders", render: () => render(<WorkCalendarView {...workProps("reminders")} />) },
+  { name: "customers — overview", render: () => render(<CustomersView {...customers()} />) },
+  { name: "customers — contacts, with the add form", render: () => render(<CustomersView {...customers({ tab: "contacts" })} />) },
+  { name: "customers — contracts and rate sheets", render: () => render(<CustomersView {...customers({ tab: "rate_sheets" })} />) },
+  { name: "customers — jobs", render: () => render(<CustomersView {...customers({ tab: "jobs" })} />) },
+  { name: "customers — billing settings and governance", render: () => render(<CustomersView {...customers({ tab: "billing" })} />) },
+  { name: "customers — audit history", render: () => render(<CustomersView {...customers({ tab: "history" })} />) },
+  { name: "customers — on hold, offline", render: () => render(<CustomersView {...customers({ offline: true, profile: { kind: "loaded", data: a11yProfile({ status: "on_hold", holdReason: "90 days overdue" }) } })} />) },
+  { name: "customers — archived", render: () => render(<CustomersView {...customers({ tab: "billing", profile: { kind: "loaded", data: a11yProfile({ status: "inactive", archivedAt: "2026-08-01", archiveReason: "ceased trading" }) } })} />) },
+  { name: "customers — empty list, nothing selected", render: () => render(<CustomersView {...customers({ selected: null, list: { kind: "empty", note: "No customer matches." } })} />) },
+  { name: "customers — read refused", render: () => render(<CustomersView {...customers({ list: { kind: "unauthorized" }, profile: { kind: "unauthorized" } })} />) },
+  { name: "customers — read failed", render: () => render(<CustomersView {...customers({ list: { kind: "failed", message: "Database unavailable" }, profile: { kind: "loading" } })} />) },
+  { name: "contract — active, frozen by a job", render: () => render(<ContractView {...contractProps()} />) },
+  { name: "contract — awaiting approval", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "pending_approval", usedOperationallyAt: null, approvedAt: null, approvedByUserId: null, documents: [], jobs: [], rateSheets: [] }) } })} />) },
+  { name: "contract — suspended", render: () => render(<ContractView {...contractProps({ contract: { kind: "loaded", data: a11yContract({ status: "suspended", suspensionReason: "insurance lapsed" }) } })} />) },
+  { name: "contract — read failed", render: () => render(<ContractView {...contractProps({ contract: { kind: "failed", message: "Database unavailable" } })} />) },
+  { name: "rate sheet — a draft version with the line form", render: () => render(<RateSheetView {...sheetProps({ selectedVersion: "RSV-2" })} />) },
+  { name: "rate sheet — the approved version, frozen by a job", render: () => render(<RateSheetView {...sheetProps({ selectedVersion: "RSV-1" })} />) },
+  { name: "rate sheet — prices withheld", render: () => render(<RateSheetView {...sheetProps({ sheet: { kind: "loaded", data: withheld() }, canPropose: false, canApprove: false })} />) },
+  { name: "rate sheet — loading, offline", render: () => render(<RateSheetView {...sheetProps({ offline: true, sheet: { kind: "loading" } })} />) },
   { name: "disposal finder", render: () => render(<DisposalFinderView {...finder()} />) },
   { name: "dispatch readiness — blocked", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked)} />) },
   { name: "dispatch readiness — query failed", render: () => render(<DispatchReadinessView {...readinessPanel({ kind: "failed", message: "Database unavailable" })} />) },
   { name: "dispatch readiness — capability picture", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked, readinessCapabilities, { status: "BLOCKED", explanation: "1 capability blocked; 1 was not evaluated.", missingRequired: [] })} />) },
   { name: "dispatch readiness — scheduling strip", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked)} scheduling={{ kind: "loaded", assessment: { verdict: "NOT_FEASIBLE", summary: "Dylan and Unit 147 are available from 06:00Z, but the remaining hours of service mean the projected job cannot finish before the duty window ends at 10:00Z.", availableFrom: "2026-09-12T06:00:00Z", dutyWindowEndsAt: "2026-09-12T10:00:00Z", window: { from: "2026-09-12T06:00:00Z", to: "2026-09-12T18:00:00Z" }, basis: "window as asked", findings: [{ engine: "calendar", state: "ok", line: "Rostered and free from 06:00Z.", ref: null, deepLink: null }, { engine: "hos", state: "block", line: "The remaining hours of service mean the projected job cannot finish before the duty window ends.", ref: "hos.status:7@2026-09-12T06:00:00.000Z", deepLink: "/hos-verification" }] } }} />) },
   { name: "dispatch readiness — scheduling failed", render: () => render(<DispatchReadinessView {...readinessPanel(readinessBlocked)} scheduling={{ kind: "failed", message: "Requires work.scheduling" }} />) },
+  { name: "dispatch detail — a filled slot and an open one", render: () => render(<DispatchJobDetailView {...jobDetail()} />) },
+  { name: "dispatch detail — job with no posting", render: () => render(<DispatchJobDetailView {...jobDetail({ slots: { kind: "no_posting" } })} />) },
+  // A refused write is an alert a screen reader must reach; it is the state most likely to be
+  // styled into a corner and never announced.
+  { name: "dispatch detail — a refused write", render: () => render(<DispatchJobDetailView {...jobDetail({ mutation: { kind: "conflict", roleId: 900, message: "This slot changed since you loaded it." } })} />) },
+  { name: "dispatch detail — read-only dispatcher", render: () => render(<DispatchJobDetailView {...jobDetail({ canAssign: false })} />) },
+  { name: "dispatch detail — job outside the readable window", render: () => render(<DispatchJobDetailView {...jobDetail({ job: { kind: "outside_window" } })} />) },
   { name: "commercial office — organizations", render: () => render(<CommercialOfficeView {...office("organizations")} />) },
   { name: "commercial office — documents", render: () => render(<CommercialOfficeView {...office("documents")} />) },
   { name: "commercial office — disposal", render: () => render(<CommercialOfficeView {...office("disposal")} />) },
   { name: "commercial office — month close", render: () => render(<CommercialOfficeView {...office("month_close")} />) },
+  { name: "marketplace — board as a bidder", render: () => render(<MarketplaceView {...marketplace("board")} />) },
+  { name: "marketplace — board as the client", render: () => render(<MarketplaceView {...marketplace("board", "client")} />) },
+  { name: "marketplace — my bids", render: () => render(<MarketplaceView {...marketplace("bids")} />) },
+  { name: "marketplace — invitations", render: () => render(<MarketplaceView {...marketplace("invitations")} />) },
+  { name: "marketplace — awards", render: () => render(<MarketplaceView {...marketplace("awards")} />) },
+  { name: "marketplace — contracts", render: () => render(<MarketplaceView {...marketplace("contracts")} />) },
+  { name: "marketplace — completed", render: () => render(<MarketplaceView {...marketplace("completed")} />) },
   { name: "showcase panel — records", render: () => render(<SourcedPanel title="Saved decisions" source={fromQuery("x.list", [{ id: 1 }])}><p>body</p></SourcedPanel>) },
   { name: "widget board", render: () => render(<WidgetBoard name="Yard mornings" seeded={false} deviceClass="desktop" tiles={a11yTiles} />) },
   { name: "widget tile — blocked", render: () => render(<WidgetTileShell title="Unit Readiness" variant="status" payload={blocked([{ code: "A", detail: "Annual inspection expired" }])} />) },
   { name: "widget tile — unknown", render: () => render(<WidgetTileShell title="Hours Remaining" variant="kpi" payload={unknown("no verified duty record loaded")} />) },
   { name: "add-widget picker", render: () => render(<AddWidgetPicker offers={listOfferable(A11Y_DRIVER)} alreadyAdded={[]} onAdd={() => {}} />) },
   { name: "showcase panel — demonstration", render: () => render(<SourcedPanel title="Route alternatives" source={demonstration("no routing engine result is read on this page")}><p>body</p></SourcedPanel>) },
-  // The sign-in and workspace-selection screens. Read in a cab and in a shop,
-  // on a phone and on a desktop, which is exactly what the three viewports are
-  // for. Each error state is run separately: the alert and status regions only
-  // exist in those states, and a rule that never sees them has not checked them.
-  { name: "login — first visit", render: () => render(<LoginView reason="unauthenticated" busy={false} onSignIn={() => {}} />) },
-  { name: "login — session expired", render: () => render(<LoginView reason="expired" busy={false} detail="Signed out after inactivity" onSignIn={() => {}} />) },
-  { name: "login — sign-in failed", render: () => render(<LoginView reason="auth_error" busy={false} detail="invalid oauth state" onSignIn={() => {}} />) },
-  { name: "login — in flight", render: () => render(<LoginView reason="unauthenticated" busy onSignIn={() => {}} />) },
-  { name: "workspace chooser", render: () => render(<PortalChooser options={a11yPortals} notReached={[{ portal: "executive", displayName: "Executive", purpose: "company-wide performance" }]} onChoose={() => {}} />) },
-  { name: "workspace chooser — declined default and link", render: () => render(<PortalChooser options={a11yPortals} rejectedDefault="executive" rejectedRequest="executive" onChoose={() => {}} />) },
-  { name: "no workspace available", render: () => render(<NoPortalAvailable notReached={a11yPortals} onSignOut={() => {}} />) },
-  { name: "organization selection required", render: () => render(<OrganizationSelectionRequired detail="member of 2 organizations" />) },
+  // 0245 — the customer's tracking page, read on a phone at a lease and on a desktop in an office.
+  // The stale-position and refused states are run separately: the alert and the emphasis only exist there.
+  { name: "tracking — job in progress", render: () => render(<TrackingView state={fixtureLoaded()} />) },
+  { name: "tracking — stale position, live ended", render: () => render(<TrackingView state={fixtureLoaded({ status: fixtureStatus({ live: { available: false, reason: "live tracking ended 24 h after completion", until: null }, location: { mode: "live", position: { latitude: 53.12, longitude: -116.65, precision: "approximate" }, recordedAt: null, ageMinutes: 60, stale: true, note: "stale" } }) })} />) },
+  { name: "tracking — finalized and invoiced ticket", render: () => render(<TrackingView state={fixtureLoaded({ tickets: [fixtureTicket({ status: "INVOICED", finalized: { totalCents: 101_750, at: "2026-09-24T14:00:00Z", label: "Finalized ticket total, before taxes" }, invoiced: { invoiceNumber: "INV-2026-000009", status: "sent", subtotalCents: 101_750, taxCents: 5_088, totalCents: 106_838 }, actions: { acknowledge: false, approve: false, dispute: false, comment: false, sign: false } })] })} />) },
+  { name: "tracking — nothing released, no loads", render: () => render(<TrackingView state={fixtureLoaded({ loads: { total: 0, completed: 0, active: 0, items: [] }, documents: [], tickets: null })} />) },
+  { name: "tracking — refused", render: () => render(<TrackingView state={{ kind: "refused", message: "This tracking link has been revoked" }} />) },
+  { name: "tracking — loading", render: () => render(<TrackingView state={{ kind: "loading" }} />) },
+  { name: "tracking — download failed", render: () => render(<TrackingView state={fixtureLoaded()} error="Stored document does not match its recorded hash — not served" />) },
+  // 0245 — the client services portal, every section: read in a field office and on a phone at a lease.
+  { name: "client portal — dashboard", render: () => render(<ClientPortalView {...fixtureClient()} />) },
+  { name: "client portal — active jobs", render: () => render(<ClientPortalView {...fixtureClient({ section: "active" })} />) },
+  { name: "client portal — job tracking", render: () => render(<ClientPortalView {...fixtureClient({ section: "tracking" })} />) },
+  { name: "client portal — loads", render: () => render(<ClientPortalView {...fixtureClient({ section: "loads" })} />) },
+  { name: "client portal — documents", render: () => render(<ClientPortalView {...fixtureClient({ section: "documents" })} />) },
+  { name: "client portal — invoices", render: () => render(<ClientPortalView {...fixtureClient({ section: "invoices" })} />) },
+  { name: "client portal — open billing", render: () => render(<ClientPortalView {...fixtureClient({ section: "billing" })} />) },
+  { name: "client portal — contacts", render: () => render(<ClientPortalView {...fixtureClient({ section: "contacts" })} />) },
+  { name: "client portal — error and empty", render: () => render(<ClientPortalView {...fixtureClient({ section: "documents", documents: [], error: "Database unavailable", loading: true })} />) },
+  // v23.31 — the screens a person meets before anything else. A driver signs in
+  // on a phone in a cab and a mechanic on a shop tablet with wet hands, so these
+  // are the last surfaces in the product that may fail a contrast or a name-role
+  // rule.
+  { name: "sign in", render: () => render(<SignInView methods={[{ key: "leaseos", label: "Sign in to LeaseOS", detail: "LeaseOS uses your organization's single sign-on.", onSelect: () => {} }]} notice="Your session has ended. Sign in to continue." />) },
+  { name: "sign in — refused", render: () => render(<SignInView methods={[{ key: "leaseos", label: "Sign in to LeaseOS", detail: "single sign-on", onSelect: () => {} }]} error="Sign-in could not be completed. Try again." intendedLabel="the page you were opening (/portal/field_workforce)" />) },
+  { name: "workspace chooser", render: () => render(<WorkspaceChooserView displayName="Dana Reyes" workspaces={[{ key: "field_workforce", label: "Field", description: "Driver operations, jobs, routes and paperwork" }, { key: "fleet_maintenance", label: "Mechanic", description: "Work orders, repairs and vehicle maintenance" }]} activeWorkspace="field_workforce" onSelectWorkspace={() => {}} onSignOut={() => {}} />) },
+  { name: "organization chooser", render: () => render(<WorkspaceChooserView organizations={[{ orgRef: "ORG-A", name: "ABC Transport", membershipType: "employee" }, { orgRef: "ORG-B", name: "Northern Hauling", membershipType: "contractor" }]} activeOrgRef={null} workspaces={[]} onSelectWorkspace={() => {}} onSelectOrganization={() => {}} />) },
+  { name: "access denied — no workspace", render: () => render(<AccessDeniedView kind="no_workspace" onSignOut={() => {}} />) },
+  { name: "access denied — workspace not open", render: () => render(<AccessDeniedView kind="workspace_not_open" onGoToWorkspace={() => {}} workspaceLabel="Field" onSignOut={() => {}} />) },
+
+  // B23.2 — People & Access. An administrative screen, and a manager may reach
+  // it from a phone in a yard, so all four sections and the person detail go
+  // through the rules rather than only the one that happens to render first.
+  { name: "people & access — active", render: () => render(<PeopleAccessView {...peopleProps()} />) },
+  { name: "people & access — invitations", render: () => render(<PeopleAccessView {...peopleProps({ section: "invitations", issuedLink: { invitationRef: "INV-1", token: "tok" } })} />) },
+  { name: "people & access — needs resolution", render: () => render(<PeopleAccessView {...peopleProps({ section: "resolution" })} />) },
+  { name: "people & access — former", render: () => render(<PeopleAccessView {...peopleProps({ section: "former" })} />) },
+  { name: "people & access — person detail", render: () => render(<PeopleAccessView {...peopleProps({ selected: { person: PERSON, workspaceOptions: [{ key: "field_workforce", label: "Field Workforce" }] } })} />) },
+  { name: "people & access — refusal", render: () => render(<PeopleAccessView {...peopleProps({ error: "This is the last management access in ABC Transport." })} />) },
+
+  // 0205/0206 — the Board, read in a cab: three states, the alert regions included.
+  { name: "board — offline conversation with a queued message and a bulletin to acknowledge", render: () => render(<BoardPanelView {...board()} />) },
+  { name: "board — a write the device refused and conversations that failed to load", render: () => render(<BoardPanelView {...board({ online: true, writeNotice: "Not signed in to an organization on this device — nothing was kept", channels: { kind: "failed", message: "Network down" }, visibleChannels: [] })} />) },
+  { name: "board — open-work card with an offer", render: () => render(<BoardPanelView {...board({ online: true, tab: "open_work", selectedPost: "OS-1", card: { kind: "loaded", value: boardCard }, pendingResponse: { response: "interested", state: "queued", lastError: null } })} />) },
+  // The Records & File Manager: folders, list and inspector together, then the states that only
+  // exist when something is refused or missing — an alert must be reachable in each.
+  { name: "records — list and inspector", render: () => render(<FileManagerView {...fileManagerProps()} />) },
+  { name: "records — nothing selected, empty folder", render: () => render(<FileManagerView {...fileManagerProps({ folder: "billing", selectedId: null, detail: { kind: "none" }, list: { kind: "loaded", rows: [], counts: fileCounts, truncated: true, reach: { categories: [], own: true, canVerify: false } } })} />) },
+  { name: "records — integrity failure and withheld history", render: () => render(<FileManagerView {...fileManagerProps({ notice: { tone: "error", text: "File storage is not reachable from this server" }, detail: { kind: "loaded", detail: fileDetail({ lifecycle: "integrity_failed", accessHistory: null, legalHold: { active: true, holds: [{ holdNumber: "LH-2201", matterRef: "MAT-221", status: "active", placedAt: new Date("2026-09-12T00:00:00Z"), releasedAt: null }] } }) } })} />) },
+  // Integration checkpoint 1 — the HOS/ELD logbook showcase: a full day with the server's schedules, a correction
+  // with the read refused (the alert), a device chain gap, and an empty ledger with no designated day.
+  { name: "HOS showcase — working day, schedules on record", render: () => render(hos("typical_day", { kind: "loaded", profiles: [{ profileKey: "AB_PROVINCIAL", label: "Alberta", verificationStatus: "unverified", limitCount: 8, verifiedLimits: 0 }], verified: 0, unverified: 1 })) },
+  { name: "HOS showcase — correction, schedules refused", render: () => render(hos("correction", { kind: "refused", message: "UNAUTHORIZED" })) },
+  { name: "HOS showcase — device chain gap", render: () => render(hos("chain_gap")) },
+  { name: "HOS showcase — nothing on the ledger", render: () => render(hos("no_record", { kind: "loaded", profiles: [], verified: 0, unverified: 0 })) },
+  { name: "records — list failed, record refused", render: () => render(<FileManagerView {...fileManagerProps({ list: { kind: "failed", message: "Database unavailable" }, detail: { kind: "failed", message: "Record 1 not found" } })} />) },
+  // Analytics Checkpoint C — a manager reads this on a phone in a yard as often as at a desk.
+  { name: "analytics — organization tiles", render: () => render(<AnalyticsDashboardView {...analyticsProps()} />) },
+  { name: "analytics — drill-down open", render: () => render(<AnalyticsDashboardView {...analyticsProps({ drill: { metricId: "maintenance.defects.open", name: "Open defects", unit: "count", state: { kind: "loaded", answer: metricAnswer(), truncated: false, rows: [{ key: "defect:1", record: { table: "maintenanceDefects", id: 1, ref: null }, label: "Brake chamber leak", at: new Date("2026-09-20T14:00:00Z"), fields: { unitId: 7, severity: "critical", status: "open" } }] } } })} />) },
+  { name: "analytics — a driver's own numbers, none linked", render: () => render(<AnalyticsDashboardView {...analyticsProps({ mode: "mine", onMode: null, cards: [], hiddenCount: 0, emptyReason: "No operator record is linked to your login" })} />) },
+  { name: "analytics — could not be read", render: () => render(<AnalyticsDashboardView {...analyticsProps({ failure: "Database unavailable" })} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {

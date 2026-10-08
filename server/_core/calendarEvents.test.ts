@@ -1,5 +1,5 @@
 /**
- * 0170 — the events the calendar owns, expanded; and the availability read that has nowhere to
+ * 0247 — the events the calendar owns, expanded; and the availability read that has nowhere to
  * put a title.
  */
 import { describe, expect, it } from "vitest";

@@ -1,5 +1,5 @@
 /**
- * 0170 — the contract a voice or AI layer calls to create a reminder.
+ * 0247 — the contract a voice or AI layer calls to create a reminder.
  *
  * Pure. No network, no database, and — deliberately — no language in it.
  *

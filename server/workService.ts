@@ -1,5 +1,5 @@
 /**
- * 0170 — the work calendar, the task board and the reminder engine, against the database.
+ * 0247 — the work calendar, the task board and the reminder engine, against the database.
  *
  * The engines in `_core` decide (recurrence, workTasks, reminders, calendarEvents,
  * workProjections); this file reads rows, hands them to those engines, and writes what they
@@ -17,7 +17,6 @@
 
 import { and, asc, desc, eq, inArray, isNull, like, lte, or, sql, type SQL } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
-import { TRPCError } from "@trpc/server";
 import {
   calendarEventParticipants, calendarEvents, domainEventOutbox, recurrenceRules, reminderActions, reminders, workAuditEvents,
   workTaskChecklistItems, workTaskDependencies, workTasks, workflowNotifications,
@@ -51,8 +50,16 @@ export function orgWhere(column: MySqlColumn, acting: ActingScope): SQL {
 
 export const workRef = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
-export class WorkRefusal extends TRPCError {}
-const refuse = (code: "NOT_FOUND" | "FORBIDDEN" | "PRECONDITION_FAILED" | "BAD_REQUEST", message: string) => new TRPCError({ code, message });
+/**
+ * A refusal the engine makes, carrying the status it deserves without this module importing tRPC:
+ * the worker reaches this service through the sweep, and the worker's graph carries no server
+ * framework (server/productionDependencyBoundary.test.ts). The router gives it its status
+ * (`refusing` in workRouter.ts); the sweep logs it.
+ */
+export class WorkRefusal extends Error {
+  constructor(public readonly code: "NOT_FOUND" | "FORBIDDEN" | "PRECONDITION_FAILED" | "BAD_REQUEST", message: string) { super(message); this.name = "WorkRefusal"; }
+}
+const refuse = (code: WorkRefusal["code"], message: string) => new WorkRefusal(code, message);
 
 /* ------------------------------------------------------------------ */
 /* Recurrence rules                                                     */

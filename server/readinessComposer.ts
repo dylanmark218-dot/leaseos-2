@@ -26,29 +26,41 @@ import { and, desc, eq, inArray, isNull, or as sqlOr } from "drizzle-orm";
 import { hosAttestations } from "../drizzle/schema";
 import { faultDispatchEffect } from "./_core/telematics";
 import { getDb } from "./db";
+import type { DbOrTx } from "./_core/dbTypes";
 import {
   complianceDocuments, dispatchPostings, fieldDevices, insuranceCoveredEntities, insurancePolicies, insurancePolicyCoverages,
   jobs, maintenanceDefects, measurementDeviceAssignments, measurementDevices, calibrationEvents, operators, roadsideServiceEvents,
-  units, workOrderReleases,
+  units, workOrderReleases, unitHolds,
   coreRecordOwnership, enforcementEvents, outOfServiceOrders,
   faultCodes,
   communicationCoverage, communicationPolicies, companyRadioAuthorizations, radioChannels,
-  roadGraphEdges, roadRadioAssignments, routeApprovals, unitRadioCapabilities,
+  roadGraphEdges, roadRadioAssignments, routeApprovals, routeEvidenceEntries, unitRadioCapabilities,
   academyQualifications, academyRequirements, academyRequirementBindings, academyDirectSupervisionRecords,
+  driverRequirementBindings, operatorEquipmentAuthorizations,
+  loadProfiles,
 } from "../drizzle/schema";
+import { APPROVED_OVERRIDE_POLICIES, CLASSIFICATION_VERSION, classifyBlocker, mergeFindings, type ComplianceFinding } from "./_core/complianceFinding";
+import { canonicalJson, sha256 } from "./_core/auditPackage";
 import {
   evaluateDispatchReadiness, type CredentialState, type DispatchBlocker, type DispatchEligibility, type EligibilityVerdict, type ReadinessInput,
 } from "./_core/dispatchReadiness";
 import { computeEligibilityFingerprint, type EligibilityFacts } from "./_core/dispatchAward";
-import { assessCoverage, type PolicyRecord } from "./_core/insuranceRisk";
+import { assessCoverage, INSURANCE_PROOF_DOC_TYPES, proofFromDocuments, type PolicyRecord, type ProofOfCoverage } from "./_core/insuranceRisk";
 import { calibrationEffectOnUse, calibrationStatus, type CalibrationEvent } from "./_core/requirementEngine";
-import { medicalFitnessForDispatch } from "./_core/compliancePassport";
+import { MEDICAL_FITNESS_DOC_TYPES, medicalFitnessForDispatch } from "./_core/compliancePassport";
+import { complianceRequirementValidity, driverLicenceVerdict } from "./_core/complianceDocumentValidity";
 import { trainingDispatchDecision } from "./_core/trainingAcademy";
+import { bindingApplies, evaluateDriverReadiness, requirementFromBinding, type BindingFacts, type DriverReadiness, type DriverRequirement } from "./_core/driverPortfolio";
+import { equipmentAuthorizationsInOrg } from "./driverPortfolioService";
 import { listRoleNamesAnyScope } from "./db";
 import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
+import { recheckRouteApproval } from "./routeDependencies";
+import { evaluateSegments, NoVehicleProfile, routeCheckBlockers } from "./routeLegality";
+import type { RequiredCheck } from "./_core/routingCompiler";
 import { enforcementReadiness, type OosOrder, type OosScope } from "./_core/enforcement";
 import { currentReleaseEvidenceFor, type StoredRelease } from "./_core/mechanicRelease";
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
+import { commercialReadinessForJob } from "./customerCommercialService";
 import {
   ADVISORY_POLICY, communicationBlockers, planCommunications,
   type CommunicationPolicy, type CoverageObservation, type GeoCondition, type PathSegment,
@@ -64,6 +76,12 @@ export type ReadinessSubject = {
   routeApprovalRef?: string | null;
   /** Working alone, for the policy rule that only applies then. */
   loneWorker?: boolean;
+  /**
+   * 0202 — when the work ends, when the caller knows. A mandatory ticket that
+   * lapses before then does not cover the job. Absent, credentials are judged
+   * at `now` only, which is what every existing caller already got.
+   */
+  workEndsAt?: Date | null;
   /**
    * v22.20 — active out-of-service orders and unresolved inspections covering
    * this operator, unit or trailer.
@@ -98,6 +116,25 @@ export async function currentCommunicationPolicy(db: NonNullable<Awaited<ReturnT
 }
 
 /* ------------------------------------------------------------------ */
+/* Fleet portfolio holds (0200)                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One active `unitHolds` row as a blocker, by its effect (docs/fleet/FLEET_PORTFOLIO_FOUNDATION_RECONCILIATION.md R-1):
+ *   out_of_service (a safety hold) — blocking, overridable by no one;
+ *   block — blocking, releasable only under an approved override policy (classification), of which none exist;
+ *   warn — review, a manager may acknowledge it.
+ * The way to move a held unit is to release the hold, which a second person does.
+ */
+function holdBlocker(subject: "unit" | "trailer", unitNumber: string, h: { holdRef: string; holdType: string; dispatchEffect: "warn" | "block" | "out_of_service"; reason: string }): DispatchBlocker {
+  const who = subject === "unit" ? "truck" : "trailer";
+  const label = `${subject === "unit" ? "Unit" : "Trailer"} ${unitNumber} — ${h.holdType} hold ${h.holdRef}: ${h.reason}`;
+  if (h.dispatchEffect === "out_of_service") return { code: `${subject}_hold_${h.holdType}`, label, severity: "blocking", subject: who, overridable: false };
+  if (h.dispatchEffect === "block") return { code: `${subject}_hold_${h.holdType}`, label, severity: "blocking", subject: who, overridable: true, overrideAuthority: "manager" };
+  return { code: `${subject}_hold_${h.holdType}_warning`, label, severity: "review", subject: who, overridable: true, overrideAuthority: "manager" };
+}
+
+/* ------------------------------------------------------------------ */
 /* Enforcement state, read from the canonical table                    */
 /* ------------------------------------------------------------------ */
 
@@ -123,14 +160,16 @@ const subjectRefForOperator = (id: number) => `operator:${id}`;
  *
  * One query for the events, one for their orders. No per-subject round trip.
  */
-async function loadEnforcementState(
-  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
-  ids: { unitId: number | null; trailerId: number | null; operatorId: number },
-): Promise<NonNullable<ReadinessSubject["enforcement"]>> {
+export async function loadEnforcementState(
+  db: DbOrTx,
+  // The operator is optional so the portfolio's unit state (fleetPortfolioService) reads orders through
+  // this one loader rather than a copy of it. Readiness always passes one.
+  ids: { unitId: number | null; trailerId: number | null; operatorId: number | null },
+): Promise<NonNullable<ReadinessSubject["enforcement"]> & { version: string }> {
   const subjects: { subjectRef: string; scope: OosScope }[] = [];
   if (ids.unitId != null) subjects.push({ subjectRef: subjectRefForUnit(ids.unitId), scope: "vehicle" });
   if (ids.trailerId != null) subjects.push({ subjectRef: subjectRefForTrailer(ids.trailerId), scope: "trailer" });
-  subjects.push({ subjectRef: subjectRefForOperator(ids.operatorId), scope: "driver" });
+  if (ids.operatorId != null) subjects.push({ subjectRef: subjectRefForOperator(ids.operatorId), scope: "driver" });
 
   // The organization this readiness belongs to, from the unit when there is one.
   let orgRef: string | null = null;
@@ -145,18 +184,19 @@ async function loadEnforcementState(
   const eventFilters = [
     ids.unitId != null ? eq(enforcementEvents.unitId, ids.unitId) : null,
     ids.trailerId != null ? eq(enforcementEvents.trailerId, ids.trailerId) : null,
-    eq(enforcementEvents.operatorId, ids.operatorId),
+    ids.operatorId != null ? eq(enforcementEvents.operatorId, ids.operatorId) : null,
   ].filter((f): f is NonNullable<typeof f> => f != null);
+  if (!eventFilters.length) return { subjects, orders: [], unresolvedInspections: [], version: "none" };
 
   const events = (await db.select().from(enforcementEvents).where(sqlOr(...eventFilters)))
     .filter(e => e.status !== "rescinded" && tenantOf(e.tenantId) === ourTenant);
-  if (!events.length) return { subjects, orders: [], unresolvedInspections: [] };
+  if (!events.length) return { subjects, orders: [], unresolvedInspections: [], version: "none" };
 
   /** The ref this event's order should be attributed to, preferring the most specific subject. */
   const refFor = (e: typeof events[number]): string | null =>
     ids.unitId != null && e.unitId === ids.unitId ? subjectRefForUnit(ids.unitId)
       : ids.trailerId != null && e.trailerId === ids.trailerId ? subjectRefForTrailer(ids.trailerId)
-        : e.operatorId === ids.operatorId ? subjectRefForOperator(ids.operatorId)
+        : ids.operatorId != null && e.operatorId === ids.operatorId ? subjectRefForOperator(ids.operatorId)
           : null;
 
   const byRef = new Map(events.map(e => [e.eventRef, e] as const));
@@ -197,7 +237,15 @@ async function loadEnforcementState(
     seen.add(k);
     return true;
   });
-  return { subjects: uniqueSubjects, orders, unresolvedInspections };
+  /*
+   * C1a-6 — what the fingerprint sees of enforcement: every event and order that could govern this
+   * subject, by identity and state. An order issued, released or rescinded after a check changes it.
+   */
+  const version = sha256(canonicalJson({
+    events: events.map(e => [e.eventRef, e.status, e.inspectionResult]).sort(),
+    orders: rows.map(o => [o.orderRef, o.status, o.scope, o.releasedAt, o.rescindedAt]).sort(),
+  }));
+  return { subjects: uniqueSubjects, orders, unresolvedInspections, version };
 }
 
 export type ComposedReadiness = {
@@ -221,6 +269,14 @@ export type ComposedReadiness = {
    * configuration for yesterday's dispatch.
    */
   automationPolicy: PolicySnapshot[];
+  /**
+   * 0202 — the driver's requirement-by-requirement answer, for the dispatch
+   * view and the wallet. Its blockers are already inside `eligibility`; this is
+   * the explanation, not a second verdict.
+   */
+  driverReadiness: DriverReadiness;
+  /** C1a-6 — hash of the rules the findings were decided under; also inside `facts`. */
+  ruleSetHash: string;
 };
 
 /* ------------------------------------------------------------------ */
@@ -228,6 +284,12 @@ export type ComposedReadiness = {
 /* ------------------------------------------------------------------ */
 
 const versionOf = (parts: (string | number | null | undefined)[]) => parts.map(p => (p == null ? "∅" : String(p))).join("/");
+
+/** What the fingerprint records of a proof: the verdict and the row it names, never a re-read of a row. */
+const proofVersion = (d: ProofOfCoverage | null) =>
+  !d ? "∅" : d.source === "policy_record" ? "policy_record"
+    : versionOf([d.verdict.state, d.verdict.documentId, d.verdict.expiresAt?.toISOString(), d.verdict.claimedExpiresAt?.toISOString()]);
+const proofExpiry = (d: ProofOfCoverage | null) => (d?.source === "compliance_document" ? d.verdict.claimedExpiresAt : null);
 
 async function credentialsFor(ownerType: "operator" | "unit" | "trailer", ownerId: number) {
   const db = await getDb();
@@ -260,6 +322,78 @@ export function academyBindingMatches(binding: Pick<AcademyBindingRow, "subjectT
   return facts[binding.subjectType].map(academyCode).includes(academyCode(binding.subjectCode));
 }
 
+/* ------------------------------------------------------------------ */
+/* Dangerous goods: structured authority only (C1a-7)                  */
+/* ------------------------------------------------------------------ */
+
+type LoadClassificationRow = Pick<typeof loadProfiles.$inferSelect, "id" | "unNumber" | "dgClass" | "packingGroup" | "classificationStatus" | "verifiedAt">;
+
+/** One load's standing in the dangerous-goods determination. */
+export type LoadDangerousGoodsState = "dg" | "not_dg" | "unverified" | "blocked";
+
+export type DangerousGoodsAuthority = {
+  /** dg: at least one verified DG load · not_dg: every load verified and none carries a UN number or class ·
+   *  unknown: no load is recorded, or a load is unverified and none is verified DG · blocked: a load's
+   *  classification was refused (and DG requirements still apply if another load is verified DG). */
+  state: "dg" | "not_dg" | "unknown" | "blocked";
+  /** Whether dangerous-goods requirements apply: true iff a verified DG load exists, whatever else is unresolved. */
+  dangerousGoods: boolean;
+  /** Why the state is what it is — the readiness explanation carries this verbatim. */
+  reason: "verified_dg" | "verified_not_dg" | "no_load" | "classification_unverified" | "classification_blocked";
+  loads: { loadId: number; state: LoadDangerousGoodsState }[];
+  blockers: DispatchBlocker[];
+  version: string;
+  explanation: string;
+};
+
+/**
+ * Whether a job moves dangerous goods, from the loads' STRUCTURED classification — `loadProfiles`,
+ * whose `classificationStatus` a person verifies — and from nothing else.
+ *
+ * Before C1a the composer decided this with a regular expression over hazard-looking words in the
+ * job's free-text type and mode, so a tree-removal job read as a TDG shipment and a verified UN1203
+ * load under a job typed "water_haul" did not. C1a moved the decision to the loads but kept the regex as a "suspicion"
+ * signal that turned "no load recorded" into UNKNOWN only when the wording looked hazardous — which
+ * meant a job with no load record and innocent wording read as not applicable, with its TDG
+ * document and emergency plan taken as prepared. RI-0.6 removes the text entirely: the absence of
+ * a hazardous-looking word is not evidence that a load is not dangerous goods, so no load record is
+ * UNKNOWN, always, with the reason on the record.
+ *
+ * Multiple loads: any verified DG load makes the job DG. A verified DG load beside an unverified
+ * one still applies DG requirements, and the unverified one is reported rather than absorbed. A
+ * verified non-DG load cannot vouch for an unverified neighbour, so that pair is UNKNOWN. A refused
+ * classification blocks outright and is reported first.
+ */
+export function dangerousGoodsAuthority(loads: readonly LoadClassificationRow[]): DangerousGoodsAuthority {
+  const version = sha256(canonicalJson(loads.map(l => [l.id, l.classificationStatus, l.unNumber ?? null, l.dgClass ?? null, l.packingGroup ?? null, l.verifiedAt ?? null]).sort()));
+  const stateOf = (l: LoadClassificationRow): LoadDangerousGoodsState =>
+    l.classificationStatus === "blocked" ? "blocked"
+    : l.classificationStatus !== "verified" ? "unverified"
+    : (l.unNumber ?? "").trim() !== "" || (l.dgClass ?? "").trim() !== "" ? "dg"
+    : "not_dg";
+  const perLoad = loads.map(l => ({ loadId: l.id, state: stateOf(l) }));
+  if (loads.length === 0) {
+    return {
+      state: "unknown", dangerousGoods: false, reason: "no_load", loads: perLoad, version,
+      explanation: "No load is recorded for this job — whether it moves dangerous goods is unknown, and the job's wording is not evidence either way",
+      blockers: [{ code: "dg_classification_missing", label: "No load classification is on record for this job — whether it moves dangerous goods is unknown", severity: "unknown", subject: "job", overridable: true }],
+    };
+  }
+  const dg = loads.filter((_, i) => perLoad[i]!.state === "dg");
+  const refused = loads.filter((_, i) => perLoad[i]!.state === "blocked");
+  const unverified = loads.filter((_, i) => perLoad[i]!.state === "unverified");
+  const blockers: DispatchBlocker[] = [];
+  if (refused.length) blockers.push({ code: "dg_classification_blocked", label: `${refused.length} load classification(s) refused — the material cannot be moved until it is classified`, severity: "blocking", subject: "job", overridable: false });
+  if (unverified.length) blockers.push({ code: "dg_classification_unverified", label: `${unverified.length} load(s) on this job have no verified classification — whether they are dangerous goods is unknown`, severity: "unknown", subject: "job", overridable: true });
+  const dangerousGoods = dg.length > 0;
+  const dgText = dangerousGoods ? `${dg.length} verified dangerous-goods load(s): ${dg.map(l => l.unNumber ?? l.dgClass).join(", ")}` : "";
+  const tail = [dgText, unverified.length ? `${unverified.length} load classification(s) not verified` : "", refused.length ? `${refused.length} load classification(s) were refused` : ""].filter(Boolean).join("; ");
+  if (refused.length) return { state: "blocked", dangerousGoods, reason: "classification_blocked", loads: perLoad, version, blockers, explanation: tail };
+  if (dangerousGoods) return { state: "dg", dangerousGoods, reason: "verified_dg", loads: perLoad, version, blockers, explanation: tail };
+  if (unverified.length) return { state: "unknown", dangerousGoods, reason: "classification_unverified", loads: perLoad, version, blockers, explanation: tail };
+  return { state: "not_dg", dangerousGoods, reason: "verified_not_dg", loads: perLoad, version, blockers, explanation: `${loads.length} load(s), all verified, none classified as dangerous goods` };
+}
+
 function bindingHasUnevaluatedConditions(conditionsJson: string | null): boolean {
   if (!conditionsJson?.trim()) return false;
   try {
@@ -270,13 +404,25 @@ function bindingHasUnevaluatedConditions(conditionsJson: string | null): boolean
   }
 }
 
-/** Best credential of a type: verified before needs_review; latest expiry; rejected never counts as present. */
-function credentialState(rows: readonly CredRow[], docTypes: readonly string[], label: string): CredentialState {
-  const c = rows
-    .filter(r => docTypes.includes(r.docType) && r.verificationStatus !== "rejected")
-    .sort((a, b) => (b.verificationStatus === "verified" ? 1 : 0) - (a.verificationStatus === "verified" ? 1 : 0) || (b.expiresAt?.getTime() ?? 0) - (a.expiresAt?.getTime() ?? 0))[0];
-  if (!c) return { label, present: false, expiresAt: null };
-  return { label, present: true, expiresAt: c.expiresAt ?? undefined };
+/**
+ * SPINE item 2 — the credential's standing is the canonical verdict (`complianceDocumentValidity`,
+ * over `documentValidity`), not a choice made here. This used to pick a row itself — verified
+ * before needs_review, then the latest expiry — which let an unverified licence clear dispatch,
+ * let an older verified row outrank a newer correction, and let a not-yet-effective document
+ * count. The gate now maps the verdict (see `credentialBlocker`); nothing here decides validity.
+ *
+ * With several accepted types (an inspection may be a CVIP certificate or an annual inspection),
+ * each is judged on its own rows and the most favourable verdict stands, because any one of them
+ * satisfies the requirement.
+ */
+function credentialState(rows: readonly CredRow[], docTypes: readonly string[], label: string, at: Date): CredentialState {
+  const v = complianceRequirementValidity(rows, docTypes, at);
+  // An unverified verdict carries the date its newest row claims — evidence the gate may use to
+  // block on, never to clear on. The canonical verdict names it; nothing here re-derives it.
+  return {
+    label, present: v.state !== "none" && v.state !== "rejected", expiresAt: v.claimedExpiresAt,
+    validity: { state: v.state, reason: v.reason },
+  };
 }
 
 async function policiesCovering(entityType: "unit" | "trailer", entityId: number, now: Date): Promise<PolicyRecord[]> {
@@ -290,14 +436,16 @@ async function policiesCovering(entityType: "unit" | "trailer", entityId: number
   const [pols, covs, docs] = await Promise.all([
     db.select().from(insurancePolicies).where(inArray(insurancePolicies.id, policyIds)),
     db.select().from(insurancePolicyCoverages).where(inArray(insurancePolicyCoverages.insurancePolicyId, policyIds)),
-    db.select().from(complianceDocuments).where(and(eq(complianceDocuments.ownerType, entityType), eq(complianceDocuments.ownerId, entityId), inArray(complianceDocuments.docType, ["insurance_proof", "insurance_card"]))),
+    db.select().from(complianceDocuments).where(and(eq(complianceDocuments.ownerType, entityType), eq(complianceDocuments.ownerId, entityId), inArray(complianceDocuments.docType, [...INSURANCE_PROOF_DOC_TYPES]))),
   ]);
-  const proof = docs.sort((a, b) => (b.expiresAt?.getTime() ?? 0) - (a.expiresAt?.getTime() ?? 0))[0];
+  // SPINE item 2: the proof is the canonical verdict over every proof row this entity owns — not
+  // the row with the latest date, which let an unverified or rejected upload stand as the proof.
+  const proof = proofFromDocuments(docs, now);
   return pols.map(p => ({
     policyRef: p.policyRef, policyType: p.policyType, effectiveAt: p.effectiveAt, expiresAt: p.expiresAt, status: p.status,
     coverageVerificationStatus: p.coverageVerificationStatus,
     coverages: covs.filter(c => c.insurancePolicyId === p.id).map(c => ({ coverageType: c.coverageType, limitAmount: c.limitAmount, additionalInsuredEndorsement: c.additionalInsuredEndorsement })),
-    document: proof ? { expiresAt: proof.expiresAt, verificationStatus: proof.verificationStatus } : null,
+    document: proof,
   }));
 }
 
@@ -316,21 +464,60 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
    * difference, which is why the map is filled here rather than inferred downstream.
    */
   const evaluation: EvaluationMap = {};
+  /*
+   * C1a (review) — every expiry that governs a finding, so the fingerprint records whether each had
+   * passed AT THE EVALUATION INSTANT. Hashing only `expiresAt` missed time itself: a policy valid at
+   * 23:50 and lapsed at 00:10 left every row unchanged, and an award inside the reuse window went
+   * through on the 23:50 answer.
+   */
+  const governingExpiries: { what: string; at: Date | null | undefined }[] = [];
 
   /* ---- operator ---- */
   const op = (await db.select().from(operators).where(eq(operators.id, subject.operatorId)).limit(1))[0];
   if (!op) throw new Error(`Operator ${subject.operatorId} not found`);
   const opCreds = await credentialsFor("operator", op.id);
-  let licence = credentialState(opCreds, ["driver_licence"], "Driver licence");
-  if (!licence.present && op.licenseExpiresAt) {
-    // The flat legacy field is a weak signal: present, unverified. It keeps an
-    // unmigrated operator from reading as "no licence" while the structured
-    // record is still to be entered.
-    licence = { label: "Driver licence (legacy record)", present: true, expiresAt: op.licenseExpiresAt };
+  for (const c of opCreds) governingExpiries.push({ what: `operatorDoc:${c.id}`, at: c.expiresAt });
+  governingExpiries.push({ what: "legacyLicence", at: op.licenseExpiresAt });
+  // The one licence verdict (complianceDocumentValidity.driverLicenceVerdict): documents first, the
+  // legacy date only as an unverified claim (owner's ruling, 2026-09-25). A past date still blocks.
+  const licenceVerdict = driverLicenceVerdict(opCreds, op.licenseExpiresAt, now);
+  const licence: CredentialState = {
+    label: licenceVerdict.source === "legacy_record" ? "Driver licence (legacy record)" : "Driver licence",
+    present: licenceVerdict.state !== "none" && licenceVerdict.state !== "rejected",
+    expiresAt: licenceVerdict.claimedExpiresAt,
+    validity: { state: licenceVerdict.state, reason: licenceVerdict.reason },
+  };
+  if (licenceVerdict.source === "legacy_record") {
     contributions.push({ engine: "compliance", finding: "Licence read from the legacy operator record — no structured credential yet" });
   }
   const job = subject.jobId ? (await db.select().from(jobs).where(eq(jobs.id, subject.jobId)).limit(1))[0] ?? null : null;
-  const dangerousGoods = /tdg|dangerous|hazard/i.test(`${job?.type ?? ""} ${job?.mode ?? ""}`);
+  /*
+   * C1a-7 / RI-0.6 — dangerous goods from the loads' verified classification and from nothing else.
+   * The job's wording reaches no part of this: not the decision, not a suspicion, not a suppression.
+   * Without a job there is nothing to classify and the job axis is already "not evaluated" below;
+   * with a job and no load record the answer is UNKNOWN with its reason.
+   */
+  const jobLoads = job ? await db.select({
+    id: loadProfiles.id, unNumber: loadProfiles.unNumber, dgClass: loadProfiles.dgClass, packingGroup: loadProfiles.packingGroup,
+    classificationStatus: loadProfiles.classificationStatus, verifiedAt: loadProfiles.verifiedAt,
+  }).from(loadProfiles).where(eq(loadProfiles.jobId, job.id)) : [];
+  const dgAuthority = dangerousGoodsAuthority(jobLoads);
+  /** DG requirements apply: a verified DG load exists, whatever else is unresolved. */
+  const dangerousGoods = dgAuthority.dangerousGoods;
+  /*
+   * v23.31 — the job's commercial basis: customer on hold, contract not usable, a required PO/AFE
+   * absent, no governing rate sheet version, no snapshot yet. Company policy, never safety; an
+   * emergency posting turns a missing paper reference into a review item and nothing else.
+   */
+  const commercial = job ? await commercialReadinessForJob(db, job.id, now) : { blockers: [] as DispatchBlocker[], version: "none" };
+  extra.push(...commercial.blockers);
+  if (job) contributions.push({ engine: "commercial", finding: commercial.blockers.length ? commercial.blockers.map(b => b.code).join(", ") : "commercial basis in order" });
+  /** For rules that only tighten (communications): a load that may be DG is treated as DG there. */
+  const possiblyDangerousGoods = dangerousGoods || dgAuthority.state === "unknown" || dgAuthority.state === "blocked";
+  if (job) {
+    extra.push(...dgAuthority.blockers);
+    contributions.push({ engine: "dangerous_goods", finding: `${dgAuthority.state} (${dgAuthority.reason}): ${dgAuthority.explanation}` });
+  }
   const required: CredentialState[] = [];
 
   /* ---- Training Academy bindings ----
@@ -339,6 +526,8 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
    * and no province/cargo guesses from free text.
    */
   let academyVersion = "none";
+  /** C1a-6 — the training RULES that applied (bindings and requirement definitions), for the rule-set hash. */
+  let academyRuleVersion = "none";
   if (job) {
     // Every role, confined ones included: a driver confined to one branch is
     // still a driver and still owes the driver's courses.
@@ -357,6 +546,10 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
     const matchedRequirementIds = Array.from(new Set(matchedBindings.map(b => b.requirementId)));
     if (matchedRequirementIds.length) {
       const reqs = (await db.select().from(academyRequirements).where(inArray(academyRequirements.id, matchedRequirementIds))).filter(r => r.active);
+      academyRuleVersion = sha256(canonicalJson({
+        bindings: matchedBindings.map(b => [b.id, b.requirementId, b.subjectType, b.subjectCode, b.active, b.effectiveAt ?? null, b.expiresAt ?? null, b.conditionsJson ?? null]).sort(),
+        requirements: reqs.map(r => [r.id, r.requirementCode, r.qualificationCode, r.enforcement, r.active, r.updatedAt]).sort(),
+      }));
       if (!op.userId) {
         extra.push({ code: "academy_operator_unlinked", label: "Training requirements apply to this job, but the operator is not linked to a user qualification record", severity: "unknown", subject: "operator", overridable: true, overrideAuthority: "dispatcher" });
         contributions.push({ engine: "academy", finding: `${reqs.length} bound training requirement(s) apply, but operator ${op.id} has no user link` });
@@ -369,6 +562,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
         const conditionlessRequirementIds = new Set(matchedBindings.filter(b => !bindingHasUnevaluatedConditions(b.conditionsJson)).map(b => b.requirementId));
         const applicable = reqs.filter(r => conditionlessRequirementIds.has(r.id));
         const quals = await db.select().from(academyQualifications).where(eq(academyQualifications.userId, op.userId));
+        for (const q of quals) governingExpiries.push({ what: `academyQual:${q.id}`, at: q.expiresAt });
         const accepted = quals.filter(q => q.status === "current" && (!q.expiresAt || q.expiresAt > now)).map(q => ({ code: q.qualificationCode, status: q.status, expiresAt: q.expiresAt }));
         const supers = await db.select().from(academyDirectSupervisionRecords).where(and(
           eq(academyDirectSupervisionRecords.traineeUserId, op.userId),
@@ -376,6 +570,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
           eq(academyDirectSupervisionRecords.status, "active"),
           eq(academyDirectSupervisionRecords.physicalPresenceAttested, true),
         ));
+        for (const sup of supers) governingExpiries.push({ what: `supervisionStart:${sup.id}`, at: sup.startsAt }, { what: `supervisionEnd:${sup.id}`, at: sup.endsAt });
         for (const sup of supers) {
           if (sup.startsAt <= now && sup.endsAt > now && !accepted.some(q => q.code === sup.qualificationCode)) {
             accepted.push({ code: sup.qualificationCode, status: "current" as const, expiresAt: sup.endsAt });
@@ -396,24 +591,103 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
       }
     }
   }
-  if (dangerousGoods) required.push(credentialState(opCreds, ["tdg_certificate"], "TDG certificate"));
+  /* ---- 0202: the driver portfolio's requirement set ----
+   * What the company, the customer, the site, the job type and the unit demand
+   * of this operator, evaluated against the credentials above and the
+   * operator's equipment authorizations. The findings enter as blockers in
+   * B12's vocabulary, through the same `extra` list as every other engine:
+   * one gate, not two. Informational requirements produce no blocker at all.
+   */
+  const unitForDriver = subject.unitId ? (await db.select({ vehicleType: units.vehicleType }).from(units).where(eq(units.id, subject.unitId)).limit(1))[0] ?? null : null;
+  // The organization whose work this is: the job's; without a job, the organization that owns the
+  // operator (coreRecordOwnership), so a company's own requirements reach its own driver's check.
+  // Neither: the historical single tenant.
+  const operatorOwner = (await db.select({ orgRef: coreRecordOwnership.orgRef }).from(coreRecordOwnership)
+    .where(and(eq(coreRecordOwnership.recordType, "operator"), eq(coreRecordOwnership.recordId, op.id))).limit(1))[0]?.orgRef ?? null;
+  const driverFacts: BindingFacts = {
+    orgRef: job ? ((job as { orgRef?: string | null }).orgRef ?? null) : operatorOwner,
+    customer: job ? [job.customer] : [],
+    site: job ? [job.location] : [],
+    job_type: job ? [job.type, job.mode] : [],
+    equipment: unitForDriver ? [unitForDriver.vehicleType] : [],
+    job: job ? [job.jobCode, String(job.id)] : [],
+  };
+  // Tenant first, in SQL: only this organization's bindings are read (the (orgRef, active) index), and
+  // bindingApplies then matches the subject. NULL is the historical single tenant.
+  const driverBindingRows = await db.select().from(driverRequirementBindings).where(and(
+    eq(driverRequirementBindings.active, true),
+    driverFacts.orgRef == null ? isNull(driverRequirementBindings.orgRef) : eq(driverRequirementBindings.orgRef, driverFacts.orgRef),
+  ));
+  const appliedDriverBindings = driverBindingRows.filter(b => bindingApplies(b, driverFacts, now));
+  let driverRequirements: DriverRequirement[] = appliedDriverBindings.map(requirementFromBinding);
+  // The base gate already evaluates the licence (with its legacy fallback) and, on a dangerous-goods
+  // job, TDG. A binding for either would be the same fact under a second code.
+  const coveredByBase = (r: DriverRequirement) => r.kind === "credential" && (r.code === "driver_licence" || (dangerousGoods && r.code === "tdg_certificate"));
+  if (driverRequirements.some(coveredByBase)) contributions.push({ engine: "portfolio", finding: "Licence/TDG bindings are evaluated by the base gate, not twice" });
+  driverRequirements = driverRequirements.filter(r => !coveredByBase(r));
+  // Only the work's organization's authorizations count: one held from another employer's book never
+  // satisfies this organization's equipment requirement (equipmentAuthorizationsInOrg fails closed).
+  const equipmentRows = op.userId && driverRequirements.some(r => r.kind === "equipment")
+    ? await equipmentAuthorizationsInOrg(db, [op.userId], driverFacts.orgRef)
+    : [];
+  if (!op.userId && driverRequirements.some(r => r.kind === "equipment" && r.enforcement === "mandatory")) {
+    // Authorizations are held by the user; without the link there is nothing to read. Unknown, not "not authorized".
+    extra.push({ code: "portfolio_operator_unlinked", label: "Equipment qualifications apply to this job, but the operator is not linked to a user record", severity: "unknown", subject: "operator", overridable: true, overrideAuthority: "dispatcher" });
+    driverRequirements = driverRequirements.filter(r => r.kind !== "equipment");
+  }
+  const driverReadiness = evaluateDriverReadiness({
+    portfolio: {
+      operatorId: op.id, name: op.name, licenceClass: op.licenseClass ?? null,
+      credentials: opCreds.map(c => ({ id: c.id, docType: c.docType, title: c.title, issuedAt: c.issuedAt, expiresAt: c.expiresAt, verificationStatus: c.verificationStatus, capturedAt: c.capturedAt, identifier: c.identifier, verifiedAt: c.verifiedAt, privateDetail: c.privateDetail })),
+      equipment: equipmentRows.map(e => ({ equipmentType: e.equipmentType, status: e.status, expiresAt: e.expiresAt, authorizedAt: e.authorizedAt })),
+    },
+    requirements: driverRequirements,
+    at: now,
+    validThrough: subject.workEndsAt ?? null,
+  });
+  for (const b of driverReadiness.blockers) extra.push(b);
+  // Time moves these without any row changing: an authorization lapsing, a binding starting or ending.
+  for (const e of equipmentRows) governingExpiries.push({ what: `equipmentAuth:${e.id}`, at: e.expiresAt });
+  for (const b of driverBindingRows) governingExpiries.push({ what: `driverBindingStart:${b.id}`, at: b.effectiveAt }, { what: `driverBindingEnd:${b.id}`, at: b.expiresAt });
+  if (driverRequirements.length) {
+    contributions.push({ engine: "portfolio", finding: `${driverReadiness.items.length} driver requirement(s): ${driverReadiness.verdict}; ${driverReadiness.items.filter(i => i.satisfied).length} satisfied${driverReadiness.notices.length ? `; ${driverReadiness.notices.length} informational not met (not blocking)` : ""}` });
+  }
+  const portfolioVersion = versionOf([
+    ...appliedDriverBindings.map(b => `${b.id}:${b.requirementKind}:${b.requirementCode}:${b.enforcement}`),
+    ...equipmentRows.map(e => `${e.id}:${e.equipmentType}:${e.status}:${e.expiresAt?.toISOString() ?? "∅"}`),
+    `class:${op.licenseClass ?? "∅"}`,
+    // Linked or not decides UNKNOWN (portfolio_operator_unlinked) against not_authorized for the same
+    // empty equipment rows, so the link is a decision-bearing fact.
+    `user:${op.userId ?? "∅"}`,
+    // The work end is not here: it is a parameter of the question, not a fact of the world. A check
+    // made without one still describes the same world at award, and the award refuses directly on a
+    // mandatory credential that lapses before the work it is awarding ends (dispatchRouter.award).
+  ]);
+
+  if (dangerousGoods) required.push(credentialState(opCreds, ["tdg_certificate"], "TDG certificate", now));
   // Medical fitness reaches dispatch as a projection only.
-  const medRow = opCreds.filter(c => c.docType === "medical_fitness").sort((a, b) => (b.expiresAt?.getTime() ?? 0) - (a.expiresAt?.getTime() ?? 0))[0];
-  const med = medicalFitnessForDispatch(medRow ? { docType: "medical_fitness", expiresAt: medRow.expiresAt, verificationStatus: medRow.verificationStatus, privateDetail: true } : null, now);
+  const med = medicalFitnessForDispatch(complianceRequirementValidity(opCreds, MEDICAL_FITNESS_DOC_TYPES, now));
   if (med.eligible === "no") extra.push({ code: "medical_fitness_not_current", label: "Commercial medical fitness not current", severity: "blocking", subject: "operator", overridable: false });
   else if (med.eligible === "unknown") extra.push({ code: "medical_fitness_unknown", label: "Commercial medical fitness not verified", severity: "unknown", subject: "operator", overridable: true, overrideAuthority: "manager" });
   contributions.push({ engine: "compliance", finding: `Medical fitness: ${med.eligible}` });
+  // Every medical row the verdict read, not one: a change to any of them can change the answer.
+  const medRows = opCreds.filter(c => MEDICAL_FITNESS_DOC_TYPES.includes(c.docType));
+  const medicalVersion = medRows.length ? versionOf(medRows.map(r => `${r.id}:${r.verificationStatus}:${r.issuedAt?.toISOString() ?? "∅"}:${r.expiresAt?.toISOString() ?? "∅"}:${r.capturedAt.toISOString()}`).sort()) : "none";
 
   const device = (await db.select({ status: fieldDevices.status }).from(fieldDevices).where(eq(fieldDevices.userId, op.userId ?? -1)).orderBy(desc(fieldDevices.enrolledAt)).limit(1))[0];
+  const deviceVersion = device ? device.status : "none";
   if (device && device.status === "revoked") extra.push({ code: "field_device_revoked", label: "Operator's field device is revoked — evidence cannot be captured", severity: "review", subject: "operator", overridable: true, overrideAuthority: "dispatcher" });
 
   /* ---- unit ---- */
   let truck: ReadinessInput["truck"] = { unitNumber: "—", inspection: { label: "Inspection", present: false, expiresAt: null }, registration: { label: "Registration", present: false, expiresAt: null }, insurance: { label: "Insurance", present: false, expiresAt: null }, maintenanceOverdue: false, criticalDefectOpen: false, mechanicReleaseRequired: false, mechanicReleaseGiven: false };
   let unitVersion = "none", releaseVersion = "none", criticalCount = 0;
+  let unitCredentialVersion = "none", insuranceVersion = "none", roadsideVersion = "none", calibrationVersion = "none";
+  const credentialVersionOf = (rows: readonly CredRow[]) => versionOf(rows.map(c => `${c.id}:${c.docType}:${c.verificationStatus}:${c.expiresAt?.toISOString() ?? "∅"}`).sort());
+  const insuranceVersionOf = (pols: readonly PolicyRecord[]) => versionOf(pols.map(p => `${p.policyRef}:${p.status}:${p.coverageVerificationStatus}:${p.expiresAt.toISOString()}:${proofVersion(p.document)}`).sort());
   if (subject.unitId) {
     const unit = (await db.select().from(units).where(eq(units.id, subject.unitId)).limit(1))[0];
     if (!unit) throw new Error(`Unit ${subject.unitId} not found`);
-    const [uCreds, defects, releases, roadside, pols, assignments] = await Promise.all([
+    const [uCreds, defects, releases, roadside, pols, assignments, holds] = await Promise.all([
       credentialsFor("unit", unit.id),
       /*
        * Open defects, AND every critical one whatever its status. A resolved critical defect still
@@ -433,6 +707,8 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
       db.select().from(roadsideServiceEvents).where(and(eq(roadsideServiceEvents.unitId, unit.id), inArray(roadsideServiceEvents.status, ["open", "vendor_assigned", "in_repair", "repaired_awaiting_release"]))),
       policiesCovering("unit", unit.id, now),
       db.select().from(measurementDeviceAssignments).where(and(eq(measurementDeviceAssignments.assignedToType, "unit"), eq(measurementDeviceAssignments.assignedToId, unit.id))),
+      // 0200 — the Fleet & Equipment Portfolio's active holds on this unit (the canonical hold table).
+      db.select().from(unitHolds).where(and(eq(unitHolds.unitId, unit.id), eq(unitHolds.status, "active"))),
     ]);
     /*
      * Two conditions, kept apart — the manifest has always listed them separately ("unresolved
@@ -462,16 +738,22 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
     const withoutEvidence = owingEvidence.filter(d => currentReleaseEvidenceFor(d.id, storedReleases) == null);
     truck = {
       unitNumber: unit.unitNumber,
-      inspection: credentialState(uCreds, ["cvip_certificate", "annual_inspection"], "Annual inspection"),
-      registration: credentialState(uCreds, ["vehicle_registration"], "Registration"),
+      inspection: credentialState(uCreds, ["cvip_certificate", "annual_inspection"], "Annual inspection", now),
+      registration: credentialState(uCreds, ["vehicle_registration"], "Registration", now),
       insurance: { label: "Insurance", present: pols.length > 0, expiresAt: pols.length ? new Date(Math.max(...pols.map(p => p.expiresAt.getTime()))) : null },
       maintenanceOverdue: unit.maintenanceStatus === "blocked",
       criticalDefectOpen: unresolvedCritical.length > 0,
       mechanicReleaseRequired: owingEvidence.length > 0,
       mechanicReleaseGiven: owingEvidence.length > 0 && withoutEvidence.length === 0,
     };
-    unitVersion = versionOf([unit.maintenanceStatus, defects.length, ...defects.map(d => `${d.id}:${d.status}:${d.resolvedByReleaseId ?? "∅"}`)]);
+    unitVersion = versionOf([unit.maintenanceStatus, defects.length, ...defects.map(d => `${d.id}:${d.status}:${d.resolvedByReleaseId ?? "∅"}`), ...holds.map(h => `hold:${h.holdRef}:${h.dispatchEffect}`).sort()]);
+    for (const h of holds) extra.push(holdBlocker("unit", unit.unitNumber, h));
     releaseVersion = versionOf(releases.map(r => `${r.id}:${r.releaseType}:${r.testResult ?? "∅"}:${r.resolvedDefectIds ?? "∅"}`));
+    unitCredentialVersion = credentialVersionOf(uCreds);
+    for (const c of uCreds) governingExpiries.push({ what: `unitDoc:${c.id}`, at: c.expiresAt });
+    for (const p of pols) governingExpiries.push({ what: `unitPolicy:${p.policyRef}`, at: p.expiresAt }, { what: `unitPolicyProof:${p.policyRef}`, at: proofExpiry(p.document) });
+    insuranceVersion = `unit=${insuranceVersionOf(pols)}`;
+    roadsideVersion = versionOf(roadside.map(r => `${r.id}:${r.status}`).sort());
 
     // Insurance: the six statuses, in B12's vocabulary. Policy expiry blocks and
     // is overridable by no one; missing paper is review.
@@ -492,9 +774,11 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
       const devIds = assignments.filter(a => !a.assignedUntil || a.assignedUntil > now).map(a => a.measurementDeviceId);
       const devs = devIds.length ? await db.select().from(measurementDevices).where(inArray(measurementDevices.id, devIds)) : [];
       const evs = devIds.length ? await db.select().from(calibrationEvents).where(inArray(calibrationEvents.measurementDeviceId, devIds)) : [];
+      calibrationVersion = versionOf([...devs.map(d => `${d.id}:${d.calibrationIntervalDays}`), ...evs.map(e => `${e.id}:${e.measurementDeviceId}`)].sort());
       for (const dv of devs) {
         const st = calibrationStatus({ events: evs.filter(e => e.measurementDeviceId === dv.id) as CalibrationEvent[], intervalDays: dv.calibrationIntervalDays, now });
         const eff = calibrationEffectOnUse(st, "dispatch_availability");
+        calibrationVersion = `${calibrationVersion};${dv.id}=${st.status}`; // status moves with time (due → expired)
         contributions.push({ engine: "calibration", finding: `${dv.deviceRef}: ${st.status} — dispatch ${eff.effect}` });
         if (eff.effect !== "ok") extra.push({ code: "measurement_device_uncalibrated", label: `${dv.deviceType.replace(/_/g, " ")} ${dv.deviceRef}: ${st.reason} — billing measurements on hold`, severity: "review", subject: "truck", overridable: true, overrideAuthority: "manager" });
       }
@@ -504,8 +788,12 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
   /* ---- trailer ---- */
   // v21.19 — telematics faults on the truck: undetermined severity is UNKNOWN (a mechanic decides); an acknowledged
   // critical fault blocks; an acknowledged inspection-required one is REVIEW.
+  let telematicsFaultVersion = "none";
   if (subject.unitId) {
-    for (const f of await db.select().from(faultCodes).where(and(eq(faultCodes.unitId, subject.unitId), inArray(faultCodes.status, ["active", "acknowledged"])))) {
+    const faults = await db.select().from(faultCodes).where(and(eq(faultCodes.unitId, subject.unitId), inArray(faultCodes.status, ["active", "acknowledged"])));
+    // Identity, status and severity determination only — never last-seen time or counts (high-frequency).
+    telematicsFaultVersion = versionOf(faults.map(f => `${f.id}:${f.status}:${f.severityDetermination}`).sort());
+    for (const f of faults) {
       const eff = faultDispatchEffect(f);
       contributions.push({ engine: "telematics", finding: `${f.protocol.toUpperCase()} ${f.code}: ${f.status}, severity ${f.severityDetermination}` });
       if (eff.severity === "blocking") extra.push({ code: `fault_${f.code.toLowerCase()}_critical`, label: eff.label, severity: "blocking", subject: "truck", overridable: false });
@@ -520,16 +808,24 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
     // There is no trailers table: a trailer is a unit whose vehicleType says so.
     const tr = (await db.select().from(units).where(eq(units.id, subject.trailerId)).limit(1))[0];
     if (!tr) throw new Error(`Trailer ${subject.trailerId} not found`);
-    const [tCreds, pols] = await Promise.all([credentialsFor("trailer", tr.id), policiesCovering("trailer", tr.id, now)]);
+    const [tCreds, pols, tHolds] = await Promise.all([
+      credentialsFor("trailer", tr.id), policiesCovering("trailer", tr.id, now),
+      db.select().from(unitHolds).where(and(eq(unitHolds.unitId, tr.id), eq(unitHolds.status, "active"))),
+    ]);
+    for (const h of tHolds) extra.push(holdBlocker("trailer", tr.unitNumber, h));
     trailer = {
       trailerNumber: tr.unitNumber,
-      inspection: credentialState(tCreds, ["cvip_certificate", "annual_inspection"], "Trailer inspection"),
-      registration: credentialState(tCreds, ["vehicle_registration"], "Trailer registration"),
+      inspection: credentialState(tCreds, ["cvip_certificate", "annual_inspection"], "Trailer inspection", now),
+      registration: credentialState(tCreds, ["vehicle_registration"], "Trailer registration", now),
       insurance: { label: "Trailer insurance", present: pols.length > 0, expiresAt: pols.length ? new Date(Math.max(...pols.map(p => p.expiresAt.getTime()))) : null },
       maintenanceOverdue: false,
       compatibleWithTruck: null,
     };
-    trailerVersion = versionOf([tr.id, tCreds.length]);
+    // C1a-6 — was [id, number of documents]: a trailer inspection replaced by an expired one read as unchanged.
+    trailerVersion = versionOf([tr.id, credentialVersionOf(tCreds), ...tHolds.map(h => `hold:${h.holdRef}:${h.dispatchEffect}`).sort()]);
+    insuranceVersion = `${insuranceVersion};trailer=${insuranceVersionOf(pols)}`;
+    for (const c of tCreds) governingExpiries.push({ what: `trailerDoc:${c.id}`, at: c.expiresAt });
+    for (const p of pols) governingExpiries.push({ what: `trailerPolicy:${p.policyRef}`, at: p.expiresAt }, { what: `trailerPolicyProof:${p.policyRef}`, at: proofExpiry(p.document) });
   }
 
   /* ---- job ---- */
@@ -539,13 +835,14 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
   const jobInput: ReadinessInput["job"] = {
     classificationComplete: job ? Boolean(job.type && job.mode) : false,
     dangerousGoods,
-    tdgDocumentPrepared: dangerousGoods ? null : true,
+    // Only an authoritative not-DG answer may read the shipping document as not needed. Unknown stays null.
+    tdgDocumentPrepared: dangerousGoods ? null : dgAuthority.state === "not_dg" ? true : null,
     requiredDocumentsPresent: job ? true : false,
     permitRequired: false,
     permitOnFile: null,
     destinationAcceptanceVerified: destination.verified,
     destinationAssessments: destination.assessments,
-    emergencyPlanOnFile: dangerousGoods ? null : true,
+    emergencyPlanOnFile: dangerousGoods ? null : dgAuthority.state === "not_dg" ? true : null,
   };
   if (!job) contributions.push({ engine: "dispatch", finding: "No job supplied — job requirements not evaluated" });
 
@@ -564,9 +861,12 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
    * resolved the state, but it is now an override of a real read rather than the only source.
    */
   let enforcementSubject = subject.enforcement ?? null;
+  let enforcementVersion = enforcementSubject ? `supplied:${sha256(canonicalJson(enforcementSubject))}` : "none";
   if (!enforcementSubject) {
     try {
-      enforcementSubject = await loadEnforcementState(db, { unitId: subject.unitId, trailerId: subject.trailerId, operatorId: op.id });
+      const loaded = await loadEnforcementState(db, { unitId: subject.unitId, trailerId: subject.trailerId, operatorId: op.id });
+      enforcementVersion = loaded.version;
+      enforcementSubject = loaded;
     } catch (error) {
       /*
        * A read that failed is NOT a clear result. It travels as NOT_EVALUATED in P8.1's own
@@ -578,6 +878,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
       };
       contributions.push({ engine: "enforcement", finding: "Enforcement state could not be read — reported as not evaluated, not as clear" });
       enforcementSubject = null;
+      enforcementVersion = "unreadable";
     }
   }
   if (enforcementSubject?.subjects.length) {
@@ -620,6 +921,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
         statement: attRow.statement, minutesStated: attRow.hoursAvailableMinutesStated ?? null,
       }
     : null;
+  const hosVersion = attRow ? versionOf([attRow.id, attRow.method, attRow.hoursAvailableMinutesStated, attRow.supersededAt?.toISOString()]) : `none:${dutyDate}`;
   if (hoursAttestation) {
     contributions.push({ engine: "hos", finding: `Hours attested for ${dutyDate} by user ${hoursAttestation.attestedByUserId} — stated, not computed` });
   }
@@ -629,6 +931,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
   let routeProfileId: string | null = null;
   let routeDecisionVersion = "not_evaluated";
   let communicationPlanVersion = "none";
+  let communicationPolicyRef: string | null = null;
 
   if (!subject.routeApprovalRef) {
     // Unchanged, and still true: without a named route there is nothing to read. What is new is
@@ -636,26 +939,71 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
     contributions.push({ engine: "routing", finding: "No route named for this readiness — the route axis is not evaluated" });
     evaluation[CAPABILITY.routeRestrictions] = { evaluated: false, reason: "not_applicable", detail: "no route named for this readiness" };
   } else {
-    const approval = (await db.select().from(routeApprovals).where(eq(routeApprovals.approvalRef, subject.routeApprovalRef)).limit(1))[0];
+    const found = (await db.select().from(routeApprovals).where(eq(routeApprovals.approvalRef, subject.routeApprovalRef)).limit(1))[0];
+    // T2 — an approval is for one unit. Naming another unit's approval (including another tenant's:
+    // the subject's unit is the scoped fact, the approval ref is not) reads as not on record, and
+    // nothing of it — status, segments, constraints — reaches this readiness.
+    const approval = found && found.unitId === subject.unitId ? found : undefined;
     if (!approval) {
-      extra.push({ code: "route_approval_missing", label: `Route ${subject.routeApprovalRef} is not on record`, severity: "unknown", subject: "route", overridable: true, overrideAuthority: "manager" });
-      contributions.push({ engine: "routing", finding: `Route approval ${subject.routeApprovalRef} not found` });
+      extra.push({ code: "route_approval_missing", label: `Route ${subject.routeApprovalRef} is not on record for this unit`, severity: "unknown", subject: "route", overridable: true, overrideAuthority: "manager" });
+      contributions.push({ engine: "routing", finding: `Route approval ${subject.routeApprovalRef} not found for this unit` });
     } else {
       routeProfileId = approval.approvalRef;
-      routeDecisionVersion = approval.fingerprintHash.slice(0, 16);
+      // T2 (P5) — staleness is measured now, not read from whenever somebody last asked: the same
+      // recheck `spatial.routeApprovalCheck` runs, which also records a newly stale approval.
+      let liveStatus = approval.status;
+      let staleReasons: string[] = [];
+      if (approval.status === "approved") {
+        const re = await recheckRouteApproval(db, approval, now);
+        if (re.stale) { liveStatus = "stale"; staleReasons = re.reasons; }
+      } else if (approval.status === "stale" && approval.staleReasonsJson) {
+        staleReasons = JSON.parse(approval.staleReasonsJson) as string[];
+      }
+      // C1a-6 — the whole dependency hash (permits, restrictions, structures, vehicle and load are all
+      // inside it) and the approval's status: a revocation used to leave the fingerprint unchanged.
+      routeDecisionVersion = `${liveStatus}:${approval.fingerprintHash}`;
       const status = approval.dispatchStatus as ReadinessInput["route"]["dispatchStatus"];
       route.dispatchStatus = status === "clear" || status === "warning" || status === "review" || status === "blocked" ? status : null;
       // The approval records a verdict, not the confidence behind it, so this
       // stays unknown rather than being invented from the verdict.
       route.dataTrustworthy = null;
-      if (approval.status === "stale" || approval.status === "revoked" || approval.status === "superseded") {
-        extra.push({ code: `route_approval_${approval.status}`, label: `The approved route is ${approval.status} — re-evaluate it before dispatching`, severity: "blocking", subject: "route", overridable: true, overrideAuthority: "manager" });
+      if (liveStatus === "stale" || liveStatus === "revoked" || liveStatus === "superseded") {
+        const why = staleReasons.length ? ` (${staleReasons.join("; ")})` : "";
+        extra.push({ code: `route_approval_${liveStatus}`, label: `The approved route is ${liveStatus}${why} — re-evaluate it before dispatching`, severity: "blocking", subject: "route", overridable: true, overrideAuthority: "manager" });
       }
-      contributions.push({ engine: "routing", finding: `Route ${approval.approvalRef}: ${approval.dispatchStatus}, ${approval.status}` });
+      contributions.push({ engine: "routing", finding: `Route ${approval.approvalRef}: ${approval.dispatchStatus}, ${liveStatus}` });
+
+      /*
+       * T2 (P5) — the route's legality as it stands now, per check, through the same evaluation the
+       * approval was made from (`evaluateSegments`), on the checks and segments that evaluation
+       * covered. A ban that came into force since the approval is a named FAIL here, not only a
+       * stale fingerprint. No new gate: these are ordinary readiness blockers. An approval with no
+       * recorded evaluation stays `not_evaluated` (route_not_evaluated, UNKNOWN) as before.
+       */
+      if (approval.evaluationRef && liveStatus !== "revoked" && liveStatus !== "superseded") {
+        const rows = await db.select({ segmentId: routeEvidenceEntries.segmentId, segmentLabel: routeEvidenceEntries.segmentLabel, checkKey: routeEvidenceEntries.checkKey }).from(routeEvidenceEntries).where(eq(routeEvidenceEntries.evaluationRef, approval.evaluationRef));
+        const labels = new Map(rows.map(r => [r.segmentId, r.segmentLabel ?? r.segmentId]));
+        const checks = Array.from(new Set(rows.map(r => r.checkKey))) as RequiredCheck[];
+        const approvedSegments = JSON.parse(approval.segmentIdsJson) as string[];
+        try {
+          const current = await evaluateSegments(db, {
+            unitId: approval.unitId, at: now, requiredChecks: checks,
+            segments: approvedSegments.map(id => ({ segmentId: id, label: labels.get(id) ?? id, lengthKm: 0 })),
+            dangerousGoods: possiblyDangerousGoods, requiresEscort: false,
+            tripId: approval.tripId, jobId: approval.jobId, buildRef: approval.buildRef,
+          });
+          for (const b of routeCheckBlockers(current.verdict.evidence, approval.evaluationRef)) extra.push(b);
+          contributions.push({ engine: "routing", finding: `Route ${approval.approvalRef} re-evaluated ${now.toISOString().slice(0, 10)}: ${current.verdict.dispatchStatus} — ${current.verdict.explanation}` });
+        } catch (e) {
+          if (!(e instanceof NoVehicleProfile)) throw e;
+          extra.push({ code: "route_check_unknown_vehicle_profile", label: `Route ${approval.approvalRef} cannot be re-evaluated: ${e.message}`, severity: "unknown", subject: "route", overridable: true, overrideAuthority: "manager" });
+        }
+      }
 
       /* The communication plan over that route's segments, under the company's own policy. */
       const segmentIds = JSON.parse(approval.segmentIdsJson) as string[];
       const { policy, policyRef } = await currentCommunicationPolicy(db, now);
+      communicationPolicyRef = policyRef;
       const [edgeRows, assignRows, coverRows, channelRows, authRows] = await Promise.all([
         segmentIds.length ? db.select({ segmentId: roadGraphEdges.segmentId, lengthMetres: roadGraphEdges.lengthMetres }).from(roadGraphEdges).where(inArray(roadGraphEdges.segmentId, segmentIds)) : Promise.resolve([]),
         segmentIds.length ? db.select().from(roadRadioAssignments).where(inArray(roadRadioAssignments.segmentId, segmentIds)) : Promise.resolve([]),
@@ -684,7 +1032,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
         unit: cap ? { unitId: cap.unitId, vhf: cap.vhf, uhf: cap.uhf, cb: cap.cb, satellite: cap.satellite, cellular: cap.cellular, programmingProfileRef: cap.programmingProfileRef, programmedChannelKeys: cap.programmedChannelKeysJson ? (JSON.parse(cap.programmedChannelKeysJson) as string[]) : null, verificationStatus: cap.verificationStatus } : null,
         at: now,
       });
-      for (const b of communicationBlockers(plan, policy, { loneWorker: subject.loneWorker === true, dangerousGoods, unitHasSatellite: cap ? cap.satellite : null })) extra.push(b);
+      for (const b of communicationBlockers(plan, policy, { loneWorker: subject.loneWorker === true, unitHasSatellite: cap ? cap.satellite : null, dangerousGoods: possiblyDangerousGoods })) extra.push(b);
       if (unmeasured.length) {
         // A segment with no measured length contributes nothing to the plan's
         // kilometres, which would quietly understate a gap. Say so instead.
@@ -704,7 +1052,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
     truck, trailer, job: jobInput, route,
   };
   const base = evaluateDispatchReadiness(input);
-  const eligibilityBeforeCapabilities = mergeBlockers(base, extra);
+  const eligibilityBeforeCapabilities = mergeBlockers(base, extra, now);
 
   /*
    * P8.1, per the owner decision of 2026-09-18. Routing, a destination and a mechanic release are
@@ -758,27 +1106,57 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
    * vocabulary rather than around it in a second verdict.
    */
   const eligibility = picture.extraBlockers.length
-    ? mergeBlockers(eligibilityBeforeCapabilities, picture.extraBlockers)
+    ? mergeBlockers(eligibilityBeforeCapabilities, picture.extraBlockers, now)
     : eligibilityBeforeCapabilities;
+
+  /*
+   * C1a-6 — the rules these findings were decided under. A change to any of them makes every check
+   * taken under the old rules stale, even though no fact about the truck or the driver moved.
+   */
+  const ruleSetHash = sha256(canonicalJson({
+    classification: CLASSIFICATION_VERSION,
+    overridePolicies: APPROVED_OVERRIDE_POLICIES.map(p => `${p.policyRef}@${p.version}`).sort(),
+    academyRules: academyRuleVersion,
+    communicationPolicy: communicationPolicyRef,
+    dispatchContract: [...contract.requires].sort(),
+  }));
+  // Decision-bearing fields only: `decidedAt`, `trace` and `reason` change on every call.
+  const policyVersion = sha256(canonicalJson({
+    automation: automationPolicy.map(a => [a.capability, a.entitled, a.winningPolicyVersionId, a.resolvedMode, a.safetyCeiling, a.clamped]).sort(),
+    communicationPolicy: communicationPolicyRef,
+  }));
 
   const facts: EligibilityFacts = {
     operatorId: op.id,
     operatorCredentialVersion: versionOf([
       ...opCreds.map(c => `${c.id}:${c.verificationStatus}:${c.expiresAt?.toISOString() ?? "∅"}`),
+      // C1a-6 — the legacy licence field feeds the licence check when no structured record exists,
+      // so a change to it must move the fingerprint too.
+      `legacyLicence:${op.licenseExpiresAt?.toISOString() ?? "∅"}`,
       `academy:${academyVersion}`,
+      `portfolio:${portfolioVersion}`,
     ]),
     hoursAvailableMinutes: null,
     unitId: subject.unitId, unitStatusVersion: unitVersion, criticalDefectCount: criticalCount, mechanicReleaseVersion: releaseVersion,
     trailerId: subject.trailerId, trailerStatusVersion: trailerVersion,
-    jobClassificationVersion: job ? versionOf([job.id, job.type, job.mode, job.status]) : "none",
-    materialClassificationVersion: "none",
-    permitVersion: "none",
-    destinationAcceptanceVersion: "none",
+    // v23.31 — the commercial basis rides in the job's version: a PO recorded, a hold placed or a
+    // snapshot taken between check and award makes the check stale, like every other job fact.
+    jobClassificationVersion: job ? versionOf([job.id, job.type, job.mode, job.status, commercial.version]) : "none",
+    materialClassificationVersion: dgAuthority.version,
+    // Permits reach dispatch only inside a route approval's dependency hash (there is no permit
+    // record yet — C6); `routeDecisionVersion` carries that hash in full.
+    permitVersion: subject.routeApprovalRef ? `via-route:${routeDecisionVersion}` : "none",
+    destinationAcceptanceVersion: sha256(canonicalJson({ verified: destination.verified, assessments: (destination.assessments ?? []).map(a => [a.loadNumber, a.facilityKey, a.outcome, a.blocking, a.assessedAt]).sort() })),
     routeProfileId, routeDecisionVersion, communicationPlanVersion,
+    unitCredentialVersion, insuranceVersion, enforcementVersion, roadsideVersion, telematicsFaultVersion,
+    calibrationVersion, medicalVersion, hosVersion, deviceVersion, ruleSetHash, policyVersion,
+    expiryStateVersion: sha256(canonicalJson(governingExpiries
+      .map(e => [e.what, e.at ? e.at.getTime() <= now.getTime() : null])
+      .sort((a, b) => String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0))),
   };
   return {
     eligibility, facts, fingerprint: computeEligibilityFingerprint(facts), contributions,
-    capabilities: picture.capabilities, capabilityVerdict: picture.verdict, automationPolicy,
+    capabilities: picture.capabilities, capabilityVerdict: picture.verdict, automationPolicy, ruleSetHash, driverReadiness,
   };
 }
 
@@ -788,20 +1166,26 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
 
 const RANK: Record<EligibilityVerdict, number> = { eligible: 0, eligible_review: 1, unknown: 2, blocked: 3 };
 
-/** The newer engines' findings, merged in B12's vocabulary. Blocking beats unknown beats review; unknown never rounds up. */
-export function mergeBlockers(base: DispatchEligibility, extra: readonly DispatchBlocker[]): DispatchEligibility {
-  const seen = new Set(base.blockers.map(b => b.code));
-  const blockers = [...base.blockers, ...extra.filter(b => !seen.has(b.code))];
-  const worst = blockers.reduce<EligibilityVerdict>((w, b) => {
+/**
+ * The newer engines' findings, merged with the base engine's, in one vocabulary.
+ *
+ * C1a — every blocker is classified into a `ComplianceFinding` (complianceFinding.ts) and duplicates
+ * of one code keep the STRICTEST, not the first seen: before C1a a later, non-overridable duplicate
+ * was silently dropped if an overridable one with the same code arrived first. The outcome does not
+ * depend on arrival order. Blocking beats unknown beats review; unknown never rounds up.
+ */
+export function mergeBlockers(base: DispatchEligibility, extra: readonly DispatchBlocker[], at: Date = base.evaluatedAt): DispatchEligibility {
+  const findings: ComplianceFinding[] = mergeFindings([...base.blockers, ...extra].map(b => classifyBlocker(b, at)));
+  const worst = findings.reduce<EligibilityVerdict>((w, b) => {
     const v: EligibilityVerdict = b.severity === "blocking" ? "blocked" : b.severity === "unknown" ? "unknown" : "eligible_review";
     return RANK[v] > RANK[w] ? v : w;
   }, "eligible");
-  const named = blockers.filter(b => b.severity === "blocking").map(b => b.label);
+  const named = findings.filter(b => b.severity === "blocking").map(b => b.label);
   const explanation = worst === "blocked" ? `BLOCKED — ${named.join("; ")}`
-    : worst === "unknown" ? `UNKNOWN — ${blockers.filter(b => b.severity === "unknown").map(b => b.label).join("; ")}`
-    : worst === "eligible_review" ? `REVIEW — ${blockers.map(b => b.label).join("; ")}`
+    : worst === "unknown" ? `UNKNOWN — ${findings.filter(b => b.severity === "unknown").map(b => b.label).join("; ")}`
+    : worst === "eligible_review" ? `REVIEW — ${findings.map(b => b.label).join("; ")}`
     : "READY";
-  return { ...base, verdict: worst, blockers, explanation };
+  return { ...base, verdict: worst, blockers: findings, explanation };
 }
 
 /** The AI Secretary's "What am I missing?" — the blockers as a checklist, with nothing private on it. */
@@ -810,7 +1194,22 @@ export function asChecklist(e: DispatchEligibility): { verdict: EligibilityVerdi
     verdict: e.verdict,
     items: e.blockers.map(b => ({
       code: b.code, label: b.label, state: b.severity,
-      fixable: b.overridable ? (b.severity === "unknown" ? `Needs verification, or a ${b.overrideAuthority ?? "manager"} override with a reason` : `Resolve, or a ${b.overrideAuthority ?? "dispatcher"} may override with a reason`) : "Must be resolved — no override",
+      fixable: fixableText(b),
     })),
   };
+}
+
+/** What the person can legitimately do next, in the finding's own terms. */
+function fixableText(b: DispatchBlocker): string {
+  const f = classifyBlocker(b, new Date(0));
+  switch (f.overrideClass) {
+    case "NEVER_OVERRIDABLE": return "Must be resolved — no override";
+    case "APPROVED_POLICY_ONLY": return f.result === "UNKNOWN"
+      ? "Needs verification — released only under an owner-approved override policy"
+      : "Must be resolved — released only under an owner-approved override policy";
+    case "WARNING_ONLY": return f.result === "UNKNOWN"
+      ? `Needs verification, or acknowledgement by a ${f.overrideAuthority ?? "manager"} with a reason`
+      : `Resolve, or acknowledgement by a ${f.overrideAuthority ?? "dispatcher"} with a reason`;
+    default: return "Informational";
+  }
 }

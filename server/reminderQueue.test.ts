@@ -1,5 +1,5 @@
 /**
- * 0170 — the device's reminder queue: what rings with no service, and what replays once.
+ * 0247 — the device's reminder queue: what rings with no service, and what replays once.
  *
  * Runs the client module in Node against the memory adapters, the way fieldRuntime.test.ts runs
  * the evidence outbox. Every instant is explicit.

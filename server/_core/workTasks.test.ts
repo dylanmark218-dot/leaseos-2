@@ -1,5 +1,5 @@
 /**
- * 0170 — the task board's state machine: one vocabulary, two kinds, and the moves each refuses.
+ * 0247 — the task board's state machine: one vocabulary, two kinds, and the moves each refuses.
  */
 import { describe, expect, it } from "vitest";
 import { availableActions, isOverdue, mayViewTask, transitionTask, type TaskShape, type TransitionContext } from "./workTasks";

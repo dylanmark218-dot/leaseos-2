@@ -149,7 +149,8 @@ d("one answer for dispatch, composed and cited", () => {
     const [p] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO dispatchPostings (postingNumber, jobId, distribution, planningState, priority, crewSize, requirementsJson, scheduledStart, estimatedDurationMinutes) VALUES (?, ?, 'invite_only', 'invite_only', 'normal', 1, ?, ?, 240)", [`DSP-${rnd()}`.slice(0, 40), jobId, JSON.stringify(requirements), local(2027, 4, 12, 7)]);
     const postingId = Number(p.insertId);
     await pool.execute("INSERT INTO dispatchInvitations (postingId, operatorId, status, sentAt) VALUES (?, ?, 'sent', ?), (?, ?, 'sent', ?)", [postingId, holderOp, NOW, postingId, lackingOp, NOW]);
-    await pool.execute("INSERT INTO operatorCapabilities (operatorId, kind, code, label, expiresAt, isCredential) VALUES (?, 'certification', 'H2S', 'H2S Alive', ?, 1)", [holderOp, local(2028, 1, 1, 0)]);
+    // The holder's ticket is a verified legacy holding, read through the one qualification reader (C1b-3); it carries its verifier, as that reader requires.
+    await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, verifiedByUserId, verifiedAt, expiresAt, recordedByUserId, recordedAt) VALUES (?, 'default', ?, 'H2S', 'verified', 1, ?, ?, 1, ?)", [`WQ-${rnd()}`, holder, NOW, local(2028, 1, 1, 0), NOW]);
 
     const r = await caller(dispatcher).work.scheduleAssess({ postingId, now: NOW });
     expect(r.postingId).toBe(postingId);
@@ -173,8 +174,8 @@ d("one answer for dispatch, composed and cited", () => {
     const none = await caller(dispatcher).work.scheduleAssess({ postingId: Number(bare.insertId), operatorIds: [holderOp], now: NOW });
     expect(none.basis).toMatch(/an eight-hour job was assumed/);
     expect(none.ranked[0]!.findings.find(f => f.engine === "matching")).toMatchObject({ state: "unknown", line: expect.stringMatching(/could not be read/) });
-    // A posting nobody was invited to, with no pool and no bids: nobody to assess, said plainly.
+    // A posting nobody was invited to and nobody bid for: nobody to assess, said plainly. (A poolCode names nobody: pool membership has no store here.)
     const [empty] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO dispatchPostings (postingNumber, jobId, distribution, planningState, priority, crewSize) VALUES (?, ?, 'invite_only', 'invite_only', 'normal', 1)", [`DSP-${rnd()}`.slice(0, 40), jobId]);
-    await expect(caller(dispatcher).work.scheduleAssess({ postingId: Number(empty.insertId), now: NOW })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/has no invitation, bid or pool member yet/) });
+    await expect(caller(dispatcher).work.scheduleAssess({ postingId: Number(empty.insertId), now: NOW })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/has no invitation or bid yet/) });
   });
 });

@@ -1,5 +1,5 @@
 /**
- * 0170 — the work calendar, the board and the reminders, live.
+ * 0247 — the work calendar, the board and the reminders, live.
  *
  * The container: reads the server, composes the view-models, renders the view. Every decision
  * about what a person sees is in `client/src/work/viewModels.ts` and every screen state is in

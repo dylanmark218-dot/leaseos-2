@@ -1,5 +1,5 @@
 /**
- * 0170 — recurrence, as arithmetic on a wall clock.
+ * 0247 — recurrence, as arithmetic on a wall clock.
  *
  * Pure. No network, no database.
  *

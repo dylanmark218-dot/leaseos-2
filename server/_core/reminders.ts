@@ -1,5 +1,5 @@
 /**
- * 0170 — reminders as a resource, not a timestamp.
+ * 0247 — reminders as a resource, not a timestamp.
  *
  * Pure. No network, no database.
  *

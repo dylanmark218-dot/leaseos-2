@@ -4,10 +4,11 @@ import type { ReactNode } from "react";
 import NotFound from "@/pages/NotFound";
 import { Redirect, Route, Switch } from "wouter";
 import { PortalShell } from "./portal/PortalShell";
-import Login from "./pages/Login";
+import { SessionGate } from "./session/SessionGate";
 import { CustomerPortal } from "./portal/external/CustomerPortal";
 import HosVerificationConsole from "./pages/HosVerificationConsole";
 import WidgetBoardPage from "./pages/WidgetBoardPage";
+import Analytics from "./pages/Analytics";
 import { ShowcaseFrame } from "./showcase/ShowcaseFrame";
 import { MapSurface, EvidenceSurface, JobsSurface, SafetySurface } from "./pages/authoritative/Surfaces";
 import { VendorFacilityPortal } from "./portal/external/VendorFacilityPortal";
@@ -24,6 +25,10 @@ import RouteSafetyWorkspace from "./showcase/RouteSafetyWorkspace";
 import DisposalDirectory from "./pages/DisposalDirectory";
 import DisposalFinder from "./pages/DisposalFinder";
 import CommercialOffice from "./pages/CommercialOffice";
+import Customers from "./pages/Customers";
+import Contract from "./pages/Contract";
+import RateSheet from "./pages/RateSheet";
+import Marketplace from "./pages/Marketplace";
 import CommunicationsPackage from "./pages/CommunicationsPackage";
 import TransmitCheck from "./pages/TransmitCheck";
 import CommunicationsPackageStatus from "./pages/CommunicationsPackageStatus";
@@ -31,9 +36,14 @@ import RoutePreview from "./pages/RoutePreview";
 import AssistantAsk from "./pages/AssistantAsk";
 import AssistantCalibration from "./pages/AssistantCalibration";
 import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
+import HosLogbookWorkspace from "./showcase/hos/HosLogbookWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
 import WorkCalendar from "./pages/WorkCalendar";
 import DispatchReadiness from "./dispatch/DispatchReadiness";
+import DispatchJobDetail from "./dispatch/DispatchJobDetail";
+import { TrackingPage } from "./tracking/TrackingPage";
+import { ClientPortal } from "./portal/client/ClientPortal";
+import FileManager from "./records/FileManager";
 
 function DashboardRoute({ children }: { children: ReactNode }) {
   return <DashboardLayout>{children}</DashboardLayout>;
@@ -42,22 +52,37 @@ function DashboardRoute({ children }: { children: ReactNode }) {
 function Router() {
   return (
     <Switch>
-      {/* The sign-in landing. It starts the existing OAuth flow and
-          authenticates nobody itself — see client/src/pages/Login.tsx. */}
-      <Route path="/login" component={() => <Login />} />
+      {/* v23.26 — identity first. `/login` is the one screen an anonymous
+          caller may reach; `/workspaces` is the chooser a person with more
+          than one job sees. Neither is a security boundary: every procedure
+          behind them refuses on its own, and `server/sessionWorkspace.db.test.ts`
+          makes the calls with no client at all to prove it. */}
+      <Route path="/login" component={() => <SessionGate alwaysSignIn />} />
+      <Route path="/workspaces" component={() => <SessionGate alwaysChoose />} />
       <Route path="/" component={() => <PortalShell />} />
       {/* v21.7 — the role-composed portal, on the five surfaces. */}
       <Route path="/portal" component={() => <PortalShell />} />
       <Route path="/portal/:portal/*?" component={() => <PortalShell />} />
       {/* v21.13 — the customer's portal, on external procedures only. */}
       <Route path="/customer" component={() => <CustomerPortal />} />
+      {/* 0245 — the one-time tracking link: no session, no account; the token in the path is the whole credential. */}
+      <Route path="/t/:token" component={() => <TrackingPage />} />
+      {/* 0245 — the client services portal: the account's jobs, tickets, documents and people, on external procedures only. */}
+      <Route path="/client" component={() => <ClientPortal />} />
+      <Route path="/client/:section" component={() => <ClientPortal />} />
       <Route path="/hos-verification" component={() => <HosVerificationConsole />} />
       <Route path="/widgets" component={() => <WidgetBoardPage />} />
+      {/* Analytics Checkpoint C — metrics over existing records, each drillable to its rows. Read-only. */}
+      <Route path="/analytics" component={() => <Analytics />} />
       <Route path="/vendor" component={() => <VendorFacilityPortal />} />
       <Route path="/facility" component={() => <VendorFacilityPortal />} />
       <Route path="/map" component={() => <MapSurface />} />
       <Route path="/jobs" component={() => <JobsSurface />} />
       <Route path="/evidence" component={() => <EvidenceSurface />} />
+      {/* The Records & File Manager: browse, inspect and download records the
+          server has already decided this caller may see. */}
+      <Route path="/records" component={() => <FileManager />} />
+      <Route path="/files" component={() => <Redirect to="/records" />} />
       <Route path="/safety" component={() => <SafetySurface />} />
       {/* v22.20 — communications, on real procedures. Not showcase routes:
           these read sealed packages and the transmit engine, so demonstration
@@ -65,8 +90,8 @@ function Router() {
       <Route path="/comms/package" component={() => <CommunicationsPackage />} />
       <Route path="/comms/transmit" component={() => <TransmitCheck />} />
       <Route path="/comms/status" component={() => <CommunicationsPackageStatus />} />
-      {/* The dispatcher's readiness panel: read-only, one job, exactly what the gate decided. */}
-      <Route path="/dispatch/:jobId">{(p: { jobId: string }) => <DispatchReadiness jobId={Number(p.jobId)} />}</Route>
+      {/* The dispatcher's detail screen: read-only, one job — header, assignment and the readiness the gate decided. */}
+      <Route path="/dispatch/:jobId">{(p: { jobId: string }) => <DispatchJobDetail jobId={Number(p.jobId)} />}</Route>
       <Route path="/route/preview" component={() => <RoutePreview />} />
       <Route path="/documents/ask" component={() => <AssistantAsk />} />
       <Route path="/documents/calibration" component={() => <AssistantCalibration />} />
@@ -79,6 +104,8 @@ function Router() {
       <Route path="/showcase/billing-safety" component={() => <ShowcaseFrame title="Billing and safety"><BillingSafetyWorkspace /></ShowcaseFrame>} />
       <Route path="/showcase/compliance-engine" component={() => <ShowcaseFrame title="Compliance engine"><ComplianceEngine /></ShowcaseFrame>} />
       <Route path="/showcase/offline-vault" component={() => <ShowcaseFrame title="Offline vault"><OfflineVault /></ShowcaseFrame>} />
+      {/* Integration checkpoint 1 — the real HOS engine over a demonstration ledger, in memory; one read-only server call. */}
+      <Route path="/showcase/hos" component={() => <ShowcaseFrame title="Hours of service and ELD logbook"><HosLogbookWorkspace /></ShowcaseFrame>} />
       <Route path="/fleet" component={() => <Redirect to="/showcase/fleet" />} />
       <Route path="/locations" component={() => <Redirect to="/showcase/locations" />} />
       <Route path="/compliance-engine" component={() => <Redirect to="/showcase/compliance-engine" />} />
@@ -109,6 +136,11 @@ function Router() {
           </DashboardRoute>
         )}
       />
+      <Route path="/customers" component={() => <DashboardRoute><Customers /></DashboardRoute>} />
+      <Route path="/customers/:accountRef">{(p: { accountRef: string }) => <DashboardRoute><Customers accountRef={p.accountRef} /></DashboardRoute>}</Route>
+      <Route path="/contracts/:contractRef">{(p: { contractRef: string }) => <DashboardRoute><Contract contractRef={p.contractRef} /></DashboardRoute>}</Route>
+      <Route path="/rate-sheets/:rateSheetRef">{(p: { rateSheetRef: string }) => <DashboardRoute><RateSheet rateSheetRef={p.rateSheetRef} /></DashboardRoute>}</Route>
+      <Route path="/marketplace" component={() => <DashboardRoute><Marketplace /></DashboardRoute>} />
       <Route path="/trip-operations" component={() => <Redirect to="/showcase/trips" />} />
       <Route path="/training-academy" component={() => <DashboardRoute><TrainingAcademy /></DashboardRoute>} />
       <Route path="/work/:rest*" component={() => <DashboardRoute><WorkCalendar /></DashboardRoute>} />

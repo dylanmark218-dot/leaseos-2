@@ -1,5 +1,5 @@
 /**
- * 0170 — the work calendar, the task board and the reminder engine, through the product itself.
+ * 0247 — the work calendar, the task board and the reminder engine, through the product itself.
  *
  * Everything here goes through `appRouter.createCaller`, so what is proved is what a client gets:
  * the tenant derived from membership, the permission gate, the redaction, the idempotency. Every
@@ -131,15 +131,18 @@ d("the calendar, and what a scheduler is shown", () => {
   it("a recurring company meeting expands into one entry per occurrence, keeping its wall clock across the clock change", async () => {
     const office = await person("office");
     const driver = await person("driver");
-    // Every weekday at 05:30 Edmonton from Friday 12 March 2027; the clocks change on the 14th.
-    const made = await caller(office).work.companyEventCreate({ title: "Tailgate", category: "safety", startsAt: local(2027, 3, 12, 5, 30), endsAt: local(2027, 3, 12, 6), timezone: TZ, participants: [driver], recurrence: { frequency: "weekdays", timezone: TZ, anchorAt: local(2027, 3, 12, 5, 30) }, at: local(2027, 3, 1, 9) });
+    // Every weekday at 05:30 Winnipeg from Friday 12 March 2027; the clocks change on the 14th. (Under
+    // tzdata 2026c, which the pinned Node carries, Alberta no longer changes its clocks; Manitoba does.)
+    const DST_TZ = "America/Winnipeg";
+    const localDst = (y: number, m: number, day: number, hh: number, mm = 0) => zonedToUtc({ year: y, month: m, day, hour: hh, minute: mm, second: 0 }, DST_TZ);
+    const made = await caller(office).work.companyEventCreate({ title: "Tailgate", category: "safety", startsAt: localDst(2027, 3, 12, 5, 30), endsAt: localDst(2027, 3, 12, 6), timezone: DST_TZ, participants: [driver], recurrence: { frequency: "weekdays", timezone: DST_TZ, anchorAt: localDst(2027, 3, 12, 5, 30) }, at: local(2027, 3, 1, 9) });
     expect(made.recurrenceRuleRef).toBeTruthy();
     const week = await caller(driver).work.calendar({ from: local(2027, 3, 12, 0), days: 7, now: local(2027, 3, 12, 0) });
     const tailgates = week.entries.filter(e => e.source.sourceRef === made.eventRef);
     expect(tailgates.map(e => e.at.toISOString())).toEqual([
-      "2027-03-12T12:30:00.000Z",   // Friday, MST
-      "2027-03-15T11:30:00.000Z",   // Monday, MDT — an hour earlier in UTC, the same 05:30 on the wall
-      "2027-03-16T11:30:00.000Z", "2027-03-17T11:30:00.000Z", "2027-03-18T11:30:00.000Z",
+      "2027-03-12T11:30:00.000Z",   // Friday, CST
+      "2027-03-15T10:30:00.000Z",   // Monday, CDT — an hour earlier in UTC, the same 05:30 on the wall
+      "2027-03-16T10:30:00.000Z", "2027-03-17T10:30:00.000Z", "2027-03-18T10:30:00.000Z",
     ]);
     expect(new Set(tailgates.map(e => e.eventKey)).size).toBe(5);
     // The invitation reached the participant once.
@@ -179,7 +182,8 @@ d("the calendar, and what a scheduler is shown", () => {
     const driver = await person("driver");
     const safety = await person("safety");
     const holdingRef = `WQ-${rnd()}`;
-    await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, expiresAt, recordedByUserId, recordedAt) VALUES (?,?,?,?,?,?,?,?)", [holdingRef, "default", driver, "H2S", "verified", local(2027, 5, 1, 0), 1, T0]);
+    // A verified holding carries its verifier: C1b-3's reader treats "verified" with no recorded verifier as insufficient provenance, and projects nothing for it.
+    await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, verifiedByUserId, verifiedAt, expiresAt, recordedByUserId, recordedAt) VALUES (?,?,?,?,?,?,?,?,?,?)", [holdingRef, "default", driver, "H2S", "verified", 1, T0, local(2027, 5, 1, 0), 1, T0]);
     const first = await caller(driver).work.calendar({ from: local(2027, 4, 1, 0), days: 60, now: T0 });
     expect(first.entries.find(e => e.source.sourceRef === holdingRef)!.at.toISOString()).toBe(local(2027, 5, 1, 0).toISOString());
     // The portfolio moves the expiry. The calendar holds no copy, so it simply reads the new one.
@@ -420,7 +424,8 @@ d("the command contract, through the product", () => {
     const driver = await person("driver");
     const other = await person("driver");
     const holdingRef = `WQ-${rnd()}`;
-    await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, expiresAt, recordedByUserId, recordedAt) VALUES (?,?,?,?,?,?,?,?)", [holdingRef, "default", driver, "H2S", "verified", local(2027, 6, 1, 0), 1, T0]);
+    // Verified, with its verifier recorded: the one qualification reader (C1b-3) counts nothing less.
+    await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, verifiedByUserId, verifiedAt, expiresAt, recordedByUserId, recordedAt) VALUES (?,?,?,?,?,?,?,?,?,?)", [holdingRef, "default", driver, "H2S", "verified", 1, T0, local(2027, 6, 1, 0), 1, T0]);
     const mine = await caller(driver).work.reminderCommand({ what: "Book H2S renewal", when: { kind: "before_source", sourceType: "workerQualification", sourceRef: holdingRef, offsetDays: 14 }, timezone: TZ, commit: true, now: T0 });
     expect(mine.ok && mine.plan.fireAt.toISOString()).toBe(new Date(local(2027, 6, 1, 0).getTime() - 14 * 86_400_000).toISOString());
     const theirs = await caller(other).work.reminderCommand({ what: "Book H2S renewal", when: { kind: "before_source", sourceType: "workerQualification", sourceRef: holdingRef, offsetDays: 14 }, timezone: TZ, now: T0 });

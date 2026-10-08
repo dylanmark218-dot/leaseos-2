@@ -1,5 +1,5 @@
 /**
- * 0170 — reminders: the lifecycle, the snooze, the ladder that never climbs for a personal one,
+ * 0247 — reminders: the lifecycle, the snooze, the ladder that never climbs for a personal one,
  * the device replay, and the command contract a voice layer calls.
  */
 import { describe, expect, it } from "vitest";

@@ -83,10 +83,11 @@ sentence and the links, never "Ready", failures on screen), two more axe surface
 ## B23.4 — the ranked pool on an open posting, with the matching engine's line
 
 `work.scheduleAssess` now takes a `postingId`. Given one and no candidates, the posting's own pool
-is the candidate set: everyone invited (`dispatchInvitations`), everyone who bid
-(`dispatchBids`), and everyone in its specialty pool (`operatorCapabilities` of kind `specialty`
-with the posting's `poolCode`). A posting with nobody in any of the three is refused plainly
-("has no invitation, bid or pool member yet"), never answered with an empty ranking that reads as
+is the candidate set: everyone invited (`dispatchInvitations`) and everyone who bid
+(`dispatchBids`). Membership of a specialty pool has no store this system keeps (the capability
+table is nobody's to read under C1b-3), so a posting's `poolCode` names nobody here. A posting with
+nobody invited and no bid is refused plainly ("has no invitation or bid yet"), never answered
+with an empty ranking that reads as
 "nobody is free". Candidates named explicitly are still assessed as before; the pool only fills
 in when nothing was named.
 
@@ -97,7 +98,8 @@ start falls through to the job's bookings and then to the next twelve hours, as 
 
 The matching engine (`server/_core/dispatchMatching.ts`, declared unwired since it landed) is
 now one more cited engine. The posting's `requirementsJson` is parsed into the engine's own
-`JobRequirements`; each candidate's `operatorCapabilities` become its `OperatorProfile`; the unit,
+`JobRequirements`; each candidate's held qualifications, from the one qualification reader
+(`effectiveQualifications`, C1b-3), become the credentials of its `OperatorProfile`; the unit,
 when one is named, is passed with its `vehicleType` as the equipment class; and the engine's
 `matchOperatorToJob` runs as of the window's start. Its result becomes a `matching` finding with
 the reference `dispatchPosting:<postingId>:job:<jobId>`, which `linkFor` turns into
@@ -108,6 +110,11 @@ the reference `dispatchPosting:<postingId>:job:<jobId>`, which `linkFor` turns i
 - matched with an unknown factor → **unknown**, so the verdict cannot round to feasible;
 - matched with a partial factor → **review**;
 - matched → **ok**, listing the met factors.
+
+Only credentials are judged. A requirement the system keeps no record of for a person (a
+specialty pool, a region, experience, an equipment class) is taken out of the engine's judgement
+and returned as an **unknown** reason in the engine's own shape, so the line reads unknown rather
+than clear or blocked for it.
 
 Every matching line that is not a block ends with the engine's own rule restated: a match is who
 may see the posting, not who may be sent. A posting whose requirements are absent or unreadable
@@ -126,11 +133,13 @@ line for a posting with no requirements, the plain refusal for an empty pool).
 
 - HOS duty status is not yet fed into the availability read; the composite reads it only through
   the determination.
-- The pool is read from the posting's invitations, bids and specialty pool only; operators who
-  merely *could* be invited (a region, a vehicle class) are not proposed. Widening the pool is a
-  product decision, not a missing query.
-- The matching line is computed per request from `operatorCapabilities`; a capability that
+- The pool is read from the posting's invitations and bids only; operators who merely *could* be
+  invited (a pool, a region, a vehicle class) are not proposed. Widening the pool is a product
+  decision, not a missing query.
+- The matching line is computed per request from the qualification reader; a credential that
   expired between the request and the award is the readiness gate's to catch, as it always was.
+  Pools, regions and experience have no store, so the line reads unknown for a posting that
+  requires one.
 - The dispatcher's posting screen does not yet show the ranked pool; the answer is served by the
   procedure and rendered only on the readiness panel for an assigned pair.
 

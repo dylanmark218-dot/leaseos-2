@@ -1,5 +1,5 @@
 /**
- * 0170 — the adapters consume what the other engines decided and add nothing of their own.
+ * 0247 — the adapters consume what the other engines decided and add nothing of their own.
  */
 import { describe, expect, it } from "vitest";
 import { fromCredentialExpiry, fromDispatchBooking, fromDocumentOutstanding, fromHosDetermination, fromMaintenanceDue, fromPayPeriod, fromSafetyMeeting, mergeProposals } from "./workProjections";

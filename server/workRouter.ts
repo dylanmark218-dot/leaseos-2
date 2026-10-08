@@ -1,5 +1,5 @@
 /**
- * 0170 — the work calendar, the task board and the reminder engine, reachable.
+ * 0247 — the work calendar, the task board and the reminder engine, reachable.
  *
  * The engines decide; `workService` writes; this exposes. Three things this layer holds because
  * only the request knows them:
@@ -20,8 +20,12 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, asc, eq, inArray, desc } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb } from "./db";
-import { calendarEventParticipants, calendarEvents, crewMembers, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators, workerQualifications } from "../drizzle/schema";
+import { getDb, operatorForUserInScope } from "./db";
+import { calendarEventParticipants, calendarEvents, crewMembers, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators } from "../drizzle/schema";
+// One rule for "is this resource booked over this window" (SPINE item 2) and one reader for a
+// person's qualifications (C1b-3): this router asks both and defines neither.
+import { bookingHoldsResource, conflictingBookingsWhere } from "./_core/bookingConflict";
+import { effectiveQualifications } from "./qualificationReads";
 import { resolveActingScope, type ActingScope } from "./_core/actingScope";
 import type { Db, Tx } from "./_core/dbTypes";
 import { permissionsFor } from "./_core/recordsAuthorization";
@@ -40,15 +44,32 @@ import { fromDispatchBooking } from "./_core/workProjections";
 import { assessSchedule, rankAssessments, type ScheduleAssessment } from "./_core/schedulingIntelligence";
 import { CONTEXT as HOS_CONTEXT, determinationFor } from "./hosRouter";
 import { composeReadiness } from "./readinessComposer";
-import { dispatchBids, dispatchInvitations, dispatchPostings, operatorCapabilities, units } from "../drizzle/schema";
-import { matchOperatorToJob, type JobRequirements, type MatchResult, type OperatorProfile } from "./_core/dispatchMatching";
+import { dispatchBids, dispatchInvitations, dispatchPostings, units } from "../drizzle/schema";
+import { matchOperatorToJob, type JobRequirements, type MatchReason, type MatchResult, type OperatorProfile } from "./_core/dispatchMatching";
 import {
   applyDeviceActions, applyReminderOutcome, audit, auditTrail, completeRemindersFor, emitWorkEvent, insertRule, isParticipant, loadEvent, loadEventsFor,
   loadReminder, loadRule, loadTask, openChecklistCount, openDependencies, orgRefFor, orgWhere, persistedEvent, queueNotification, recordReminderAction,
-  reminderShape, sweepWork, taskShape, workRef,
+  reminderShape, sweepWork, taskShape, workRef, WorkRefusal,
 } from "./workService";
 
 async function db(): Promise<Db> { const d = await getDb(); if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return d; }
+
+/**
+ * The engine's refusals (`WorkRefusal`, workService.ts) carry a status code without the service
+ * importing tRPC, because the worker reaches that service too. Here, on the procedures that apply
+ * an engine outcome, the refusal gets its status. Wraps the role-gated builder rather than replacing
+ * it, so the permission map and the pinned procedure counts are untouched.
+ */
+function refusing(procedure: ReturnType<typeof roleProcedure>) {
+  return procedure.use(async ({ next }) => {
+    const result = await next();
+    if (!result.ok && result.error.cause instanceof WorkRefusal) {
+      const cause = result.error.cause;
+      return { ...result, error: new TRPCError({ code: cause.code, message: cause.message, cause }) };
+    }
+    return result;
+  });
+}
 const MAX_DAYS = 120;
 const DAY = 86_400_000;
 
@@ -107,14 +128,18 @@ async function caller(d: Db, ctx: { user: { id: number }; roles?: readonly strin
 async function calendarFor(d: Db, args: { forUserId: number; acting: ActingScope; from: Date; to: Date; audience: Audience; now: Date }): Promise<{ entries: (CalendarEntry & { redacted: boolean })[]; redactedCount: number }> {
   const projected = await buildEvents(d, { tenantId: args.acting.tenantId, forUserId: args.forUserId, from: args.from, to: args.to });
   const stored = await loadEventsFor(d, { userId: args.forUserId, acting: args.acting, from: args.from, to: args.to });
-  const bookings = await d.select().from(resourceBookings).where(and(eq(resourceBookings.resourceType, "operator"), inArray(resourceBookings.bookingState, ["tentative", "confirmed"]))).limit(200);
-  const op = (await d.select({ id: operators.id }).from(operators).where(eq(operators.userId, args.forUserId)).limit(1))[0];
+  // The person's operator record through its one resolver (organization-scoped; two rows refuse), and
+  // their dispatch bookings over the window through the one booking-conflict rule.
+  const resolved = await operatorForUserInScope(args.forUserId, args.acting, d);
+  const bookings = resolved.kind === "resolved"
+    ? await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "operator", ref: String(resolved.operatorId) }, { startsAt: args.from, endsAt: args.to })).limit(200)
+    : [];
   const own: CalendarEntry[] = [
     ...projected.map(p => fromProjection(p)),
     // A stored event is on this person's calendar because they own it or are on it, so the entry is
     // theirs to see in full; the audience rule below still redacts it for anybody else.
     ...stored.flatMap(s => toEntries({ ...persistedEvent(s.row, s.rule, s.acknowledged), ownerUserId: args.forUserId }, args.from, args.to, args.now)),
-    ...bookings.filter(b => op && b.resourceRef === String(op.id) && b.startsAt < args.to && b.endsAt >= args.from)
+    ...bookings
       .flatMap(b => fromDispatchBooking({ bookingRef: String(b.id), jobRef: String(b.jobId ?? ""), title: `Dispatch booking${b.jobId ? ` — job ${b.jobId}` : ""}`, startsAt: b.startsAt, endsAt: b.endsAt, bookingState: b.bookingState, ownerUserId: args.forUserId }).entries),
   ];
   const entries: (CalendarEntry & { redacted: boolean })[] = [];
@@ -546,7 +571,7 @@ export const workRouter = router({
       return { reminders: rows.map(r => ({ ...r, snoozeChoices: SNOOZE_CHOICE_KINDS })) };
     }),
 
-  reminderSnooze: roleProcedure("work.reminderSnooze")
+  reminderSnooze: refusing(roleProcedure("work.reminderSnooze"))
     .input(z.object({ reminderRef: REF, choice: SNOOZE, actionRef: z.string().max(120).optional(), at: AT }))
     .mutation(async ({ ctx, input }) => {
       const d = await db();
@@ -558,7 +583,7 @@ export const workRouter = router({
       });
     }),
 
-  reminderAcknowledge: roleProcedure("work.reminderAcknowledge")
+  reminderAcknowledge: refusing(roleProcedure("work.reminderAcknowledge"))
     .input(z.object({ reminderRef: REF, actionRef: z.string().max(120).optional(), at: AT }))
     .mutation(async ({ ctx, input }) => {
       const d = await db();
@@ -570,7 +595,7 @@ export const workRouter = router({
       });
     }),
 
-  reminderCancel: roleProcedure("work.reminderCancel")
+  reminderCancel: refusing(roleProcedure("work.reminderCancel"))
     .input(z.object({ reminderRef: REF, at: AT }))
     .mutation(async ({ ctx, input }) => {
       const d = await db();
@@ -582,7 +607,7 @@ export const workRouter = router({
       });
     }),
 
-  reminderReschedule: roleProcedure("work.reminderReschedule")
+  reminderReschedule: refusing(roleProcedure("work.reminderReschedule"))
     .input(z.object({ reminderRef: REF, fireAt: z.coerce.date(), at: AT }))
     .mutation(async ({ ctx, input }) => {
       const d = await db();
@@ -675,11 +700,11 @@ export const workRouter = router({
       const skipped: string[] = [];
       const operatorIds = new Set(input.operatorIds);
       if (posting && !userIds.size && !operatorIds.size) {
-        // The posting's pool: everyone invited, everyone who bid, and everyone in its specialty pool.
+        // The posting's pool: everyone invited and everyone who bid. Membership of a specialty pool has no
+        // store this system keeps (the capability table is nobody's to read — C1b-3), so a poolCode names nobody here.
         for (const i of await d.select({ operatorId: dispatchInvitations.operatorId }).from(dispatchInvitations).where(eq(dispatchInvitations.postingId, posting.id)).limit(200)) if (i.operatorId) operatorIds.add(i.operatorId);
         for (const b of await d.select({ operatorId: dispatchBids.operatorId }).from(dispatchBids).where(eq(dispatchBids.postingId, posting.id)).limit(200)) operatorIds.add(b.operatorId);
-        if (posting.poolCode) for (const m of await d.select({ operatorId: operatorCapabilities.operatorId }).from(operatorCapabilities).where(and(eq(operatorCapabilities.kind, "specialty"), eq(operatorCapabilities.code, posting.poolCode))).limit(200)) operatorIds.add(m.operatorId);
-        if (!operatorIds.size) skipped.push(`posting ${posting.id} has no invitation, bid or pool member yet`);
+        if (!operatorIds.size) skipped.push(`posting ${posting.id} has no invitation or bid yet`);
       }
       if (operatorIds.size) {
         const ids = Array.from(operatorIds);
@@ -703,7 +728,7 @@ export const workRouter = router({
         basis = `window from posting ${posting.id}'s scheduled start${posting.estimatedDurationMinutes ? " and estimated duration" : "; an eight-hour job was assumed"}`;
         duration = duration ?? minutes;
       } else if (jobId) {
-        const jobBookings = await d.select().from(resourceBookings).where(and(eq(resourceBookings.jobId, jobId), inArray(resourceBookings.bookingState, ["tentative", "confirmed"]))).limit(50);
+        const jobBookings = (await d.select().from(resourceBookings).where(eq(resourceBookings.jobId, jobId)).limit(50)).filter(b => bookingHoldsResource(b.bookingState));
         if (jobBookings.length) {
           from = new Date(Math.min(...jobBookings.map(b => b.startsAt.getTime())));
           to = new Date(Math.max(...jobBookings.map(b => b.endsAt.getTime())));
@@ -723,34 +748,41 @@ export const workRouter = router({
       if (input.unitId && !unit) throw new TRPCError({ code: "NOT_FOUND", message: "No such unit" });
       // The unit's own bookings, from dispatch: taken for the unit the way a person's booking is taken for them.
       const unitBookings = unit
-        ? (await d.select().from(resourceBookings).where(and(eq(resourceBookings.resourceType, "unit"), eq(resourceBookings.resourceRef, String(unit.id)), inArray(resourceBookings.bookingState, ["tentative", "confirmed"]))).limit(200))
+        ? (await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "unit", ref: String(unit.id) }, { startsAt: from, endsAt: to })).limit(200))
             .map(b => ({ from: b.startsAt, to: b.endsAt, ref: String(b.id) }))
         : [];
       const assessments: ScheduleAssessment[] = [];
       for (const userId of Array.from(userIds)) {
         const { entries } = await calendarFor(d, { forUserId: userId, acting: c.acting, from, to, audience: { kind: "operational", userId: c.userId }, now: input.now });
         const availability = availabilityFor({ userId, from, to, entries: entries as VisibleEvent[], rotationOn: await rotationOnFor(d, userId, from) });
-        const op = (await d.select({ id: operators.id, name: operators.name }).from(operators).where(eq(operators.userId, userId)).limit(1))[0] ?? null;
+        const resolved = await operatorForUserInScope(userId, c.acting, d);
+        if (resolved.kind === "ambiguous") skipped.push(`user ${userId} has two operator records in this organization`);
+        const op = resolved.kind === "resolved" ? (await d.select({ id: operators.id, name: operators.name }).from(operators).where(eq(operators.id, resolved.operatorId)).limit(1))[0] ?? null : null;
         // HOS: the determination the HOS screen shows, read as of the window's start; nothing is computed here.
         let hos: Parameters<typeof assessSchedule>[0]["hos"] = null;
         if (op) {
-          const r = await determinationFor(d, { ...(input.hos ?? {}), at: from, operatorId: op.id });
+          // P0-A1 — read through the HOS boundary as the caller: an operator the caller's organization
+          // does not own is refused as not-found there, and that refusal is this answer's too.
+          const r = await determinationFor(d, ctx.user.id, { ...(input.hos ?? {}), at: from, operatorId: op.id });
           hos = { determination: r.determination, asOf: from, ref: `hos.status:${op.id}@${from.toISOString()}` };
         }
         // Readiness: the composer's own verdict for this person on this unit, never re-derived.
-        // Matching: the posting's requirements against the operator's recorded capabilities, in the matching engine's own arithmetic.
+        // Matching: the posting's requirements against what this system holds on record, in the matching
+        // engine's own arithmetic. Credentials come from the one qualification reader (C1b-3); nothing
+        // else about a person is on record, so nothing else is claimed or denied — it reads unknown.
         let match: Parameters<typeof assessSchedule>[0]["match"] = undefined;
         if (posting) {
           if (!requirements || !op) match = null;
           else {
-            const caps = await d.select().from(operatorCapabilities).where(eq(operatorCapabilities.operatorId, op.id)).limit(200);
+            const quals = await effectiveQualifications(d, { tenantId: c.acting.tenantId, userId, at: from });
+            const { job, unjudged } = matchable(requirements);
             const profile: OperatorProfile = {
               operatorId: op.id, name: op.name, onCall: false,
-              capabilities: caps.map(x => ({ kind: x.kind, code: x.code, label: x.label, expiresAt: x.expiresAt, isCredential: x.isCredential })),
-              specialtyPools: caps.filter(x => x.kind === "specialty").map(x => x.code),
-              operatingRegions: caps.filter(x => x.kind === "region").map(x => x.code),
+              capabilities: quals.filter(q => q.held).flatMap(q => CREDENTIAL_KINDS.map(kind => ({ kind, code: q.code, label: q.code, expiresAt: q.expiresAt, isCredential: true }))),
+              specialtyPools: [], operatingRegions: [],
             };
-            const result: MatchResult = matchOperatorToJob(profile, unit ? { unitId: unit.id, unitNumber: unit.unitNumber, equipmentClass: unit.vehicleType } : null, requirements, from);
+            const judged: MatchResult = matchOperatorToJob(profile, unit ? { unitId: unit.id, unitNumber: unit.unitNumber, equipmentClass: unit.vehicleType } : null, job, from);
+            const result: MatchResult = { ...judged, reasons: [...judged.reasons, ...unjudged] };
             match = { result, ref: `dispatchPosting:${posting.id}:job:${posting.jobId}` };
           }
         }
@@ -958,6 +990,23 @@ async function ownReminder(tx: Tx, c: Caller, reminderRef: string, creatorMay = 
   return r;
 }
 
+/** The capability kinds the one qualification reader answers for. A held qualification code satisfies whichever of these asks for it. */
+const CREDENTIAL_KINDS = ["licence", "endorsement", "certification", "orientation"] as const;
+
+/**
+ * What the matching engine can be told from the records this system keeps. Required credentials are
+ * judged against the qualification reader; a required specialty pool, region, experience or equipment
+ * class on the person has no store here, so it is taken out of the judgement and returned as an
+ * unknown reason in the engine's own shape — the composite reads unknown, never clear, for it.
+ */
+function matchable(requirements: JobRequirements): { job: JobRequirements; unjudged: MatchReason[] } {
+  const credential = (kind: string) => (CREDENTIAL_KINDS as readonly string[]).includes(kind);
+  const unjudged: MatchReason[] = requirements.requiredCapabilities.filter(r => !credential(r.kind))
+    .map(r => ({ factor: r.label, outcome: "unknown", detail: `no record of a person's ${r.kind.replace(/_/g, " ")} is kept here`, points: 0 }));
+  if (requirements.specialtyPool) unjudged.push({ factor: "Specialty pool", outcome: "unknown", detail: `no record of pool membership (${requirements.specialtyPool}) is kept here`, points: 0 });
+  return { job: { ...requirements, specialtyPool: null, requiredCapabilities: requirements.requiredCapabilities.filter(r => credential(r.kind)) }, unjudged };
+}
+
 const ruleInput = (r: RecurrenceRule): RuleInput => ({
   frequency: r.frequency, intervalCount: r.intervalCount ?? undefined, byWeekday: r.byWeekday ? [...r.byWeekday] : undefined, byMonthDay: r.byMonthDay ?? undefined,
   ordinalWeek: r.ordinalWeek ?? undefined, ordinalWeekday: r.ordinalWeekday ?? undefined, timezone: r.timezone, anchorAt: r.anchorAt, untilAt: r.untilAt ?? undefined, occurrenceLimit: r.occurrenceLimit ?? undefined,
@@ -967,23 +1016,30 @@ const ruleInput = (r: RecurrenceRule): RuleInput => ({
 async function commandContext(d: Db, c: Caller, now: Date, when: ReminderCommand["when"]) {
   const ctx: { nextShiftStartAt?: Date | null; sourceDates?: Record<string, Date | null> } = {};
   if (when.kind === "relative_to_shift") {
-    const op = (await d.select({ id: operators.id }).from(operators).where(eq(operators.userId, c.userId)).limit(1))[0];
-    const next = op ? (await d.select().from(resourceBookings).where(and(eq(resourceBookings.resourceType, "operator"), eq(resourceBookings.resourceRef, String(op.id)), inArray(resourceBookings.bookingState, ["tentative", "confirmed"]))).orderBy(asc(resourceBookings.startsAt)).limit(50)).find(b => b.startsAt.getTime() > now.getTime()) : undefined;
+    // The caller's own operator record through its one resolver, and the bookings that hold it over the
+    // next sixty days through the one booking-conflict rule; the first to start after now is the next shift.
+    const resolved = await operatorForUserInScope(c.userId, c.acting, d);
+    const next = resolved.kind === "resolved"
+      ? (await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "operator", ref: String(resolved.operatorId) }, { startsAt: now, endsAt: new Date(now.getTime() + 60 * DAY) })).limit(200))
+          .filter(b => b.startsAt.getTime() > now.getTime()).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())[0]
+      : undefined;
     ctx.nextShiftStartAt = next?.startsAt ?? null;
   }
   if (when.kind === "before_source") {
     const key = `${when.sourceType}:${when.sourceRef}`;
-    ctx.sourceDates = { [key]: await sourceDate(d, c, when.sourceType, when.sourceRef) };
+    ctx.sourceDates = { [key]: await sourceDate(d, c, now, when.sourceType, when.sourceRef) };
   }
   return ctx;
 }
 
 /** The date a referenced record holds. Only the records this slice knows how to read; anything else is "nothing looked up". */
-async function sourceDate(d: Db, c: Caller, sourceType: string, sourceRef: string): Promise<Date | null> {
-  if (sourceType === "workerQualification") {
-    const row = (await d.select({ expiresAt: workerQualifications.expiresAt, userId: workerQualifications.userId, verificationState: workerQualifications.verificationState }).from(workerQualifications).where(eq(workerQualifications.holdingRef, sourceRef)).limit(1))[0];
-    if (!row || row.userId !== c.userId) return null;
-    return row.verificationState === "verified" ? row.expiresAt : null;
+async function sourceDate(d: Db, c: Caller, now: Date, sourceType: string, sourceRef: string): Promise<Date | null> {
+  if (sourceType === "workerQualification" || sourceType === "academyQualification") {
+    // C1b-3: the one qualification reader answers, for the caller's own holdings only. A holding that is
+    // not theirs, or one the reader does not count (unverified, rejected, nothing on record), has no date here.
+    const q = (await effectiveQualifications(d, { tenantId: c.acting.tenantId, userId: c.userId, at: now })).find(x => x.sourceRef === sourceRef);
+    if (!q || !q.source || q.state === "none" || q.state === "unverified" || q.state === "rejected") return null;
+    return q.expiresAt;
   }
   if (sourceType === "calendarEvent") {
     const e = await loadEvent(d, sourceRef, c.acting);
