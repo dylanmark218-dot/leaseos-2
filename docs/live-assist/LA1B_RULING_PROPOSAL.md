@@ -20,6 +20,47 @@ Each ruling has the same six parts: **constraint now** (what the repository alre
 
 ---
 
+## Revision 1 — 2026-10-08, re-checked against `main` = `a16ff20`
+
+This proposal merged with #86. Since then, 556 commits have landed on `main`. **No owner ruling on LA-1b has been
+recorded.** Nothing below approves anything.
+
+**What still holds.** These files are byte-for-byte unchanged since `5be215d`, so the findings and line references that cite them stand:
+- `server/_core/llm.ts`, so **P9.1 is still open** (fallback host at `:223` and `:444`);
+- `server/_core/ai/llm/*`;
+- `server/_core/workflowRuntime.ts`;
+- `server/_core/sdk.ts`, `context.ts`, `sessionFamily.ts` and `actingScope.ts`;
+- `server/_core/liveAssist/policy.ts` and `server/liveAssistService.ts`;
+- `server/aiRequestBoundary.test.ts`;
+- `server/_core/modelGateway.ts`;
+- `server/storage.ts`;
+- `server/_core/enforcementOutbox.ts`.
+
+Line numbers in `drizzle/schema.ts`, `recordsAuthorization.ts`, `db.ts` and `routers.ts` have moved; read those references against `5be215d`.
+
+**What changed, and what it does to the rulings:**
+
+| # | Change on `main` | Effect on this proposal |
+|---|---|---|
+| R1-1 | `productionWorker.ts` now registers three outbox handlers (`enforcement`, `board`, `integrationInbound`) and two heartbeat sweep tickers (Live Assist and the Integration Hub, the latter every 5 s). The loop is still one sequential claimer | **Strengthens Ruling 1a.** More traffic shares the loop that a slow model call would block, so a dedicated AI worker process matters more than it did |
+| R1-2 | A drain-worker stop now finishes the claimed batch instead of abandoning it (`drainWorker.ts`, commit `19cf3a7`) | Removes one crash-recovery concern; no ruling changes |
+| R1-3 | **A circuit breaker now exists:** `server/_core/integrationHub/health.ts`. Its `afterAttempt` and `shouldAttempt` functions are pure. State lives on the connector row, so every process shares it. It opens after 5 consecutive failures (`CIRCUIT_OPEN_AFTER_FAILURES`) and cools down for 5 minutes. It has no single-probe half-open state | **Ruling 7's constraint is now false** ("no circuit breaker exists"). **Revised recommendation:** reuse these semantics rather than writing a second breaker. Either generalise the pure functions into a shared module or call them directly, with state persisted per (provider, model) so all AI worker processes agree. Whether to add a single-probe half-open state is an owner choice. The in-memory, per-process breaker is withdrawn as the recommendation and kept only as an alternative |
+| R1-4 | **The Integration Hub provides external-vendor plumbing:** a connector registry with a `productionAuthorized` flag, `dataClassification` and `timeoutMs`; credentials through S2-C `resolveForOutbound`, which now has a production caller; HTTP through `egressHttp`/the egress guard; health and dead letters. The egress guard gained hard ceilings (`EGRESS_CEILINGS`: timeout ≤ 60 s, ≤ 32 MB, ≤ 3 redirects) and exposes `Retry-After` | **Ruling 8 gains an alternative (c):** register the model provider as an Integration Hub connector definition, so "approved provider" is the hub's `productionAuthorized` and the credential, egress and breaker come with it. Open points: hub credentials are scoped `TENANT` while a model provider is usually platform-level; the hub's adapters are sync/inbound, not request/response inference. **Revised recommendation:** keep `LlmProvider` as the inference interface (D-13), but build its credential lookup, egress and breaker from the hub's existing pieces, not new ones. Whether the provider *is* a hub connector is an owner decision |
+| R1-5 | **A second feature now depends on Rulings 2 and 13.** `docs/register/AI_BUSINESS_DEVELOPMENT_DESIGN.md` (#165) withdrew its own `aiInferenceRecords` table and adopts this proposal's shared `aiInferenceAttempts` and `aiSpendBudgets` ("spend reserved in the shared budget before the call") | **Changes the checkpoint order (§10).** The shared spend authority and attempt telemetry should be their own checkpoint, **AI-0**, owned by the AI layer, ahead of both LA-1b3 and the sales handlers, so neither feature builds them. Rulings 2 and 13 now govern two features, so ruling on them first unblocks both |
+| R1-6 | The SEC programme is now on `main` at `docs/security/LEASEOS_SECURITY_PROGRAM.md`. SEC-6 (data classification) is line 34, SEC-9 (secrets and service identity) line 37, and SEC-12 (AI/RAG/tool hardening: timeouts, allow-listed hosts, LLM-only credential, model audit) line 40. None is built | References elsewhere in this document to these items being "on an unmerged branch" now read as "on `main`, not built". Ruling 10 is unchanged: no LeaseOS record is admitted to a prompt until SEC-6 |
+| R1-7 | `docs/register/SECRETARY_DEFERRED_REVIEW.md` lists eight confirmed Secretary defects (S1–S8) in the dialogue, extraction and tools code | None is in `LlmProvider` itself, so extending the provider (Ruling 8) does not wait on them. Registering the Secretary handler does |
+| R1-8 | `AI_AGENT_RUNTIME_ARCHITECTURE.md` §22 is unchanged apart from status notes. A new §23 (Tools versus Skills) says "Tool availability does not equal Tool authorization" | No change. LA-1b uses no tools |
+| R1-9 | Migrations: `main`'s head is `0247_billing_invoicing_ar.sql`. Across 163 remote refs the highest claim beyond `main` is `0248`, and several numbers in `0228`–`0247` are claimed on more than one branch | §5's survey is superseded. Still **no number claimed**; take the first free number at PR time per `docs/architecture/MIGRATION_COLLISION_REGISTER.md` |
+
+**Revised checkpoint order** (replaces the order in §10; scopes unchanged except where noted):
+
+1. **LA-1b0**: P9.1 fail-closed repair (unchanged, still independent, still the first recommendation).
+2. **AI-0** (new, shared): the spend authority and attempt telemetry (Rulings 2 and 13), owned by `server/_core/ai/`. It is the dependency both LA-1b and the sales design need.
+3. **LA-1b1** to **LA-1b6** as in §10. LA-1b3 shrinks to wiring Live Assist into AI-0 and retiring the session token columns.
+4. **LA-1v** (images), under a separate ruling.
+
+---
+
 ## 1. What `main` already decides or contains
 
 Read these as facts, not proposals.
@@ -251,7 +292,7 @@ running + cancel requested ──(result discarded)──▶ cancelled
 
 ### Ruling 7 — Circuit breaker
 
-- **Constraint now:** no circuit breaker exists anywhere in `server/`.
+- **Constraint now:** no circuit breaker existed anywhere in `server/` at `5be215d`. **Superseded by Revision 1, R1-3:** one now exists in the Integration Hub, and the recommendation below is revised to reuse it.
 - **Risk:** during an outage every queued ask spends its timeout against a dead provider, which multiplies cost and delays answers.
 - **Recommended ruling:** a breaker per (`providerKey`, `modelId`), held **in memory per AI worker process**. That is enough while the dedicated AI worker runs a handful of processes; a shared, database-backed breaker is a later option.
   - **States:** `closed` → `open` → `half_open` → `closed`.
@@ -326,7 +367,7 @@ running + cancel requested ──(result discarded)──▶ cancelled
 ### Ruling 10 — Data minimization
 
 - **Constraint now:**
-  - SEC-6 data classes are not built (`docs/security/…` on an unmerged branch);
+  - SEC-6 data classes are not built (`docs/security/LEASEOS_SECURITY_PROGRAM.md:34`, on `main` since Revision 1, R1-6);
   - `LA1B_READINESS.md` decision 7.
 - **Recommended ruling:** the worker's context builder is a pure function with a closed, typed input.
 
@@ -515,7 +556,7 @@ It touches one request-path feature and no schema.
 
 ## 5. Proposed LA-1b schema (design only; no migration numbers claimed)
 
-**The migration survey** found:
+**The migration survey at `5be215d`** found the following. It is superseded by Revision 1, R1-9:
 - `main` holds migrations up to `0209`;
 - remote branches claim `0200`–`0201`, `0205`–`0206` and `0210`–`0213`;
 - the highest claim is `0213_runtime_instances.sql` on `security/s2-fleet-runtime-identity`.
@@ -731,6 +772,8 @@ breaker open ──(cooldown)──▶ half_open ── one probe ──┬─ o
 | **b6** | `client/src/…` Live Assist text UI (ask, poll, cancel, states) |
 
 ## 10. Recommended checkpoints
+
+**Revision 1 changes this order:** a shared checkpoint AI-0 (spend authority and attempt telemetry) now comes before LA-1b1, because the sales design depends on it too. See Revision 1.
 
 Each is its own PR, implemented only after the owner rules. None is started.
 
