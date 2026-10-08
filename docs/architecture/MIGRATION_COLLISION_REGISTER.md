@@ -641,7 +641,7 @@ At the 2026-10-08 scan of `main` and all 163 remote branches the highest slot he
 | Number | Migration file | Was | Branch | PR | Status | Collision | Resolution |
 |---|---|---|---|---|---|---|---|
 | 0249 | `0249_assistant_proposal_tenancy.sql` | `0185` → `0210` → `0245` (→ `0247`, never pushed) | `claude/relaxed-carson-qfcopf` | #91 | gated | `0245` is `main`'s Client Services Portal (#103); `0247` is `claude/leaseos-billing-invoicing-ar` (#152) | moved |
-| 0250 | `0250_organization_knowledge_entries.sql` | `0214` → `0246` (→ `0248`, never pushed) | `claude/relaxed-carson-qfcopf` | #91 | gated | `0246` is `claude/leaseos-sign-attest-design-5993ar`; `0248` is another checkpoint's planned number | moved |
+| 0250 | `0250_organization_knowledge_entries.sql` | `0214` → `0246` (→ `0248`, never pushed) | `claude/relaxed-carson-qfcopf` | #91 | gated | `0246` is `claude/leaseos-sign-attest-design-5993ar`; `0248` is `claude/axle-rule-entry-t3` (T3) | moved |
 
 At the 2026-10-04 merge (`main` = `251f758`) these two took `0245` and `0246`, the first numbers free everywhere at that
 scan (`main` held `0210` and `0214`). Neither reached `main`. By 2026-10-08 `main` had taken `0245` for the Client Services
@@ -653,14 +653,16 @@ Portal (above), and the sign & attest branch held `0245`–`0246`, so this branc
 collision before anything was pushed, so `0247`/`0248` never left the working copy.
 
 A rescan at 08:59 UTC covered every `origin` branch and every pull-request head (320 refs). The highest slot held anywhere
-was `0247` (billing), and nothing was at or above `0248`. `0248` is the planned number of another checkpoint awaiting
-approval, so this branch takes `0249` and `0250` to stay clear of it. They stay in order (AIL-1B's table follows AIL-1A's
-column). Both files' SQL is unchanged; only their headers record the moves. Every in-code comment naming this branch's
+was `0247` (billing), and nothing was at or above `0248`. `0248` was then the planned number of another checkpoint
+(T3) awaiting approval, so this branch took `0249` and `0250` to stay clear of it. By the next rescan, at 09:28 UTC
+(324 refs), T3 had pushed `0248_rule_proposals` (`claude/axle-rule-entry-t3`), and `0247` was also held by
+`claude/work-calendar-task-engine-0mtjyk` (#106). `0249` and `0250` were still free. They stay in order (AIL-1B's table
+follows AIL-1A's column). Both files' SQL is unchanged; only their headers record the moves. Every in-code comment naming this branch's
 slots was updated in the same commit, and nothing naming `main`'s `0245` or the billing branch's `0247` was touched.
 
 **Rule this branch follows from here:** a number is not claimed until it is on the remote. The scan is re-run immediately
 before the push, not only when the number is chosen. If the pre-push scan finds `0249` or `0250` taken, the branch
 renumbers and re-gates before pushing.
 
-**Next free number for new work: `0251`.** `0248` is free but planned by a pending checkpoint. Re-check with the scan
-immediately before pushing.
+**Next free number for new work: `0251`.** `0247` is double-claimed (billing #152, work calendar #106); `0248` is T3's.
+Re-check with the scan immediately before pushing.

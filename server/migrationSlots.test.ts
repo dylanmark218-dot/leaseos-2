@@ -129,8 +129,8 @@ describe("the real tree", () => {
     expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
     // AIL-1A's assistant tenancy (written as 0185, then 0210, 0245 and 0247) and AIL-1B's organization knowledge (written
     // as 0214, then 0246 and 0248) took 0249 and 0250 on merging main 73410b0 on 2026-10-08. main took 0245 (the Client
-    // Services Portal, above); open branches hold 0245-0246 (sign & attest) and 0247 (billing, #152); 0248 is another
-    // checkpoint's planned number. A scan of every branch and PR head found nothing at or above 0248. The register
+    // Services Portal, above); open branches hold 0245-0246 (sign & attest), 0247 (billing #152, work calendar #106)
+    // and 0248 (T3's rule proposals). A scan of every branch and PR head found nothing at or above 0249. The register
     // records the scans.
     expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0249_assistant_proposal_tenancy.sql"]);
     expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0250_organization_knowledge_entries.sql"]);

@@ -7,7 +7,7 @@ corrections.
 
 Baseline: `eb6b6dd` (TEN-EXC-1 `cd961cf`, approved, plus a remote fixture-review commit), then merged with
 the branch after Copilot merged `main` into it (`8898269`, which renumbered AIL-1A's migration 0185 → 0210). Branch:
-`claude/relaxed-carson-qfcopf`. Migration: `0250` (written as `0214`; renumbered to `0246` on merging main, which took 0214, and to `0250` when main took 0245, other branches held 0246 and 0249, and 0250 was another checkpoint's planned number). **SEC-OUTBOUND-1 remains open.**
+`claude/relaxed-carson-qfcopf`. Migration: `0250` (written as `0214`; renumbered to `0246` on merging main, which took 0214, and to `0250` when main took 0245 and other branches held 0246, 0247 and 0248; briefly `0248` locally, never pushed). **SEC-OUTBOUND-1 remains open.**
 
 This builds on AIL-1A (scopes, proposal tenancy), AIL-1A.1 (user-private conversations, context
 authority) and TEN-EXC-1 (operational isolation).
