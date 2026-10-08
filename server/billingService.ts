@@ -912,15 +912,21 @@ export async function creditDecisionSubject(s: BillingScope, actorUserId: number
 }
 export type LedgerOutcome = { outcome: "blocked"; reason: string } | { outcome: "awaiting"; awaiting?: string } | { outcome: string; reason?: string; awaiting?: string };
 /** Approve or refuse a credit note, given the ladder's outcome. The invoice is locked and the credit re-checked against what is outstanding NOW: two approvals racing to over-credit — one is refused. */
-export async function creditDecide(s: BillingScope, actor: Actor, a: { creditRef: string; decision: "approved" | "refused"; note: string }, ledger: LedgerOutcome, at = new Date()) {
+/**
+ * F2 (moratorium-safe) — `decideLedger` records the approval-ladder decision INSIDE this transaction, after the
+ * invoice and the credit are locked, so the signature and the credit's decision commit together or not at all.
+ * (It used to be decided by the caller first; a refusal here then left a satisfied ledger over an undecided
+ * credit, which no retry could reach.) A blocked or awaiting ledger still commits what it recorded.
+ */
+export async function creditDecide(s: BillingScope, actor: Actor, a: { creditRef: string; decision: "approved" | "refused"; note: string }, decideLedger: (tx: unknown) => Promise<LedgerOutcome>, at = new Date()) {
   const pre = await creditByRef(s, a.creditRef, s.db, false);
   if (pre.requestedByUserId === actor.userId) throw forbidden("The person who requested a credit does not decide it");
-  if (ledger.outcome === "blocked") throw new TRPCError({ code: (ledger.reason ?? "").startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason ?? "blocked by the approval ladder" });
-  if (ledger.outcome === "awaiting") return { creditRef: pre.creditRef, status: "requested" as const, awaiting: ledger.awaiting ?? null };
-  return s.db.transaction(async tx => {
+  const out = await s.db.transaction(async tx => {
     const invRow = pre.invoiceId != null ? (await tx.select().from(invoices).where(eq(invoices.id, pre.invoiceId)).for("update").limit(1))[0] ?? null : null;
     const c = await creditByRef(s, a.creditRef, tx, true);
     if (c.status !== "requested") throw conflict(`Credit ${c.creditRef} was decided meanwhile (${c.status})`);
+    const ledger = await decideLedger(tx);
+    if (ledger.outcome === "blocked" || ledger.outcome === "awaiting") return { ledger, decided: null };
     if (a.decision === "approved" && invRow) {
       const r = await receivableFor(tx, invRow, at);
       const chk = creditCheck({ invoiceStatus: invRow.status, issued: isIssued(invRow), outstandingCents: r.outstandingCents, pendingCreditCents: 0, amountCents: c.amountCents, requestedByUserId: c.requestedByUserId, deciderUserId: actor.userId, deciding: true });
@@ -933,8 +939,12 @@ export async function creditDecide(s: BillingScope, actor: Actor, a: { creditRef
       await queueExport(tx, c.financialEntityId, "credit_note", c.id, c.creditRef, { creditRef: c.creditRef, numberScope: c.numberScope, invoiceNumber: invRow?.invoiceNumber ?? null, amountCents: c.amountCents, currency: c.currency, approvedAt: at.toISOString(), reason: c.reason });
     }
     const settled = invRow ? await settleInvoiceStatus(tx, s, actor, invRow, at) : null;
-    return { creditRef: c.creditRef, status: a.decision, invoiceStatus: settled?.status ?? null, invoiceOutstandingAfterCents: settled?.receivable.outstandingCents ?? null };
+    return { ledger, decided: { creditRef: c.creditRef, status: a.decision, invoiceStatus: settled?.status ?? null, invoiceOutstandingAfterCents: settled?.receivable.outstandingCents ?? null } };
   });
+  const { ledger } = out;
+  if (ledger.outcome === "blocked") throw new TRPCError({ code: (ledger.reason ?? "").startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason ?? "blocked by the approval ladder" });
+  if (ledger.outcome === "awaiting") return { creditRef: pre.creditRef, status: "requested" as const, awaiting: ledger.awaiting ?? null };
+  return out.decided!;
 }
 
 export async function adjustmentRequest(s: BillingScope, actor: Actor, a: { invoiceNumber: string; amountCents: number; reasonCode: "late_fee" | "rounding" | "fx" | "correction" | "other"; reason: string }, at = new Date()) {

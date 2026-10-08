@@ -536,7 +536,8 @@ scheduled with F4.
 | Parts, stock, tires, tools, warranty ownership: migration, evidence backfill, scoping (§8) | F4, blocker |
 | `insuranceRequirements` book column; program keys scoped per company | Next schema checkpoint (F2) |
 | Equipment and branch owner model | Owner decision |
-| `commercialApprovals` unique key to include the book; `invoices.accountingDate`; `decide()` inside the caller's transaction | F2 |
+| `decide()` inside the caller's transaction | **Done** in the F2 moratorium-safe slice (no table, no migration; see the F0 design, §F2-safe) |
+| `commercialApprovals` unique key to include the book; `invoices.accountingDate` | F2 (needs a migration; frozen under the SPINE moratorium) |
 | P6.7 implementation (limit ∧ ladder, no self-approval) | F4 |
 | New finance engines (events, journals, export, generalized inventory) | Frozen until the one-driver / one-job gate passes |
 | Migration numbers | Taken from current `main` + open PRs when each migration PR is prepared. Never reserved early. |
