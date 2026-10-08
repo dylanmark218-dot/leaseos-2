@@ -1,11 +1,10 @@
--- 0245 — Billing, Invoicing, Accounts Receivable and Financial Reconciliation (v23.32).
+-- 0247 — Billing, Invoicing, Accounts Receivable and Financial Reconciliation (v23.32).
 -- Design: LEASEOS_B23_4_BILLING_INVOICING_AR.md.
 --
--- Numbered 0245: drafted as 0228, committed as 0233; before it merged, `main` took 0228 (Safety Program Builder),
--- 0229–0232 (integration hub), 0233 (external source registry), 0236–0241 (compliance recorder, marketplace, safety
--- event chain), and open branches hold 0234–0235 and 0242–0244. 0245 is the first number free on `main` (head 0241)
--- and on all 151 remote refs at the scan of 2026-10-04. The migration is unchanged apart from this header.
--- docs/architecture/MIGRATION_COLLISION_REGISTER.md carries the claim.
+-- Numbered 0247: drafted as 0228, committed as 0233, moved to 0245 on merging main 251f758; main then took 0245
+-- itself (Client Services Portal), and open branches hold 0242–0246. 0247 is the first number free on `main`
+-- (head 0245) and on all 158 remote refs at the scan of 2026-10-08. The migration is unchanged apart from this
+-- header and was never applied to a shared environment. docs/architecture/MIGRATION_COLLISION_REGISTER.md carries the claim.
 --
 -- Conventions: the book (financialEntityId) is the money boundary; money is integer cents with a currency;
 -- quantities are integer thousandths (millis); refs unique; no foreign keys; explicit indexes. Every rule the

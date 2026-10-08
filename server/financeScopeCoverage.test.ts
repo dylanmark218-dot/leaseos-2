@@ -131,7 +131,7 @@ describe("F1 / F1.1 — every money procedure is money-scoped, structurally", ()
     expect(money.filter(([k]) => k.startsWith("contractors.")).length).toBe(3);
     expect(money.filter(([k]) => k.startsWith("payrollCompensation.")).length).toBe(11);   // payroll P1 (0226)
     expect(money.filter(([k]) => k.startsWith("payrollSchedule.")).length).toBe(12);   // payroll P2 (0227)
-    expect(money.filter(([k]) => k.startsWith("billing.")).length).toBe(38);   // v23.32 billing, invoicing & AR (0245)
+    expect(money.filter(([k]) => k.startsWith("billing.")).length).toBe(38);   // v23.32 billing, invoicing & AR (0247)
     expect(money.length).toBe(182);
   });
 

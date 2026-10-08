@@ -5,7 +5,7 @@
  *     no field role holds a billing authority.
  *   - Billing consumes the commercial source of truth: it prices only through resolveRateForJob (the job's frozen
  *     snapshot), never through the live-definition pricer, and restates no customer, contract or rate table.
- *   - Money is integers: every money and quantity column 0245 adds is an integer type, never a float or decimal.
+ *   - Money is integers: every money and quantity column 0247 adds is an integer type, never a float or decimal.
  *   - History is never deleted: the billing service issues no DELETE; corrections are rows.
  *   - One audit ledger, one outbox, one document register: billing writes commercialAuditEvents, domainEventOutbox
  *     and the Document Control register, and creates no table of its own for any of them.
@@ -19,7 +19,7 @@ import { OPERATIONAL_PROCEDURE_PERMISSIONS } from "./_core/recordsAuthorization"
 
 const walk = (d: string): string[] => readdirSync(d).flatMap(f => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : [p]; });
 /** The migration's SQL, without its comments (which say, in words, what it does not do). */
-const migration = readFileSync("drizzle/0245_billing_invoicing_ar.sql", "utf8").split("\n").filter(l => !/^\s*--/.test(l)).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+const migration = readFileSync("drizzle/0247_billing_invoicing_ar.sql", "utf8").split("\n").filter(l => !/^\s*--/.test(l)).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const service = readFileSync("server/billingService.ts", "utf8");
 const router = readFileSync("server/billingRouter.ts", "utf8");
 
@@ -62,7 +62,7 @@ describe("billing consumes the commercial source of truth", () => {
 });
 
 describe("money is integers, history is rows", () => {
-  it("every money and quantity column 0245 adds is an integer type", () => {
+  it("every money and quantity column 0247 adds is an integer type", () => {
     // column definitions only (a CREATE TABLE line or an ADD COLUMN), not the names inside CHECK expressions
     const cols = Array.from(migration.matchAll(/(?:^\s+|ADD COLUMN\s+)`(\w*(?:Cents|Millis|Bps))`\s+(\w+)/gm)).map(m => [m[1]!, m[2]!.toLowerCase()]);
     expect(cols.length).toBe(14);   // billableCharges 9, invoices 1, invoiceLines 2, invoiceAdjustments 1, disputeCases 1

@@ -48,7 +48,7 @@ const NOT_FOUND = { code: "NOT_FOUND" };
 type World = Awaited<ReturnType<typeof world>>;
 /** One organization's books, created the way that organization's people create them. */
 /**
- * `priorCredits`: credit numbers are per organization (v23.32, 0245), so every organization's first credit is
+ * `priorCredits`: credit numbers are per organization (v23.32, 0247), so every organization's first credit is
  * CR-<year>-000001. Giving A an earlier credit makes A's fixture credit a number B never holds — "B decides A's
  * credit" then names a credit that is not in B's books, rather than B's own credit under the same number.
  */

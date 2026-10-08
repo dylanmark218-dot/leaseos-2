@@ -10,7 +10,7 @@
  *     job's frozen snapshot. No customer, contract or rate logic is restated here, and no rate is ever substituted.
  *   - A record outside the caller's books is NOT FOUND, never FORBIDDEN.
  *   - An issued invoice is never rewritten: corrections are credit notes, adjustments, allocation reversals or voids.
- *   - Separation of duties is checked here AND held by CHECK constraints (0245).
+ *   - Separation of duties is checked here AND held by CHECK constraints (0247).
  */
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, gt, inArray, isNull, like, lt, ne, or, sql, type SQL } from "drizzle-orm";
@@ -37,6 +37,7 @@ import { disputeResolution, voidCheck } from "./_core/invoiceDraft";
 import { audit, emit, getBillableCommercialContext, resolveRateForJob, type Actor, type CommercialScope } from "./customerCommercialService";
 import type { BillableCommercialContext, SnapshotPayload } from "./_core/commercialLifecycle";
 import { bindNumber, ledgerSubjectRef, mintScopedNumber, prepareSeries, voidBoundNumber } from "./billingNumbers";
+import { transitionBilling } from "./serviceTicketService";
 import {
   MEASUREMENT_TO_BASIS, POST_INVOICE_STATES, READINESS_STATES, adjustmentCheck, agingTotals, allocationCheck, approvalCheck, canonicalHash, chargeStatusFor, creditCheck, deliveryState,
   disputeOpenCheck, evaluateReadiness, exportPayload, invoiceStatusFromBalance, invoiceTransition, isIssued, lineTaxCents, overrideCheck, receivable, sliceCharge, syncTransition, taxDecision,
@@ -70,8 +71,8 @@ async function jobFor(s: BillingScope, jobId: number) {
 }
 
 /**
- * An invoice by number in the caller's books. Numbers are unique per organization (0245); a number that names two
- * records in one organization's books (possible only for pre-0245 data) is refused rather than guessed.
+ * An invoice by number in the caller's books. Numbers are unique per organization (0247); a number that names two
+ * records in one organization's books (possible only for pre-0247 data) is refused rather than guessed.
  */
 export async function invoiceByNumber(s: BillingScope, invoiceNumber: string, d: DbOrTx = s.db, lock = false): Promise<InvoiceRow> {
   const q = d.select().from(invoices).where(and(eq(invoices.invoiceNumber, invoiceNumber), inArray(invoices.financialEntityId, books(s)))).limit(2);
@@ -137,7 +138,8 @@ async function gatherFacts(s: BillingScope, jobId: number, d: DbOrTx): Promise<F
     const live = (await d.select({ status: customerAccounts.status, name: customerAccounts.name }).from(customerAccounts).where(eq(customerAccounts.id, snapshot.billToCustomerAccountId)).limit(1))[0];
     if (live?.status === "on_hold") commercialBlockers.push({ code: "account_on_hold", message: `${live.name} is on hold` });
   }
-  const tickets = await d.select().from(fieldTickets).where(eq(fieldTickets.jobId, jobId)).orderBy(asc(fieldTickets.id));
+  // a ticket voided on its own lifecycle (0245) is not evidence of billable work
+  const tickets = (await d.select().from(fieldTickets).where(eq(fieldTickets.jobId, jobId)).orderBy(asc(fieldTickets.id))).filter(t => t.billingState !== "VOID");
   const tIds = tickets.map(t => t.id);
   const [lines, sigs, revs] = tIds.length ? await Promise.all([
     d.select().from(fieldTicketLines).where(inArray(fieldTicketLines.fieldTicketId, tIds)),
@@ -151,7 +153,9 @@ async function gatherFacts(s: BillingScope, jobId: number, d: DbOrTx): Promise<F
     jobId, jobCode: job.jobCode, jobStatus: job.status,
     commercial: context ? { available: true, snapshotRef: context.snapshotRef, currency: context.currency, blockers: commercialBlockers } : { available: false, reasons: (bc as { reasons: string[] }).reasons },
     tickets: tickets.map(t => {
-      const tl = lines.filter(l => l.fieldTicketId === t.id);
+      // 0245 (client services): an internal-only line never reaches the customer, so it is neither presented to them
+      // nor billed to them — it cannot hold the job's billing open as "not presented".
+      const tl = lines.filter(l => l.fieldTicketId === t.id && l.customerVisible !== false);
       const v = fieldTicketSignatureVerdict({ ticket: t, signatures: sigs.filter(x => x.fieldTicketId === t.id), revisions: revs.filter(x => x.fieldTicketId === t.id) });
       return { ticketNumber: t.ticketNumber, status: t.status, signature: { state: v.state, satisfied: v.satisfied, reason: v.reason }, lineCount: tl.length, disputedLines: tl.filter(l => l.disposition === "disputed").length, unpresentedLines: tl.filter(l => l.disposition === "not_presented").length };
     }),
@@ -214,9 +218,9 @@ export async function prepareBilling(s: BillingScope, actor: Actor, args: { jobI
   const entityId = await bookForJob(s, args.jobId, context);
   const payload = JSON.parse(snapshot.payloadJson) as SnapshotPayload;
   // Pricing reads the snapshot (and the company's no-sheet definitions) — computed before the transaction, applied inside it.
-  const tickets = await s.db.select().from(fieldTickets).where(eq(fieldTickets.jobId, job.id));
+  const tickets = (await s.db.select().from(fieldTickets).where(eq(fieldTickets.jobId, job.id))).filter(t => t.billingState !== "VOID");
   const candidates: PricedLine[] = [];
-  for (const t of tickets) for (const l of await s.db.select().from(fieldTicketLines).where(eq(fieldTicketLines.fieldTicketId, t.id))) if (l.disposition === "accepted") candidates.push({ line: l, ticket: t });
+  for (const t of tickets) for (const l of await s.db.select().from(fieldTicketLines).where(eq(fieldTicketLines.fieldTicketId, t.id))) if (l.disposition === "accepted" && l.customerVisible !== false) candidates.push({ line: l, ticket: t });   // internal-only lines are never billed to the customer
   const priced = await Promise.all(candidates.map(async c => ({ c, p: await priceLine(s, job.id, c, payload) })));
   return s.db.transaction(async tx => {
     const w = await workspaceLocked(tx, job.id, entityId);
@@ -514,6 +518,11 @@ export async function invoiceDraft(s: BillingScope, actor: Actor, args: DraftArg
       await tx.update(billableCharges).set({ billedQuantityMillis: c.billedQuantityMillis + q, billedAmountCents: c.billedAmountCents + a, rowVersion: c.rowVersion + 1 }).where(and(eq(billableCharges.id, c.id), eq(billableCharges.rowVersion, c.rowVersion)));
       await audit(tx, { financialEntityId: entityId, subjectType: "billable_charge", subjectRef: c.chargeRef, subjectId: c.id, eventType: "charge_invoiced", jobId: c.jobId, relatedRef: minted.number, changes: { billedQuantityMillis: { from: c.billedQuantityMillis, to: c.billedQuantityMillis + q }, billedAmountCents: { from: c.billedAmountCents, to: c.billedAmountCents + a } }, actor, at });
     }
+    // 0245 (client services) — each open ticket an invoice draws from is INVOICED on its own lifecycle, audited on the
+    // customer ledger, exactly as the field-ticket path does; a ticket that cannot move there is left as it is.
+    for (const ticketId of Array.from(new Set(consumption.map(x => x.c.fieldTicketId).filter((x): x is number => x != null))).sort((a, b) => a - b)) {
+      await transitionBilling(tx, { ticketId, action: "invoice", actor: { userId: actor.userId }, eventType: "invoice_generated", payload: { invoiceNumber: minted.number, subtotalCents: subtotal, lines: lines.length }, refuse: false });
+    }
     for (const w of wss) {
       await tx.insert(invoiceJobLinks).values({ invoiceId, jobId: w.jobId });
       if (w.state !== "invoiced") await moveWorkspace(tx, s, actor, w, "invoiced", "invoiced", at, {}, `Invoice ${minted.number}`);
@@ -679,6 +688,10 @@ export async function invoiceVoid(s: BillingScope, actor: Actor, args: { invoice
       }
     }
     await tx.update(invoiceLines).set({ releasedAt: at }).where(and(eq(invoiceLines.invoiceId, inv.id), isNull(invoiceLines.releasedAt)));
+    // 0245 — the tickets this invoice drew from return to FINALIZED on their lifecycle, as the field-ticket void does.
+    for (const ticketId of Array.from(new Set(cs.map(c => c.fieldTicketId).filter((x): x is number => x != null))).sort((a, b) => a - b)) {
+      await transitionBilling(tx, { ticketId, action: "invoice_voided", actor: { userId: actor.userId }, eventType: "ticket_voided", payload: { invoiceNumber: inv.invoiceNumber, reason: args.reason, invoiceVoided: true }, refuse: false });
+    }
     await voidBoundNumber(tx, { numberScope: inv.numberScope, allocationRef: inv.numberAllocationRef, reason: `Invoice voided: ${args.reason}`, actorUserId: actor.userId, at });
     if (inv.issuedAt) await queueExport(tx, inv.financialEntityId!, "invoice", inv.id, inv.invoiceNumber, { invoiceNumber: inv.invoiceNumber, numberScope: inv.numberScope, status: "void", voidedAt: at.toISOString(), reason: args.reason, totalCents: inv.totalCents, currency: inv.currency });
     // a job whose only live invoice this was returns to approved-for-invoicing

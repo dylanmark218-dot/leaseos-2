@@ -2,9 +2,9 @@
 
 | | Before (`main` 9ec123a) | **v23.32** |
 |---|---|---|
-| Dependency SHA | — | **`251f758`** (current `main` at the 2026-10-04 merge: #109 marketplace, #111, #115, #144–#148 and others over `9895188`; carries the commercial checkpoint #98 `b35bac4`) |
+| Dependency SHA | — | **`8964e96`** (current `main` at the 2026-10-08 merge: the Client Services Portal `0245` and others over `251f758`; carries the commercial checkpoint #98 `b35bac4`) |
 | Release | v23.31 | **v23.32** — `LEASEOS_RELEASE` read `v23.31` at the dependency SHA (set by the previous numbered checkpoint, B23.3); this checkpoint increments it by one. Payroll P1/P2 and the Safety Program Builder did not move it. |
-| Migration | head `0241` | **`0245_billing_invoicing_ar.sql`** (first slot free on main and all 151 refs; see the register) |
+| Migration | head `0241` | **`0247_billing_invoicing_ar.sql`** (first slot free on main and all 158 refs; see the register) |
 | Tables | 479 | **484** (+5: `billingWorkspaces`, `billableCharges`, `invoiceJobLinks`, `invoiceAdjustments`, `accountingSyncRecords`) |
 | `billing.*` procedures | 0 | **38**, every one `moneyScoped(roleProcedure(…))` |
 | Migrations applied | 205 | **206** |
@@ -41,17 +41,24 @@ table is created (`billingBoundary.test.ts` reads the migration and fails if one
   the marketplace, the external source registry, the intelligence engine, route legality, CI-flake fixes and a vitest 3
   / vite 7.3 upgrade). The branch could no longer merge: eleven files conflicted and `main` had taken `0233`. It was
   merged with `251f758` (merge commit **`67025c8`**, no history rewritten) and the billing migration moved to `0245`.
-- **Final dependency SHA: `251f758`.**
+- By 2026-10-08 `main` was **`8964e96`**: it had taken `0245` itself (the Client Services Portal — the open-ticket
+  billing lifecycle on `fieldTickets.billingState`, internal-only ticket lines, additive amendments, customer events on
+  the outbox) plus analytics, HOS and tracking work. The branch was merged with it (no history rewritten), the billing
+  migration moved to **`0247`**, and billing was wired into the portal's lifecycle — §5a.
+- **Final dependency SHA: `8964e96`.**
 - Baseline gate on the untouched dependency — see §17.
 
 ## 3. Collision scan
 
 Before the commit, `origin/main` and all 133 remote refs were scanned (`docs/architecture/MIGRATION_COLLISION_REGISTER.md`,
-"Claim: 0245"). Drafted as `0228`, committed as `0233`; before it merged, `main` took `0228` (safety builder),
+now "Claim: 0247"). Drafted as `0228`, committed as `0233`; before it merged, `main` took `0228` (safety builder),
 `0229–0232` (integration hub), `0233` (external source registry) and `0236–0241`, and open branches hold `0234–0235`
 (payroll P4) and `0242–0244` (fleet portfolio, document-control disposal). It moved, unchanged apart from its header,
-to **0245**, the first number free on `main` and all 151 refs; it was never applied to a shared environment, so the
-migration ledger has no checksum for the old name. `migrationSlots.test.ts` pins the head at `0245`. No file of another branch was touched.
+to `0245`; `main` then took `0245` itself (Client Services Portal) and open branches hold `0242–0246`, so it moved
+again, unchanged apart from its header, to **0247**, the first number free on `main` and all 158 refs at the scan of
+2026-10-08 ("Claim: 0247"). It was never applied to a shared environment, so the migration ledger has no checksum for
+the old names. `migrationSlots.test.ts` pins the head at `0247` and fails if a `0233` or `0245` billing file reappears.
+No file of another branch was touched.
 
 ## 4. Survey findings (what existed, and the conflicts)
 
@@ -99,7 +106,27 @@ Domain operations named in the spec → procedures: prepareBilling → `billing.
 createCredit → `billing.creditCreate`; approveCredit → `billing.creditDecide`; openDispute → `billing.disputeOpen`;
 resolveDispute → `billing.disputeResolve`.
 
-## 6. Schema and migration `0245`
+## 5a. With the Client Services Portal (`main` `0245`)
+
+`main`'s portal gives every field ticket a stored billing lifecycle (`fieldTickets.billingState`, moved only by
+`serviceTicketService.transitionBilling`, under the ticket's row lock, audited on the customer ledger). Billing reads
+and drives it; it does not restate it:
+
+| Portal fact | What billing does |
+|---|---|
+| A line marked `customerVisible = false` is internal and never shown to the customer | never becomes a charge (`prepareBilling`), and does not hold readiness open (`gatherFacts`) |
+| A ticket in `VOID` | is not gathered and not billed |
+| `FINALIZED → INVOICED` on invoicing | `billing.invoiceDraft` moves each consumed ticket to `INVOICED` in the draft's transaction (`invoice_generated`) |
+| `INVOICED → FINALIZED` when the invoice is voided | `billing.invoiceVoid` returns each ticket in the same transaction (`ticket_voided`, `invoiceVoided: true`) |
+| `customer.invoice.issued` on the outbox, idempotent per event id | the id is qualified by the invoice's number scope, so another organization's `INV-2026-000001` is never taken for a retry of this one |
+| The field-ticket invoice document is `fieldTicketDocuments.documentRef` (unique across all organizations) | a pre-0247 (`default`) number keeps `<number>-PDF`; any other is `<number>-PDF@<scope>`, and its stored object sits under the scope (`invoicingRouter.invoiceDocumentRef`) |
+
+Transitions use `refuse: false`, so a ticket already in the target state (or one the lifecycle never entered) is left
+as it is and nothing is written. `billing.db.test.ts` proves the internal-line exclusion (5 h visible billed, 2 h and
+1 h internal ignored, readiness `ready`) and the `INVOICED`/`FINALIZED` round trip through a void and redraft;
+`customerEvents.db.test.ts` proves the outbox sequence end to end with a per-organization invoice number.
+
+## 6. Schema and migration `0247`
 
 New: `billingWorkspaces` (one per job, modeled state, readiness kept, hold, review SoD CHECK), `billableCharges`
 (provenance columns, consumption, override, generated `liveSourceKey` UNIQUE, eight CHECKs), `invoiceJobLinks`,
@@ -271,7 +298,7 @@ dispute opened/resolved, export marked.
 | `server/billing.db.test.ts` | 12 | ticket-to-cash end to end; fail-closed pricing and overrides; DB-held double-billing defence; partial and multi-job; five races; cross-tenant; ended membership; roles; tax; void; hold; disputes, credits, adjustments, overdue |
 | `server/billingBoundary.test.ts` | 7 | no AR on field devices; no field role holds billing; every procedure money-scoped; snapshot-only pricing; integer money; no deletes / FKs; one ledger, one outbox, one register |
 | `client/src/a11y/a11y.dom.test.tsx` | +36 | 12 billing states × 3 widths |
-| updated guards | — | census 896, paths 974, money procedures 182, head slot 0245 (merged tree: census 978, paths 1056), tracking-number coverage recognizes the organization series |
+| updated guards | — | census 896, paths 974, money procedures 182, head slot 0247 (merged tree at `8964e96`: census 1006, paths 1105), tracking-number coverage recognizes the organization series |
 | adjusted existing tests | — | `invoicing.test`, `commercialOffice.db.test`, `tenantScopeFinance.db.test`: raw lookups by a minted number now name the book or scope (numbers are per organization); the revoked-management case uses an invoice large enough for the credit it approves (over-crediting is now refused) |
 
 Concurrency (each "exactly one"): two drafts of one job; six drafts → six consecutive numbers, six ledger rows; two
@@ -303,6 +330,18 @@ The difference in tests is exactly this checkpoint's: +24 (`billingEngine.test.t
 (`billingBoundary.test.ts`), +36 (axe: 12 billing states × 3 widths) = **+79**. There is no pre-existing failure to
 prove against the baseline: both are green. The 3 skipped tests are the same three on both sides.
 
+**After merging `main` `8964e96`** (2026-10-08, the merge commit that carries this paragraph), on a fresh MariaDB
+database: **PASS** (exit 0) — **222** migrations (`0247_billing_invoicing_ar.sql` last), `parity OK`, **517** tables,
+typecheck, 0 bare `protectedProcedure` / 13 ungated sites pinned, **558 files, 8,699 passed, 3 skipped** (8,702),
+4 files 67 passed, `FIXTURE ISOLATION VERIFIED`, production build, production-only boot PASS, **50** externally-gated
+/ 2 integration-gated, **1,027** role-authorized procedures, current-state `current`. As on the previous merge, a
+first run passed every step through 6b (558 files, 8,699 passed, 3 skipped) and stopped at 7a with
+`ERR_PNPM_NO_OFFLINE_TARBALL` (`proxy-addr` 2.0.8, new in main's lockfile and absent from this container's pnpm
+store; the step installs offline); after `pnpm fetch`, the full gate was run again from the start and passed. No code
+changed between the two runs. Before it, the 22 suites the merge touches (billing, invoicing, cash, customer events,
+client services, portal, service tickets, tenant finance scope, authorization, slots, boundary) passed 409 / 409 on a
+database already holding other organizations' `INV-2026-000001` — the condition that exposed the two collisions in §5a.
+
 **After merging `main` `251f758`** (merge commit **`67025c8`**, 2026-10-04), on vitest 3.2.7 / vite 7.3.6 as main
 now pins: **PASS** (exit 0) — 218 migrations (`0245_billing_invoicing_ar.sql` last), `parity OK`, **508** tables,
 typecheck, 0 bare `protectedProcedure` / 13 ungated sites pinned, **528 files, 8,131 passed, 3 skipped** (8,134),
@@ -324,9 +363,10 @@ Earlier evidence on the way (each superseded by `main` moving): baseline on `b36
 ## 18. Final commit
 
 The implementation is commit **`13847b9`**; `56def0c` and `04d9e4e` merged `main` `9895188` and `c9e3b46`;
-**`67025c8`** merged `main` `251f758` and moved the migration to `0245` (the gate in §17 ran on `13847b9`, `56def0c`
-and `67025c8`). The commit that carries this paragraph is documentation-only: `git diff 67025c8..HEAD` touches only
-this file. Branch `claude/leaseos-billing-invoicing-ar`,
+**`67025c8`** merged `main` `251f758` and moved the migration to `0245`; `5e5c76a` was documentation only. The
+commit that carries this paragraph merges `main` `8964e96`, moves the migration to `0247` and wires billing into the
+Client Services Portal's ticket lifecycle (§5a); the gate in §17 ran on its tree before it was committed, and on
+`13847b9`, `56def0c` and `67025c8` before that. Branch `claude/leaseos-billing-invoicing-ar`,
 pushed; no pull request opened.
 
 ## 19. Known limitations (named, not hidden)
@@ -342,7 +382,7 @@ pushed; no pull request opened.
 - **Document registration** at issue runs after the issuing transaction; a failure is returned in the result
   (`document.registered = false` with the error) and the invoice stays issued with its stored PDF.
 - **No accounting connector**: the export queue and the mark protocol exist; nothing pushes to QuickBooks or Sage.
-- Pre-0245 invoices and credits keep their `default` scope; a number that names two records in one organization's
+- Pre-0247 invoices and credits keep their `default` scope; a number that names two records in one organization's
   books (possible only for such data) is refused rather than guessed.
 - The billing workspace is created on first touch of a job (prepare, refresh, review) — jobs never touched by billing
   do not appear on the dashboard.

@@ -63,7 +63,7 @@ async function customer(t: T, o: { taxStatus?: "taxable" | "zero_rated" | "exemp
   await callerFor(t.controller).customerCommercial.rateSheets.versionDecide({ versionRef: sheet.versionRef, event: "approve" });
   return { accountRef: c.accountRef, accountId: Number((await pool.query<mysql.RowDataPacket[]>("SELECT id FROM customerAccounts WHERE accountRef = ?", [c.accountRef]))[0][0]!.id), rateSheetRef: sheet.rateSheetRef, versionRef: sheet.versionRef };
 }
-type Line = { serviceCode: string | null; hours: number; disposition?: "accepted" | "disputed" | "not_presented"; unit?: string };
+type Line = { serviceCode: string | null; hours: number; disposition?: "accepted" | "disputed" | "not_presented"; unit?: string; customerVisible?: boolean };
 /** A complete job, its commercial basis frozen, and a closed, signed field ticket with the given lines. */
 async function billableJob(t: T, c: Awaited<ReturnType<typeof customer>>, lines: Line[] = [{ serviceCode: "hydrovac_hour", hours: 5.5 }], o: { snapshot?: boolean; signed?: boolean } = {}) {
   const jobCode = `JOB-${rnd()}`;
@@ -73,12 +73,12 @@ async function billableJob(t: T, c: Awaited<ReturnType<typeof customer>>, lines:
   if (o.snapshot !== false) await callerFor(t.dispatcher).customerCommercial.jobs.snapshotCapture({ jobId, reason: "activation" });
   const ticketNumber = `FT-${rnd()}`;
   const signed = o.signed !== false;
-  const [ft] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTickets (ticketNumber, scope, jobId, customerAccountId, status, signatureStatus, startedAt, completedAt) VALUES (?, 'job', ?, ?, 'closed', ?, '2026-09-10 08:00:00', '2026-09-10 16:00:00')", [ticketNumber, jobId, c.accountId, signed ? "accepted" : "unsigned"]);
+  const [ft] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTickets (ticketNumber, scope, jobId, customerAccountId, status, signatureStatus, startedAt, completedAt, billingState) VALUES (?, 'job', ?, ?, 'closed', ?, '2026-09-10 08:00:00', '2026-09-10 16:00:00', 'FINALIZED')", [ticketNumber, jobId, c.accountId, signed ? "accepted" : "unsigned"]);
   if (signed) {
     await pool.execute("INSERT INTO fieldTicketRevisions (documentRef, fieldTicketId, revision, kind, snapshotJson, snapshotHash, generatedAt) VALUES (?, ?, 1, 'site_signed', '{}', 'h1', '2026-09-10 16:00:00')", [`${ticketNumber}-R1`, ft.insertId]);
     await pool.execute("INSERT INTO fieldTicketSignatures (fieldTicketId, revision, result, signerName, payloadHash, capturedAt) VALUES (?, 1, 'accepted', 'M. Johnson', 'h1', '2026-09-10 16:05:00')", [ft.insertId]);
   }
-  for (const l of lines) await pool.execute("INSERT INTO fieldTicketLines (fieldTicketId, lineKind, serviceCode, description, quantity, quantityUnit, measurementMethod, disposition) VALUES (?, 'service', ?, ?, ?, ?, 'system_timed', ?)", [ft.insertId, l.serviceCode, `Hydrovac excavation ${l.hours} h`, l.hours, l.unit ?? "hr", l.disposition ?? "accepted"]);
+  for (const l of lines) await pool.execute("INSERT INTO fieldTicketLines (fieldTicketId, lineKind, serviceCode, description, quantity, quantityUnit, measurementMethod, disposition, customerVisible) VALUES (?, 'service', ?, ?, ?, ?, 'system_timed', ?, ?)", [ft.insertId, l.serviceCode, `Hydrovac excavation ${l.hours} h`, l.hours, l.unit ?? "hr", l.disposition ?? "accepted", l.customerVisible === false ? 0 : 1]);
   return { jobId, jobCode, ticketNumber, fieldTicketId: ft.insertId };
 }
 /** Prepare, submit (office), approve (management): the job is approved for invoicing. */
@@ -304,6 +304,17 @@ d("double billing is impossible: the service refuses, and the database refuses w
     // Nothing is left to bill on this job.
     await expect(callerFor(t.office).billing.invoiceDraft({ jobIds: [j.jobId] })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   }, 90_000);
+
+  it("never bills an internal-only ticket line, and an internal line never presented to the customer does not hold billing open", async () => {
+    const t = await tenant();
+    const c = await customer(t);
+    const j = await billableJob(t, c, [{ serviceCode: "hydrovac_hour", hours: 5 }, { serviceCode: "hydrovac_hour", hours: 2, customerVisible: false }, { serviceCode: "hydrovac_hour", hours: 1, customerVisible: false, disposition: "not_presented" }]);
+    const prep = await callerFor(t.office).billing.prepare({ jobId: j.jobId });
+    expect(prep.created).toHaveLength(1);
+    expect(prep.created[0]).toMatchObject({ status: "ready", amountCents: 92_500 });
+    expect(prep.readiness).toMatchObject({ ready: true, billableCents: 92_500 });
+    expect(prep.state).toBe("ready");
+  }, 60_000);
 });
 
 d("partial billing and multi-job invoices", () => {
@@ -546,7 +557,12 @@ d("tax is explicit and verified; a void releases, never deletes; a hold stops in
     const [[led]] = await pool.query<mysql.RowDataPacket[]>("SELECT state, reasonText FROM numberAllocations WHERE scopeKey = ? AND formattedNumber = ?", [t.orgRef, dr.invoiceNumber]);
     expect(led).toMatchObject({ state: "voided" }); expect(led!.reasonText).toMatch(/Wrong job grouping/);
     expect((await callerFor(t.office).billing.workspace({ jobId: j.jobId })).workspace!.state).toBe("approved_for_invoicing");
+    const ticketState = async () => ((await pool.query<mysql.RowDataPacket[]>("SELECT billingState FROM fieldTickets WHERE id = ?", [j.fieldTicketId]))[0][0]!.billingState as string);
+    const voidedState = await ticketState();
     const dr2 = await callerFor(t.office).billing.invoiceDraft({ jobIds: [j.jobId] });
+    // the open ticket follows its invoice on the client-services lifecycle (0245): invoiced on draft, back on void
+    expect(await ticketState()).toBe("INVOICED");
+    expect(voidedState).not.toBe("INVOICED");
     expect(dr2.invoiceNumber).not.toBe(dr.invoiceNumber);
     expect(await auditTypes(t.financialEntityId)).toEqual(expect.arrayContaining(["invoice_voided", "charge_released"]));
     // Paid → refused.
