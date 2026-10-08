@@ -121,7 +121,12 @@ describe("the real tree", () => {
     // merging main (8964e96) it moved, unchanged, to 0247, the first slot free on main and on all 158 remote refs.
     expect(files).toContain("0247_billing_invoicing_ar.sql");
     expect(files.filter(f => /^02(33|45)_billing_invoicing_ar\.sql$/.test(f))).toEqual([]);
-    expect(headSlot(files)).toBe("0247");
+    // Integration Checkpoint 2 (the client → site → tank/source profile) took 0250–0251. Drafted as 0247–0248 against
+    // main 74bd88d (head 0245); before it merged, main took 0247 (billing, above) and open branches held 0248
+    // (axle-rule-entry-t3) and 0249 (leaseos-platform-architecture), so on merging main (92890fd) it moved, unchanged
+    // apart from the header, to 0250–0251, the first contiguous slots free on main and on all 318 remote refs.
+    expect(files.filter(f => /_source_profile(s|_guards)\.sql$/.test(f))).toEqual(["0250_source_profiles.sql", "0251_source_profile_guards.sql"]);
+    expect(headSlot(files)).toBe("0251");
     // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
     // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
     // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring
@@ -133,6 +138,11 @@ describe("the real tree", () => {
     // 0244, so 0244 sits below the head and applies by name. It asserts only what it owns.
     expect(files).toContain("0244_disposal_ticket_verification.sql");
     expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
+    // The Fleet & Equipment Portfolio asset core holds 0242–0243 (asset identity and its guards). Drafted as 0220, it
+    // moved to 0221 when the ELD branch took 0220, to 0237 when main took 0221–0222 (CP2), and to 0242 when the
+    // marketplace took 0237–0240 and the safety program follow-up 0241. Below main's head; applies by name. It
+    // asserts only what it owns.
+    expect(files.filter(f => /^024[23]_/.test(f))).toEqual(["0242_fleet_asset_identity.sql", "0243_fleet_component_guards.sql"]);
   });
 
   it("keeps the reserved slots empty", () => {

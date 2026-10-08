@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import NotFound from "@/pages/NotFound";
 import { Redirect, Route, Switch } from "wouter";
 import { PortalShell } from "./portal/PortalShell";
+import FleetAssetDetail from "./fleet/FleetAssetDetail";
 import { SessionGate } from "./session/SessionGate";
 import { CustomerPortal } from "./portal/external/CustomerPortal";
 import HosVerificationConsole from "./pages/HosVerificationConsole";
@@ -26,6 +27,7 @@ import DisposalDirectory from "./pages/DisposalDirectory";
 import DisposalFinder from "./pages/DisposalFinder";
 import CommercialOffice from "./pages/CommercialOffice";
 import Customers from "./pages/Customers";
+import SourceProfiles from "./pages/SourceProfiles";
 import Contract from "./pages/Contract";
 import RateSheet from "./pages/RateSheet";
 import Marketplace from "./pages/Marketplace";
@@ -106,9 +108,14 @@ function Router() {
       <Route path="/showcase/billing-safety" component={() => <ShowcaseFrame title="Billing and safety"><BillingSafetyWorkspace /></ShowcaseFrame>} />
       <Route path="/showcase/compliance-engine" component={() => <ShowcaseFrame title="Compliance engine"><ComplianceEngine /></ShowcaseFrame>} />
       <Route path="/showcase/offline-vault" component={() => <ShowcaseFrame title="Offline vault"><OfflineVault /></ShowcaseFrame>} />
+      {/* 0242 — the authoritative Fleet surface: the portal's Fleet panel, and one unit by id. The deep
+          link the server already emits (`/portal/fleet_maintenance/units/:id`) lands here too. The
+          former demonstration stays under /showcase/fleet. */}
+      <Route path="/fleet" component={() => <PortalShell initialPanel="fleet" />} />
+      <Route path="/fleet/:unitId">{(p: { unitId: string }) => <FleetAssetDetail unitId={Number(p.unitId)} />}</Route>
+      <Route path="/portal/:portal/units/:unitId">{(p: { unitId: string }) => <FleetAssetDetail unitId={Number(p.unitId)} />}</Route>
       {/* Integration checkpoint 1 — the real HOS engine over a demonstration ledger, in memory; one read-only server call. */}
       <Route path="/showcase/hos" component={() => <ShowcaseFrame title="Hours of service and ELD logbook"><HosLogbookWorkspace /></ShowcaseFrame>} />
-      <Route path="/fleet" component={() => <Redirect to="/showcase/fleet" />} />
       <Route path="/locations" component={() => <Redirect to="/showcase/locations" />} />
       <Route path="/compliance-engine" component={() => <Redirect to="/showcase/compliance-engine" />} />
       <Route path="/offline-vault" component={() => <Redirect to="/showcase/offline-vault" />} />
@@ -140,6 +147,9 @@ function Router() {
       />
       <Route path="/customers" component={() => <DashboardRoute><Customers /></DashboardRoute>} />
       <Route path="/customers/:accountRef">{(p: { accountRef: string }) => <DashboardRoute><Customers accountRef={p.accountRef} /></DashboardRoute>}</Route>
+      {/* Integration Checkpoint 2 — the client → site → tank/source profile (real data, sourceProfile.*). */}
+      {/* One route for the list and a selected source, so choosing a source keeps the page (and its customer filter) mounted. */}
+      <Route path="/source-profiles/:profileRef?">{(p: { profileRef?: string }) => <DashboardRoute><SourceProfiles profileRef={p.profileRef} /></DashboardRoute>}</Route>
       <Route path="/contracts/:contractRef">{(p: { contractRef: string }) => <DashboardRoute><Contract contractRef={p.contractRef} /></DashboardRoute>}</Route>
       <Route path="/rate-sheets/:rateSheetRef">{(p: { rateSheetRef: string }) => <DashboardRoute><RateSheet rateSheetRef={p.rateSheetRef} /></DashboardRoute>}</Route>
       <Route path="/marketplace" component={() => <DashboardRoute><Marketplace /></DashboardRoute>} />

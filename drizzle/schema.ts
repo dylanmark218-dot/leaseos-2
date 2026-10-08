@@ -159,9 +159,37 @@ export const units = mysqlTable("units", {
     .default("clear")
     .notNull(),
   qrTag: varchar("qrTag", { length: 120 }),
+  /* 0242 — Fleet & Equipment Portfolio, asset core: identity and lifecycle (docs/fleet). `assetClass` is the
+   * structural discriminator the dispatch gate reads; NULL = not classified, never guessed from vehicleType.
+   * Lifecycle is stored; operational state is derived and stored nowhere. */
+  assetClass: mysqlEnum("assetClass", ["power_unit", "trailer", "mounted_system", "portable_equipment", "component"]),
+  assetType: varchar("assetType", { length: 60 }),
+  assetSubtype: varchar("assetSubtype", { length: 60 }),
+  companyAssetNumber: varchar("companyAssetNumber", { length: 60 }),
+  serialNumber: varchar("serialNumber", { length: 120 }),
+  plateJurisdiction: varchar("plateJurisdiction", { length: 8 }),
+  make: varchar("make", { length: 80 }),
+  model: varchar("model", { length: 80 }),
+  modelYear: int("modelYear"),
+  manufacturer: varchar("manufacturer", { length: 120 }),
+  ownershipType: mysqlEnum("ownershipType", ["owned", "leased", "rented", "customer_supplied", "contractor_supplied"]),
+  acquiredAt: timestamp("acquiredAt"),
+  homeTerminal: varchar("homeTerminal", { length: 120 }),
+  assignedBranchRef: varchar("assignedBranchRef", { length: 64 }),
+  assignedDivision: varchar("assignedDivision", { length: 120 }),
+  defaultOperatorId: int("defaultOperatorId"),
+  regulatoryClass: varchar("regulatoryClass", { length: 60 }),
+  lifecycleStatus: mysqlEnum("lifecycleStatus", ["active", "seasonal_storage", "retired", "sold", "transferred"]).default("active").notNull(),
+  lifecycleChangedAt: timestamp("lifecycleChangedAt"),
+  lifecycleChangedByUserId: int("lifecycleChangedByUserId"),
+  lifecycleReason: varchar("lifecycleReason", { length: 400 }),
+  retiredAt: timestamp("retiredAt"),
+  notes: text("notes"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, (t) => ({
+  lifecycleIdx: index("units_lifecycle_idx").on(t.lifecycleStatus, t.assetClass),
+}));
 
 export const jobUnits = mysqlTable("jobUnits", {
   id: int("id").autoincrement().primaryKey(),
@@ -12280,3 +12308,87 @@ export const externalSourceEvents = mysqlTable("externalSourceEvents", {
   source: index("externalSourceEvents_source_idx").on(t.externalDataSourceId, t.id),
 }));
 export type ExternalSourceEventRow = typeof externalSourceEvents.$inferSelect;
+
+/* ==================================================================
+ * 0242 — Fleet & Equipment Portfolio: components. Both ends are `units`
+ * rows; a detachment sets removedAt and 0243 refuses any rewrite or
+ * delete, so what was attached during a job is a temporal query.
+ * ================================================================== */
+export const unitComponents = mysqlTable("unitComponents", {
+  id: int("id").autoincrement().primaryKey(),
+  componentRef: varchar("componentRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  parentUnitId: int("parentUnitId").notNull(),
+  childUnitId: int("childUnitId").notNull(),
+  relationship: mysqlEnum("relationship", ["mounted", "installed", "attached", "towed"]).notNull(),
+  removable: boolean("removable").default(true).notNull(),
+  installedAt: timestamp("installedAt").notNull(),
+  installedByUserId: int("installedByUserId").notNull(),
+  installWorkOrderId: int("installWorkOrderId"),
+  removedAt: timestamp("removedAt"),
+  removedByUserId: int("removedByUserId"),
+  removeWorkOrderId: int("removeWorkOrderId"),
+  removalReason: varchar("removalReason", { length: 400 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  parentIdx: index("unitComponents_parent_idx").on(t.parentUnitId, t.removedAt),
+  childIdx: index("unitComponents_child_idx").on(t.childUnitId, t.removedAt),
+}));
+/* ---------------------------------------------------------------------------------------------------------
+ * 0250 — Integration Checkpoint 2: the client → site → tank/source profile.
+ * A profile is one source (a tank, a container, a pit) for one customer account at one site; what is known
+ * about it lives in facts, one row per statement, never edited. CHECK constraints and the 0251 triggers hold
+ * the rules in the database: a machine-extracted value names its document and extractor, an SDS fact and any
+ * verified regulatory fact name a document, a fact is reviewed once by someone other than who recorded it,
+ * and nothing is rewritten or deleted. Vocabulary: shared/sourceProfileVocabulary.ts (held equal by a test).
+ * --------------------------------------------------------------------------------------------------------- */
+export const sourceProfiles = mysqlTable("sourceProfiles", {
+  id: int("id").autoincrement().primaryKey(),
+  profileRef: varchar("profileRef", { length: 40 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  customerAccountId: int("customerAccountId").notNull(),
+  locationIdentityId: int("locationIdentityId"),
+  facilityId: int("facilityId"),
+  sourceKind: mysqlEnum("sourceKind", ["tank", "container", "vessel", "pit", "sump", "other"]).notNull(),
+  label: varchar("label", { length: 160 }).notNull(),
+  clientIdentifier: varchar("clientIdentifier", { length: 80 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  customer: index("sourceProfiles_customer_idx").on(t.financialEntityId, t.customerAccountId),
+  location: index("sourceProfiles_location_idx").on(t.locationIdentityId),
+  facility: index("sourceProfiles_facility_idx").on(t.facilityId),
+}));
+export type SourceProfileRow = typeof sourceProfiles.$inferSelect;
+
+export const sourceProfileFacts = mysqlTable("sourceProfileFacts", {
+  id: int("id").autoincrement().primaryKey(),
+  factRef: varchar("factRef", { length: 40 }).notNull().unique(),
+  sourceProfileId: int("sourceProfileId").notNull(),
+  factKey: mysqlEnum("factKey", ["material_name", "waste_stream_code", "sds_document", "tdg_status", "un_number", "proper_shipping_name", "dg_class", "packing_group"]).notNull(),
+  value: varchar("value", { length: 255 }).notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["client_supplied", "machine_extracted", "staff_recorded"]).notNull(),
+  suppliedByContactId: int("suppliedByContactId"),
+  suppliedByName: varchar("suppliedByName", { length: 160 }),
+  extractorRef: varchar("extractorRef", { length: 120 }),
+  confidence: mysqlEnum("confidence", ["low", "medium", "high"]),
+  evidenceRecordId: int("evidenceRecordId"),
+  evidenceSection: varchar("evidenceSection", { length: 160 }),
+  revisionLabel: varchar("revisionLabel", { length: 80 }),
+  revisionDate: date("revisionDate", { mode: "string" }),
+  effectiveFrom: date("effectiveFrom", { mode: "string" }),
+  expiresOn: date("expiresOn", { mode: "string" }),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  recordedAt: timestamp("recordedAt").defaultNow().notNull(),
+  verificationStatus: mysqlEnum("verificationStatus", ["unverified", "verified", "rejected"]).default("unverified").notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  reviewedAt: timestamp("reviewedAt"),
+  reviewNote: varchar("reviewNote", { length: 500 }),
+  supersedesFactId: int("supersedesFactId"),
+  supersededByFactId: int("supersededByFactId"),
+  supersededAt: timestamp("supersededAt"),
+}, t => ({
+  profile: index("sourceProfileFacts_profile_idx").on(t.sourceProfileId, t.factKey, t.id),
+  evidence: index("sourceProfileFacts_evidence_idx").on(t.evidenceRecordId),
+}));
+export type SourceProfileFactRow = typeof sourceProfileFacts.$inferSelect;
