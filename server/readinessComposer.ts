@@ -53,7 +53,8 @@ import { trainingDispatchDecision } from "./_core/trainingAcademy";
 import { bindingApplies, evaluateDriverReadiness, requirementFromBinding, type BindingFacts, type DriverReadiness, type DriverRequirement } from "./_core/driverPortfolio";
 import { equipmentAuthorizationsInOrg } from "./driverPortfolioService";
 import { listRoleNamesAnyScope } from "./db";
-import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
+import { resolveRouteCommunicationGeography, routeJurisdictionsOf } from "./routeCommunicationGeography";
+import { NO_ROUTE_JURISDICTION, routeJurisdictionReadiness } from "./_core/routeJurisdictionReadiness";
 import { recheckRouteApproval } from "./routeDependencies";
 import { evaluateSegments, NoVehicleProfile, routeCheckBlockers } from "./routeLegality";
 import type { RequiredCheck } from "./_core/routingCompiler";
@@ -932,6 +933,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
   let routeDecisionVersion = "not_evaluated";
   let communicationPlanVersion = "none";
   let communicationPolicyRef: string | null = null;
+  let routeJurisdictionVersion = NO_ROUTE_JURISDICTION;
 
   if (!subject.routeApprovalRef) {
     // Unchanged, and still true: without a named route there is nothing to read. What is new is
@@ -1022,6 +1024,17 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
       // which is the honest answer for a route whose graph build was never
       // recorded, and is never a guess.
       const geo = approval.buildRef ? await resolveRouteCommunicationGeography(db, { buildRef: approval.buildRef, segmentIds }) : null;
+      /*
+       * SPINE item 4 — which jurisdictions this route traverses, from the same resolution. A complete
+       * set is recorded in the fingerprint; an incomplete or ambiguous one is an UNKNOWN route blocker,
+       * never Alberta by default. Only reached for an approval bound to this subject's unit (T2 above),
+       * so another tenant's route contributes nothing. No permit, HOS or priority input.
+       */
+      const jurisdictionSet = routeJurisdictionsOf(geo, segmentIds);
+      const jurisdiction = routeJurisdictionReadiness(jurisdictionSet);
+      routeJurisdictionVersion = jurisdiction.version;
+      if (jurisdiction.blocker) extra.push(jurisdiction.blocker);
+      contributions.push({ engine: "route_jurisdiction", finding: `Route ${approval.approvalRef} traverses ${jurisdictionSet.jurisdictions.join(", ") || "no established jurisdiction"} (${jurisdictionSet.confidence}${jurisdictionSet.complete ? "" : ", incomplete"})` });
       const plan = planCommunications({
         geographyBySegment: geo?.geographyBySegment,
         path,
@@ -1147,7 +1160,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
     // record yet — C6); `routeDecisionVersion` carries that hash in full.
     permitVersion: subject.routeApprovalRef ? `via-route:${routeDecisionVersion}` : "none",
     destinationAcceptanceVersion: sha256(canonicalJson({ verified: destination.verified, assessments: (destination.assessments ?? []).map(a => [a.loadNumber, a.facilityKey, a.outcome, a.blocking, a.assessedAt]).sort() })),
-    routeProfileId, routeDecisionVersion, communicationPlanVersion,
+    routeProfileId, routeDecisionVersion, communicationPlanVersion, routeJurisdictionVersion,
     unitCredentialVersion, insuranceVersion, enforcementVersion, roadsideVersion, telematicsFaultVersion,
     calibrationVersion, medicalVersion, hosVersion, deviceVersion, ruleSetHash, policyVersion,
     expiryStateVersion: sha256(canonicalJson(governingExpiries

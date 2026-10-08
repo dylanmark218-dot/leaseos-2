@@ -10,7 +10,7 @@ import { authorize, type DomainRole } from "./_core/recordsAuthorization";
 const NOW = new Date("2026-09-10T12:00:00Z");
 const mins = (n: number) => new Date(NOW.getTime() + n * 60_000);
 const blk = (over: Partial<DispatchBlocker> & { code: string }): DispatchBlocker => ({ label: over.code, severity: "blocking", subject: "truck", overridable: false, ...over });
-const facts = { operatorId: 1, operatorCredentialVersion: "a", hoursAvailableMinutes: null, unitId: 2, unitStatusVersion: "b", criticalDefectCount: 0, mechanicReleaseVersion: "c", trailerId: null, trailerStatusVersion: "none", jobClassificationVersion: "d", materialClassificationVersion: "none", permitVersion: "none", destinationAcceptanceVersion: "none", routeProfileId: null, routeDecisionVersion: "not_evaluated" , communicationPlanVersion: "none",
+const facts = { operatorId: 1, operatorCredentialVersion: "a", hoursAvailableMinutes: null, unitId: 2, unitStatusVersion: "b", criticalDefectCount: 0, mechanicReleaseVersion: "c", trailerId: null, trailerStatusVersion: "none", jobClassificationVersion: "d", materialClassificationVersion: "none", permitVersion: "none", destinationAcceptanceVersion: "none", routeProfileId: null, routeDecisionVersion: "not_evaluated" , communicationPlanVersion: "none", routeJurisdictionVersion: "none",
   unitCredentialVersion: "none", insuranceVersion: "none", enforcementVersion: "none", roadsideVersion: "none", telematicsFaultVersion: "none", calibrationVersion: "none", medicalVersion: "none", hosVersion: "none", deviceVersion: "none", ruleSetHash: "r", policyVersion: "p", expiryStateVersion: "e" };
 const check = (over: Partial<StoredEligibilityCheck> = {}): StoredEligibilityCheck => ({ checkId: 10, fingerprint: "EF-x", operatorId: 1, verdict: "eligible", blockers: [], evaluatedAt: mins(-5), explanation: "", ...over });
 const subject = { operatorId: 1, unitId: 2, jobId: 3 };
@@ -136,6 +136,21 @@ beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, co
 const callerFor = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 async function withRole(role: DomainRole) { const id = nextUser(); await grantUserRole({ userId: id, role, scopeType: "global", grantedByUserId: 1, grantedAt: new Date() }); return id; }
 
+/** One road from a verified Alberta road-network source, in its own graph build (superseded and tightly boxed, so no routing lookup elsewhere picks it). */
+async function albertaRoad() {
+  const sourceKey = key("de-ab-src").toLowerCase();
+  await pool.execute("INSERT INTO externalDataSources (sourceKey, displayName, authority, category, jurisdiction, status) VALUES (?, 'Fixture Alberta roads', 'fixture authority', 'road_network', 'CA-AB', 'verified')", [sourceKey]);
+  const buildRef = key("GB").slice(0, 60);
+  await pool.execute("INSERT INTO roadGraphBuilds (buildRef, label, minLatitude, minLongitude, maxLatitude, maxLongitude, snapToleranceMetres, segmentsConsidered, nodeCount, edgeCount, componentCount, largestComponentEdges, isolatedEdges, excludedSurfacesJson, sourceRunRefsJson, status, builtByUserId, builtAt) VALUES (?, 'enforcement fixture', 53.99, -114.01, 54.03, -113.94, 5, 1, 2, 1, 1, 1, 0, '[]', '[]', 'superseded', 1, NOW())", [buildRef]);
+  const objectId = Math.floor(Math.random() * 1_000_000_000) + 1_000_000;
+  const segmentId = `DE-${objectId}`;
+  await pool.execute("INSERT INTO accessRoadSegments (objectId, name, featureType, featureTypeLabel, surfaceKind, lengthMetres, minLatitude, minLongitude, maxLatitude, maxLongitude, pathJson, sourceKey, sourceLayer, importRunRef, retrievedAt) VALUES (?, 'Lease road', 2, 'Road', 'gravel', 4000, 54.0, -114.0, 54.02, -113.95, '[[-114.0,54.0],[-113.95,54.02]]', ?, 'access', ?, NOW())", [objectId, sourceKey, key("RUN").slice(0, 60)]);
+  const a = `N-${objectId}-A`, b = `N-${objectId}-B`;
+  await pool.execute("INSERT INTO roadGraphNodes (buildRef, nodeKey, latitude, longitude, degree, componentId) VALUES (?, ?, 54.0, -114.0, 1, 1), (?, ?, 54.02, -113.95, 1, 1)", [buildRef, a, buildRef, b]);
+  await pool.execute("INSERT INTO roadGraphEdges (buildRef, segmentId, accessRoadObjectId, label, fromNodeKey, toNodeKey, lengthMetres, surfaceKind, featureTypeLabel, componentId) VALUES (?, ?, ?, 'Lease road', ?, ?, 4000, 'gravel', 'Road', 1)", [buildRef, segmentId, objectId, a, b]);
+  return { buildRef, segmentId };
+}
+
 d("jobUnits.create under off, advisory and enforced", () => {
   it("walks the setting up and the legacy path behaves accordingly, leaving the history behind", async () => {
     const dispatcher = await withRole("dispatcher");
@@ -198,7 +213,11 @@ d("jobUnits.create under off, advisory and enforced", () => {
       expect((await callerFor(manager).dispatch.overrideGrant({ checkId: c0.checkId, blockerCode: code, reason: `Accepted on record — ${code}` })).granted, code).toBe(false);
     }
     const approvalRef = key("RA").slice(0, 60);
-    await pool.execute("INSERT INTO routeApprovals (approvalRef, jobId, unitId, originRef, destinationRef, dispatchStatus, segmentIdsJson, fingerprintJson, fingerprintHash, explanation, status, approvedByUserId) VALUES (?, ?, ?, 'yard', 'lease', 'clear', '[]', '{}', ?, 'Approved local route', 'approved', ?)", [approvalRef, jobId, unitId, "b".repeat(64), manager]);
+    // SPINE item 4 — an established route has established geography: one road from a verified Alberta
+    // source, in a recorded graph build. A route with no segments or no build has no jurisdiction set,
+    // which is route_jurisdiction_unknown (UNKNOWN / BLOCK) and could not reach "only warnings remain".
+    const route = await albertaRoad();
+    await pool.execute("INSERT INTO routeApprovals (approvalRef, jobId, unitId, originRef, destinationRef, dispatchStatus, segmentIdsJson, fingerprintJson, fingerprintHash, explanation, status, approvedByUserId, buildRef) VALUES (?, ?, ?, 'yard', 'lease', 'clear', ?, '{}', ?, 'Approved local route', 'approved', ?, ?)", [approvalRef, jobId, unitId, JSON.stringify([route.segmentId]), "b".repeat(64), manager, route.buildRef]);
     await pool.execute("INSERT INTO hosAttestations (operatorId, dutyDate, method, statement, hoursAvailableMinutesStated, attestedByUserId) VALUES (?, UTC_DATE(), 'paper_log_reviewed', 'Reviewed the paper log for today', 600, ?)", [operatorId, manager]);
     await pool.execute("INSERT INTO complianceDocuments (ownerType, ownerId, docType, title, capturedAt, expiresAt, verificationStatus) VALUES ('operator', ?, 'medical_fitness', 'Medical', NOW(), DATE_ADD(NOW(), INTERVAL 300 DAY), 'verified')", [operatorId]);
     const c = await callerFor(dispatcher).dispatch.evaluate({ operatorId, unitId, trailerId: null, jobId, postingId: null, routeApprovalRef: approvalRef });

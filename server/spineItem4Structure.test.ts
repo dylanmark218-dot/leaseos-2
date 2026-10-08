@@ -7,6 +7,8 @@
  *   3. That module is pure geography: it imports nothing but types from `commRoute` — no database,
  *      no legal-land source standing, no HOS, no permits, no authorization.
  *   4. `legalLand` does not feed it: no route-jurisdiction module imports `legalLand`.
+ *   5. Commit B: dispatch reads the set in one place. `routeJurisdictionReadiness` is called in
+ *      production only by `readinessComposer`, and `routeJurisdictionsOf` only by the composer.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import ts from "typescript";
@@ -38,6 +40,11 @@ describe("SPINE item 4a — one route-jurisdiction answer", () => {
     expect(callersOf("decideJurisdiction")).toEqual(["server/routeCommunicationGeography.ts"]);
     expect(callersOf("aggregateRouteJurisdictions")).toEqual(["server/routeCommunicationGeography.ts"]);
   });
+  it("dispatch readiness reads the set in one place: the composer", () => {
+    expect(callersOf("routeJurisdictionReadiness")).toEqual(["server/readinessComposer.ts"]);
+    expect(callersOf("routeJurisdictionsOf")).toEqual(["server/readinessComposer.ts"]);
+    expect(declarersOf("routeJurisdictionReadiness")).toEqual(["server/_core/routeJurisdictionReadiness.ts"]);
+  });
   it("the route jurisdiction result and its normalizer are declared once", () => {
     for (const name of ["RouteJurisdictionResult", "aggregateRouteJurisdictions", "canonicalJurisdiction"]) expect(declarersOf(name), name).toEqual(["server/_core/routeJurisdiction.ts"]);
   });
@@ -45,7 +52,7 @@ describe("SPINE item 4a — one route-jurisdiction answer", () => {
     expect(importsOf("server/_core/routeJurisdiction.ts")).toEqual([{ from: "./commRoute", typeOnly: true }]);
   });
   it("legal-land source standing does not feed the route jurisdiction set", () => {
-    for (const f of ["server/_core/routeJurisdiction.ts", "server/_core/jurisdiction.ts", "server/routeCommunicationGeography.ts"]) {
+    for (const f of ["server/_core/routeJurisdiction.ts", "server/_core/routeJurisdictionReadiness.ts", "server/_core/jurisdiction.ts", "server/routeCommunicationGeography.ts"]) {
       expect(importsOf(f).map(i => i.from).filter(m => /legalLand$/.test(m)), f).toEqual([]);
     }
   });

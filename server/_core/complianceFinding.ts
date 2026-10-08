@@ -45,7 +45,7 @@ export type FindingDomain =
   | "permit" | "destination" | "route" | "communications" | "capability" | "commercial" | "unclassified";
 
 /** Bumped whenever CLASSIFICATION changes meaning. Part of the rule-set hash, so a change stales every check. */
-export const CLASSIFICATION_VERSION = "c1a.4";   // c1a.3 was taken twice — this branch's fleet hold rules (0200) and main's v23.26 commercial rules; the union of both is c1a.4
+export const CLASSIFICATION_VERSION = "c1a.5";   // SPINE item 4: route_jurisdiction_unknown joins route.unknown;   // c1a.4: c1a.3 was taken twice — this branch's fleet hold rules (0200) and main's v23.26 commercial rules; the union of both is c1a.4
 
 /**
  * A readiness finding. It IS a `DispatchBlocker` — every existing consumer (the checklist, the
@@ -171,7 +171,7 @@ export const CLASSIFICATION: readonly Rule[] = [
 
   /* route legality */
   r("route.blocked", /^route_blocked$/, "route", "statute_regulation", ...HARD),
-  r("route.unknown", /^(route_not_evaluated|route_approval_missing|route_data_unverified)$/, "route", "statute_regulation", ...UNKNOWN_BLOCKS),
+  r("route.unknown", /^(route_not_evaluated|route_approval_missing|route_data_unverified|route_jurisdiction_unknown)$/, "route", "statute_regulation", ...UNKNOWN_BLOCKS),
   r("route.approval_not_current", /^route_approval_(stale|revoked|superseded)$/, "route", "statute_regulation", ...UNKNOWN_BLOCKS),
   r("route.review", /^route_review$/, "route", "statute_regulation", ...WARN_ACK),
   // T2 (P5) — one finding per evaluated check, naming the constraint (routeLegality.routeCheckBlockers).

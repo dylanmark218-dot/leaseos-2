@@ -254,7 +254,7 @@ They may become related inputs later.
 
   Mutation: a second production caller fails it.
 
-## Commit B (proposed; not built until A is reviewed and green)
+## Commit B (built after Commit A merged as #151; the mapping below is what was implemented)
 
 **Where it plugs in.** `composeReadiness` already resolves route geography for a `routeApprovalRef` (`readinessComposer.ts`, the communications block). Commit B calls `routeJurisdictionsOf` on that same resolution, so there is no new read path and no client input.
 
@@ -312,3 +312,37 @@ The cost is real:
 **Owner decisions needed before Commit B:**
 1. Incomplete or ambiguous → UNKNOWN / BLOCK / APPROVED_POLICY_ONLY, which is the existing `route.unknown` class. The alternative is review/WARN, which would be more permissive than `route_data_unverified` is today.
 2. Fingerprint invalidation, with its re-grant-overrides cost and its one-time re-evaluation at deploy.
+
+## Commit B, as built
+
+Commit A merged as dylanmark218-dot/leaseos-2#151. The owner then said to continue. Commit B implements the mapping above unchanged, which is the direction the owner's original ruling set ("may become stricter, never more permissive"; "jurisdiction goes into the readiness fingerprint").
+
+- **Mapping** (`server/_core/routeJurisdictionReadiness.ts`, pure): `routeJurisdictionReadiness(set)` returns `{ version, blocker }`.
+  - `version` is a SHA-256 over the decision fields; `evidenceRefs` are excluded.
+  - `blocker` is `route_jurisdiction_unknown` (unknown, route) unless the set is complete and probable or confirmed.
+  - It has no permit, HOS or priority input.
+- **Classification:** `route_jurisdiction_unknown` joins the `route.unknown` rule, giving UNKNOWN / BLOCK / APPROVED_POLICY_ONLY. `CLASSIFICATION_VERSION` goes from c1a.4 to c1a.5, which is part of `ruleSetHash`, so every outstanding check re-evaluates once. `communication_geometry_missing` is unchanged.
+- **Fingerprint:** `EligibilityFacts.routeJurisdictionVersion`. It is `"none"` when no in-scope route was evaluated: no `routeApprovalRef`, or an approval not bound to the subject's unit.
+- **Composer:** inside the existing route-approval branch, from the same `resolveRouteCommunicationGeography` result. It is reached only after the T2 unit binding, so another tenant's approval reads as `route_approval_missing` and contributes no geography.
+  - An approval with no recorded graph build, or with no segments, has no resolvable geography. That is an incomplete set, so it is unknown and is never assumed.
+- **Resolver:** `routeJurisdictionsOf(geo | null, segmentIds)`. With no geography, every named segment is unknown.
+- **Structural guard:** `routeJurisdictionReadiness` and `routeJurisdictionsOf` have one production caller, `readinessComposer`. Neither the mapping nor the aggregation imports `legalLand`.
+- **Tests:**
+  - `routeJurisdictionReadiness.test.ts`, 13 tests: the mapping, the classification, and the version's sensitivity and insensitivity.
+  - `routeJurisdictionReadiness.db.test.ts`, 7 tests through `composeReadiness`:
+    - AB-only → AB+BC moves the version and the fingerprint;
+    - reversing the order does not;
+    - an unverified segment blocks;
+    - a segment missing from the build keeps `communication_geometry_missing` and adds the jurisdiction unknown;
+    - an emergency posting gives the same blockers, verdict and version as a normal one;
+    - another unit's approval leaks nothing;
+    - no route stays `route_not_evaluated`.
+  - Mutation checks: removing the code from `route.unknown` fails the classification test; dropping the composer's blocker fails three DB tests.
+- **Existing fixture changed:**
+  - `dispatchEnforcement.test.ts` approved a route with no segments and no build, then expected "only warnings remain".
+  - Under Commit B that route's jurisdiction is unknown, which is the intended strictness. The fixture now names one road from a verified Alberta source in a recorded build.
+  - The assertion is unchanged.
+- **Hand-built facts fixtures** in `complianceFinding`, `dispatchAward`, `commsDispatch` and `dispatchEnforcement` tests gain `routeJurisdictionVersion: "none"`. The last of these derives its "every fact moves the fingerprint" cases from its fixture, so the new field is covered there too.
+- **Not done (still out of scope):** permits, departure, field capture, stop timing, job close.
+- **No migration.**
+

@@ -73,6 +73,12 @@ export type EligibilityFacts = {
   calibrationVersion: string;
   /** The operator's commercial medical fitness record (projection only). */
   medicalVersion: string;
+  /**
+   * SPINE item 4 — the route's jurisdiction set (`routeJurisdictionReadiness`): a hash of its
+   * decision fields, or "none" when no in-scope route was evaluated. AB-only and AB+BC differ, so a
+   * check made for one does not award the other; segment order and evidence refs do not move it.
+   */
+  routeJurisdictionVersion: string;
   /** The HOS input actually used: today's current attestation, or none. */
   hosVersion: string;
   /** The operator's enrolled field device status. */

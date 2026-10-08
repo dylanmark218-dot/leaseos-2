@@ -306,9 +306,11 @@ export async function resolveRouteCommunicationGeography(
  * missing edge, endpoint or geometry — is unknown evidence, so it makes the set incomplete rather than
  * silently shrinking the route.
  */
-export function routeJurisdictionsOf(geo: RouteCommunicationGeography): RouteJurisdictionResult {
-  const evidence: SegmentJurisdictionEvidence[] = Array.from(new Set(geo.segmentIds)).map(segmentId => {
-    const g = geo.geographyBySegment[segmentId];
+export function routeJurisdictionsOf(geo: RouteCommunicationGeography | null, segmentIds: readonly string[] = geo?.segmentIds ?? []): RouteJurisdictionResult {
+  // No geography (an approval with no recorded graph build) leaves every segment unknown, and a route
+  // with no segments at all is an empty, incomplete set: never a guess either way.
+  const evidence: SegmentJurisdictionEvidence[] = Array.from(new Set(segmentIds)).map(segmentId => {
+    const g = geo?.geographyBySegment[segmentId];
     if (!g) return { segmentId, province: null, confidence: "unknown", sourceVerified: false, crossing: null, evidenceRefs: [] };
     return {
       segmentId, province: g.province, confidence: g.jurisdictionConfidence,

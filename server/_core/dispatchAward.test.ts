@@ -31,6 +31,7 @@ const FACTS: EligibilityFacts = {
   routeProfileId: "RP-1a2b3c4d",
   routeDecisionVersion: "v1",
   communicationPlanVersion: "none",
+  routeJurisdictionVersion: "none",
   unitCredentialVersion: "none", insuranceVersion: "none", enforcementVersion: "none", roadsideVersion: "none",
   telematicsFaultVersion: "none", calibrationVersion: "none", medicalVersion: "none", hosVersion: "none",
   deviceVersion: "none", ruleSetHash: "rules-v1", policyVersion: "policy-v1", expiryStateVersion: "e",

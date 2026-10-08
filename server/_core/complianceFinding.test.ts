@@ -332,7 +332,7 @@ describe("the readiness fingerprint: canonical SHA-256 over every governing fact
   const FACTS: EligibilityFacts = {
     operatorId: 1, operatorCredentialVersion: "a", hoursAvailableMinutes: null, unitId: 2, unitStatusVersion: "b", criticalDefectCount: 0,
     mechanicReleaseVersion: "c", trailerId: null, trailerStatusVersion: "none", jobClassificationVersion: "d", materialClassificationVersion: "m",
-    permitVersion: "none", destinationAcceptanceVersion: "x", routeProfileId: null, routeDecisionVersion: "not_evaluated", communicationPlanVersion: "none",
+    permitVersion: "none", destinationAcceptanceVersion: "x", routeProfileId: null, routeDecisionVersion: "not_evaluated", communicationPlanVersion: "none", routeJurisdictionVersion: "none",
     unitCredentialVersion: "u", insuranceVersion: "i", enforcementVersion: "e", roadsideVersion: "r", telematicsFaultVersion: "t",
     calibrationVersion: "c", medicalVersion: "m", hosVersion: "h", deviceVersion: "d", ruleSetHash: "rs", policyVersion: "pv", expiryStateVersion: "es",
   };
