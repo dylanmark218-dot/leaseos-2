@@ -221,6 +221,27 @@ None is a new engine; each is a guard, a wiring of an existing engine, or a dele
 - **D4 — Web first or native first.** The web adapter cannot capture GPS or camera; a web-first S4–S6
   would be typed-only, labelled as such.
 
+### Recommended answers — awaiting the owner's confirmation
+
+Proposed in review on 2026-10-09; none is decided until the owner says so.
+
+- **D1 — yes.** The driver's confirmation is the person step in propose → confirm → commit. Store the
+  arrival with its source (GPS-detected, driver-confirmed), the GPS accuracy and the confirmation
+  time; a correction keeps the original value; a stop's arrival is confirmed once.
+- **D2 — yes, provisionally.** Customer representatives often have no account. The signature is
+  marked "authority unverified", and its lines do not become billing candidates automatically: they
+  wait for office review, or for customer configuration that explicitly accepts them.
+- **D3 — S0 with S1**, as recommended above.
+- **D4 — web first, device-verified.** Build the screens web-first, since the logic and the server
+  gates are shared. No screen that needs GPS or the camera is done until it runs on a device inside
+  the Capacitor shell, and that shell is started before S4–S6, not after.
+
+### Build order this implies
+
+The server prerequisites come before any driver screen that depends on them. A *Depart* button over
+today's server (G1, G2) would only look safe. The first checkpoint is therefore **G1 (trip state
+machine) + G2 (departure gate) + S0/S1**, with S0/S1 limited to what needs neither.
+
 ## 6. What this plan does not do
 
 It writes no code, migration or engine; it does not change `SPINE_WIRING_PLAN.md` (guarded byte for
