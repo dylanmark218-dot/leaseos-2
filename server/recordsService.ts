@@ -8,7 +8,7 @@
  */
 
 import { and, desc, eq, ne } from "drizzle-orm";
-import { getDb } from "./db";
+import { actingScopeFor, getDb, userInScope } from "./db";
 import { placeHold, releaseHold } from "./fleetPortfolioService";
 import { defectEvent } from "./defectLifecycleService";
 import type { DbOrTx } from "./_core/dbTypes";
@@ -748,6 +748,37 @@ export async function releaseLegalHold(args: {
     .limit(1);
   const hold = rows[0];
   if (!hold) return { ok: false as const, reason: "No active hold with that number" };
+
+  /*
+   * L1 — the hold must be this organization's before it is released.
+   *
+   * `holdNumber` is a string the CALLER picks (`z.string().min(3).max(64)` on both
+   * `place` and `release`) in a globally unique namespace, and this lookup had no
+   * organization predicate. So a legal-role caller in one organization could
+   * release another's hold by naming it, learn how many of their records it
+   * covered from `releasedRecords`, and — because a hold is precisely what
+   * suspends retention deletion — put another company's evidence back in line to
+   * be deleted. Proved by running it: the release returned
+   * `{released: true, recordsReleased: 3}` against a hold placed by another
+   * organization. `place`, in the same router, already scopes its `evidenceIds`;
+   * the contents were checked and the envelope was not.
+   *
+   * Scoped through `placedByUserId` because that is the only unforgeable owner
+   * this row carries — `legalHolds` has no `orgRef`, and none is invented here.
+   * It is written from the authenticated caller at placement, so it is a fact
+   * about the row rather than a chain to guess, and `userInScope` resolves it
+   * exactly as `evidenceInScope` resolves `capturedBy`. No column is added and
+   * nothing is backfilled.
+   *
+   * The refusal is the one a hold number that was never placed already got, so
+   * the two cannot be told apart — and an already-released hold has always
+   * answered this way too, because the query above filters on `active`. Returned
+   * before `releasedRecords` is computed, so no count of another organization's
+   * records is ever assembled, let alone returned.
+   */
+  if (!(await userInScope(hold.placedByUserId, await actingScopeFor(args.releasedByUserId)))) {
+    return { ok: false as const, reason: "No active hold with that number" };
+  }
 
   await db
     .update(legalHolds)
