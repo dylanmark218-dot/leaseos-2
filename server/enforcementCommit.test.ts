@@ -4,6 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "./db";
 import { affectedRows, confirmEnforcementEvent, idempotencyKey, releaseOutOfServiceOrder, type ConfirmInput } from "./_core/enforcementCommit";
+import { enforcementDefects } from "./defectLifecycleService";
 import { enforcementCitations, enforcementViolations, oosReleaseFindings, oosReleasePolicies, outOfServiceOrders } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import type { RepairRecord, ViolationFacts } from "./_core/enforcement";
@@ -51,7 +52,7 @@ const input = (over: Partial<ConfirmInput> = {}): ConfirmInput => ({
   inspectionLevel: "I", inspectionResult: "out_of_service",
   operatorId: 221, unitId: 127, trailerId: 52,
   subjectRefFor: scope => (scope === "vehicle" ? "UNIT-127" : scope === "driver" ? "D-221" : scope === "trailer" ? "T-52" : null),
-  violations: [], confirmedByUserId: 9, tenantId: "T-COMMIT", ...over,
+  violations: [], confirmedByUserId: 9, defects: enforcementDefects({ userId: 9, role: "safety" }, null), tenantId: "T-COMMIT", ...over,
 });
 
 d("the commit is atomic and happens once", () => {

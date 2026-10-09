@@ -130,6 +130,23 @@ export async function reportDefect(db: DbOrTx, a: {
   });
 }
 
+/**
+ * The lifecycle as `_core/enforcementCommit` takes it (its `defects` input): a violation's defect is
+ * raised here with the severity the confirmed inspection decided, by the person who confirmed it, and
+ * the work order the commit opens is recorded on it.
+ */
+export function enforcementDefects(actor: Actor, orgRef: string | null) {
+  return {
+    async raise(tx: DbOrTx, d: { unitId: number; title: string; severity: Severity; at: Date }) {
+      const r = await reportDefect(tx, { unitId: d.unitId, orgRef, title: d.title, driverStatement: null, severityProposed: d.severity, decided: true, source: "enforcement", actor, at: d.at });
+      return r.defectId;
+    },
+    async sentToShop(tx: DbOrTx, e: { defectId: number; unitId: number; workOrderId: number; workOrderNumber: string; reason: string; at: Date }) {
+      await defectEvent(tx, { defectId: e.defectId, unitId: e.unitId, eventType: "sent_to_shop", toValue: e.workOrderNumber, workOrderId: e.workOrderId, reason: e.reason, actor, at: e.at });
+    },
+  };
+}
+
 /** The role a caller acts in for a permission — the first of theirs that holds it — recorded on the defect's events. */
 export const roleHolding = (roles: readonly string[], permission: Permission) => roles.find(r => permissionsFor([r]).includes(permission)) ?? roles[0] ?? "unknown";
 
