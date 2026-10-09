@@ -440,9 +440,33 @@ export const syncRouter = router({
    */
   verifySeal: roleProcedure("device.verifySeal")
     .input(z.object({ evidenceRecordId: z.number().int().positive(), version: z.number().int().positive().nullish() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      /*
+       * S1b — the evidence must be this organization's before its seal is read.
+       *
+       * This handler was `async ({ input })`: it never took `ctx`, so there was no
+       * caller to scope against at all. With a bare `evidenceRecordId` it read
+       * another organization's seal, fetched their stored object, hashed its
+       * bytes, wrote `serverVerifiedAt` and `verificationResult` into their row,
+       * and returned the verdict plus `trustworthy` — a confirmation oracle over
+       * another company's sealed content, and a mutation of their data. Held by
+       * safety, office and management: ordinary organization roles, no device and
+       * no signature required.
+       *
+       * S1 scoped `receivePackage` and stopped there. This is the same defect in
+       * the same router, and it is checked the same way: `evidenceInScope`, the
+       * authoritative chain (job, else capturing user, else the single tenant
+       * only), before the first read.
+       *
+       * The refusal is the one a record with no seal already got, so a foreign id
+       * and a fictional one cannot be told apart. It names only the id the caller
+       * itself supplied.
+       */
+      if (!(await evidenceInScope(input.evidenceRecordId, await resolveActingScope(db, ctx.user.id)))) {
+        throw new TRPCError({ code: "NOT_FOUND", message: `No seal on record for evidence ${input.evidenceRecordId}` });
+      }
       const seal = (await db.select().from(evidenceSeals).where(and(
         eq(evidenceSeals.evidenceRecordId, input.evidenceRecordId),
         input.version ? eq(evidenceSeals.version, input.version) : undefined,
@@ -495,6 +519,29 @@ export const syncRouter = router({
       const rows = await db.select().from(syncConflicts).where(eq(syncConflicts.conflictRef, input.conflictRef)).limit(1);
       const c = rows[0];
       if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "Conflict not found" });
+      /*
+       * S1b — the conflict must belong to this organization before it is resolved.
+       *
+       * `conflictRef` is a string the caller supplies and this lookup had no scope
+       * predicate, so another organization's conflict could be read and then
+       * resolved, with `resolvedByUserId` stamped as the foreign caller. The
+       * second sibling of S1 in this router.
+       *
+       * Scoped through `fieldDeviceId`, which is the owner the row actually
+       * carries: it is NOT NULL, and `receivePackage` writes it from a device
+       * lookup that is already organization-scoped, so it is a proven owner
+       * rather than a chain to guess.
+       *
+       * Checked BEFORE the status check below, which is the part that is easy to
+       * get wrong: resolving the scope second would answer CONFLICT ("already
+       * resolved_server") for a foreign conflict and NOT_FOUND for a fictional
+       * one, and the difference between those two answers is the oracle. Both now
+       * get the refusal a conflict that does not exist already got.
+       */
+      const ownDevice = (await db.select({ id: fieldDevices.id }).from(fieldDevices)
+        .where(and(eq(fieldDevices.id, c.fieldDeviceId), orgScopeWhere(fieldDevices, await resolveActingScope(db, ctx.user.id))))
+        .limit(1))[0];
+      if (!ownDevice) throw new TRPCError({ code: "NOT_FOUND", message: "Conflict not found" });
       if (c.status !== "unresolved") throw new TRPCError({ code: "CONFLICT", message: `Conflict is already ${c.status}` });
       await db.update(syncConflicts).set({ status: input.resolution, resolvedByUserId: ctx.user.id, resolvedAt: new Date(), resolutionNote: input.note }).where(eq(syncConflicts.id, c.id));
       // Both versions remain on the row. Resolution is a decision recorded
