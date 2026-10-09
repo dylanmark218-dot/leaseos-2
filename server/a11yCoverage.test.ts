@@ -47,6 +47,10 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/portal/panels/BoardPanel.tsx": "the Board's container: a live tRPC caller that reads conversations and open work and writes through the device's board queue; the panel it renders, BoardPanelView, is a surface in the suite in two states",
   "client/src/pages/Login.tsx": "a live router and session caller; LoginView is the surface, and all four of its states are run through the axe rules",
   "client/src/showcase/hos/HosLogbookWorkspace.tsx": "the HOS showcase's container: runs the engine over the selected demonstration scenario and makes the one hos.profileList read; HosLogbookView is the surface, run through the axe rules in four states",
+  "client/src/wallet/DriverWallet.tsx": "the wallet's container: a live tRPC caller for myWallet and myCredentialHistory that keeps the device copy and ticks the clock; DriverWalletView and CredentialDetailView are the surfaces, run through the axe rules live, stale, not ready and offline",
+  "client/src/wallet/admin/CredentialReview.tsx": "the credential review container: a live tRPC caller for the queue, the expiry dashboard and requirements, and their mutations; CredentialReviewView is the surface, on every tab",
+  "client/src/wallet/admin/EmployeePortfolio.tsx": "one driver's portfolio container: a live tRPC caller for portfolio and the paged audit trail; EmployeePortfolioView is the surface",
+  "client/src/dispatch/OperatorQualification.tsx": "the qualification panel's container: a live tRPC caller that resolves the job's assigned slot and asks operatorReadiness, never from cache; OperatorQualificationView is the surface",
   "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
   "client/src/pages/SourceProfiles.tsx": "the source-profile container: a live tRPC caller over sourceProfile.* and the customer, location and facility lists, which hands document capture to Quick Capture; SourceProfilesView is the surface, run through the axe rules in five states",
 };
