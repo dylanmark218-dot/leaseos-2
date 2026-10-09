@@ -4,8 +4,12 @@
  *
  * Nothing here says how a route is protected. Access is derived from the procedures the route's
  * screen calls (`./procedureAccess.ts`), because a hand-kept "auth" column drifts from the server the
- * first time someone changes a builder. `devDirectory.test.ts` fails when a path in App.tsx has no
- * annotation here, or an annotation names a path App.tsx no longer has.
+ * first time someone changes a builder.
+ *
+ * A route App.tsx adds without an annotation is NOT a failure: it is listed under "Unannotated" with
+ * a title saying where to add one, so a branch that adds a screen is not turned red by this file.
+ * The reverse is a failure — `devDirectory.test.ts` refuses an annotation for a path App.tsx no
+ * longer has, which only the change removing that route can cause.
  *
  * DEVELOPMENT ONLY — see `./routeTable.ts`.
  */
@@ -26,6 +30,19 @@ export const MODULES = [
 export type Module = (typeof MODULES)[number];
 
 export type Annotation = { module: Module; title: string; note?: string };
+
+export const UNANNOTATED = "Unannotated" as const;
+
+/** The annotation for a route key, or the honest fallback for a route nobody has described yet. */
+export function annotationFor(key: string): { module: Module | typeof UNANNOTATED; title: string; note: string | null } {
+  const a = ROUTE_ANNOTATIONS[key];
+  if (a) return { module: a.module, title: a.title, note: a.note ?? null };
+  return {
+    module: UNANNOTATED,
+    title: "(no annotation yet)",
+    note: `Add one line to ROUTE_ANNOTATIONS in server/_core/devDirectory/annotations.ts: "${key}": { module: "…", title: "…" },`,
+  };
+}
 
 /** Keyed by the `path` attribute exactly as App.tsx writes it; `*` is the catch-all with no path. */
 export const ROUTE_ANNOTATIONS: Record<string, Annotation> = {
