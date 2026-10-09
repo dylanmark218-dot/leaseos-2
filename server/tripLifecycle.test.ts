@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   readiness: { verdict: "eligible" as EligibilityVerdict, blockers: [] as DispatchBlocker[] },
   composed: 0,
   raceLost: false,
+  operator: { kind: "resolved", operatorId: 7 } as { kind: "resolved"; operatorId: number } | { kind: "none" } | { kind: "ambiguous" },
+  listedFor: [] as number[],
 }));
 
 vi.mock("./db", async importOriginal => ({
@@ -39,6 +41,9 @@ vi.mock("./db", async importOriginal => ({
   },
   unitInScope: async () => true,
   createTrip: async (input: Record<string, unknown>) => { state.created.push(input); return 1; },
+  actingScopeFor: async () => ({ tenantId: "default" }),
+  operatorForUserInScope: async () => state.operator,
+  listOpenTripsForOperator: async (operatorId: number) => { state.listedFor.push(operatorId); return [{ id: 1, tripNumber: "T-1", status: "planned", jobId: 3, unitId: 9, operatorId, startedAt: null }]; },
 }));
 vi.mock("./_core/actingScope", async importOriginal => ({
   ...(await importOriginal<typeof import("./_core/actingScope")>()),
@@ -66,6 +71,8 @@ beforeEach(() => {
   state.readiness = { verdict: "eligible", blockers: [] };
   state.composed = 0;
   state.raceLost = false;
+  state.operator = { kind: "resolved", operatorId: 7 };
+  state.listedFor = [];
 });
 
 describe("trips.create starts every trip planned", () => {
@@ -157,5 +164,21 @@ describe("moving to in_transit passes the pre-departure gate", () => {
     state.trip = { ...state.trip!, status: "loading" };
     state.readiness = { verdict: "blocked", blockers: [blocker("blocking", "Unit out of service")] };
     await expect(caller().fieldRoute.trips.update({ id: 1, status: "in_transit" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+});
+
+describe("trips.mine answers only for the caller's own operator", () => {
+  it("lists the trips of the operator the server resolved for the caller", async () => {
+    const r = await caller().fieldRoute.trips.mine();
+    expect(r.operatorId).toBe(7);
+    expect(state.listedFor).toEqual([7]);
+  });
+
+  it("refuses no operator record, and two, without listing anything", async () => {
+    state.operator = { kind: "none" };
+    await expect(caller().fieldRoute.trips.mine()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    state.operator = { kind: "ambiguous" };
+    await expect(caller().fieldRoute.trips.mine()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(state.listedFor).toEqual([]);
   });
 });

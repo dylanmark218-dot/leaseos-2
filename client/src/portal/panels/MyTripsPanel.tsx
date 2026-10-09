@@ -1,6 +1,7 @@
 /**
- * S1 — My trips, live. The caller's own operator and units (`fleet.myAssignedUnits`), the trips
- * naming that operator, and — for the trip that departs next — the caller's own readiness for its
+ * S1 — My trips, live. The caller's own units (`fleet.myAssignedUnits`), their own open trips
+ * (`fieldRoute.trips.mine`, which the server narrows to the caller's operator record — the phone
+ * never receives anyone else's), and — for the trip that departs next — the caller's own readiness for its
  * unit and job (`dispatch.whatAmIMissing`, the driver-held form of the check the departure gate runs).
  * Renders `MyTripsView`.
  */
@@ -17,13 +18,9 @@ const loadable = <T,>(q: { isPending: boolean; isError: boolean; error: { messag
 export function MyTripsPanel({ orgKey, onOpenSync }: { orgKey: string | null; onOpenSync: () => void }) {
   const me = trpc.auth.me.useQuery();
   const units = trpc.fleet.myAssignedUnits.useQuery(undefined, { retry: false });
-  const trips = trpc.fieldRoute.trips.list.useQuery();
-  const operatorId = units.data?.operatorId ?? null;
-
-  const mine: Loadable<TripRow[]> = units.isError
-    ? { kind: "failed", message: units.error?.message ?? "Your operator record could not be read" }
-    : operatorId == null ? { kind: "loading" }
-    : loadable(trips, () => myOpenTrips((trips.data ?? []) as unknown as TripRow[], operatorId));
+  const trips = trpc.fieldRoute.trips.mine.useQuery(undefined, { retry: false });
+  // The server already narrowed these to the caller; myOpenTrips only orders them.
+  const mine: Loadable<TripRow[]> = loadable(trips, () => myOpenTrips((trips.data?.trips ?? []) as unknown as TripRow[], trips.data!.operatorId));
 
   const [chosen, setChosen] = useState<number | null>(null);
   const next = mine.kind === "loaded" ? mine.value.filter(awaitingDeparture) : [];

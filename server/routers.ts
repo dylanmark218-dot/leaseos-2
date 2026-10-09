@@ -228,6 +228,7 @@ import {
   updateTrip,
   tripForTransition,
   transitionTrip,
+  listOpenTripsForOperator,
   listTripStops,
   createTripStop,
   updateTripStop,
@@ -673,6 +674,19 @@ export const appRouter = router({
     }),
     trips: router({
       list: roleProcedure("trips.list").query(async ({ ctx }) => listTrips(await scopeFor(ctx.user.id))),
+      /*
+       * S1 — the caller's own open trips. The driver's screen read `list` and filtered on the phone,
+       * so every driver's device received the organization's trips. This answers only for the
+       * caller's own operator record, resolved as `fleet.myAssignedUnits` resolves it: none is
+       * NOT_FOUND, two is PRECONDITION_FAILED — never the first row.
+       */
+      mine: roleProcedure("trips.mine").query(async ({ ctx }) => {
+        const scope = await actingScopeFor(ctx.user.id);
+        const op = await operatorForUserInScope(ctx.user.id, scope);
+        if (op.kind === "none") throw new TRPCError({ code: "NOT_FOUND", message: "No operator record is linked to your user in this organization" });
+        if (op.kind === "ambiguous") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "More than one operator record names your user in this organization; a person has to resolve which is yours" });
+        return { operatorId: op.operatorId, trips: await listOpenTripsForOperator(op.operatorId, scope) };
+      }),
       create: roleProcedure("trips.create")
         .input(
           z.object({

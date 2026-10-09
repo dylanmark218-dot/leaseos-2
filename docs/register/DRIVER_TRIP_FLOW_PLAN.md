@@ -221,9 +221,9 @@ None is a new engine; each is a guard, a wiring of an existing engine, or a dele
 - **D4 — Web first or native first.** The web adapter cannot capture GPS or camera; a web-first S4–S6
   would be typed-only, labelled as such.
 
-### Recommended answers — awaiting the owner's confirmation
+### Decided — confirmed by the owner on 2026-10-09
 
-Proposed in review on 2026-10-09; none is decided until the owner says so.
+Proposed in review on 2026-10-09 and confirmed by the owner, all four as recommended:
 
 - **D1 — yes.** The driver's confirmation is the person step in propose → confirm → commit. Store the
   arrival with its source (GPS-detected, driver-confirmed), the GPS accuracy and the confirmation
@@ -235,6 +235,15 @@ Proposed in review on 2026-10-09; none is decided until the owner says so.
 - **D4 — web first, device-verified.** Build the screens web-first, since the logic and the server
   gates are shared. No screen that needs GPS or the camera is done until it runs on a device inside
   the Capacitor shell, and that shell is started before S4–S6, not after.
+
+### Further decisions, 2026-10-09
+
+- **Departure override — not yet.** `at_risk` stays a hard refusal at departure. A manager override
+  comes later as its own change, and only with a reason, the manager's identity and an audit record.
+- **A driver's own trips come from the server.** S1 reads `fieldRoute.trips.mine`, which resolves the
+  caller's own operator record and returns only that operator's open trips, instead of the
+  organization-wide `fieldRoute.trips.list` filtered on the phone. `trips.list` itself is unchanged
+  and still answers anyone holding `trip.read`, drivers included; narrowing it is a separate change.
 
 ### Build order this implies
 

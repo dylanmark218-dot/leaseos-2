@@ -3068,6 +3068,9 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "jobs.byCode": "job.read",
   "jobs.create": "job.write",
   "trips.list": "trip.read",
+  // S1 — the caller's own open trips, through their own operator record. Same permission as the
+  // list; the procedure itself narrows to the caller, so a driver no longer needs the whole list.
+  "trips.mine": "trip.read",
   "trips.create": "trip.write",
   "trips.update": "trip.write",
   "tripStops.list": "trip.read",

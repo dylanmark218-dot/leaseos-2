@@ -59,9 +59,9 @@ export const PANEL_CONTRACTS: readonly PanelContract[] = [
   { file: "panels/SyncStatusView.tsx", procedures: [], portals: "every_portal" },
   {
     file: "panels/MyTripsPanel.tsx",
-    procedures: ["auth.me", "fleet.myAssignedUnits", "fieldRoute.trips.list", "dispatch.whatAmIMissing"],
+    procedures: ["auth.me", "fleet.myAssignedUnits", "fieldRoute.trips.mine", "dispatch.whatAmIMissing"],
     portals: ["field_workforce"],
-    reason: "S1 — a driver's own trips, units and readiness. fleet.myAssignedUnits and dispatch.whatAmIMissing answer only for the caller's own operator; an office portal reads trips through dispatch instead.",
+    reason: "S1 — a driver's own trips, units and readiness. fieldRoute.trips.mine, fleet.myAssignedUnits and dispatch.whatAmIMissing answer only for the caller's own operator; the organization-wide fieldRoute.trips.list is deliberately not mounted here.",
   },
   { file: "panels/MyTripsView.tsx", procedures: [], portals: ["field_workforce"], reason: "S1's presentation; mounted only by MyTripsPanel" },
   {

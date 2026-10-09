@@ -271,6 +271,20 @@ export async function listTrips(scope: TenantScope) {
   if (!db) return [];
   return db.select().from(trips).where(orgScopeWhere(trips, scope)).orderBy(desc(trips.updatedAt)).limit(200);
 }
+/**
+ * S1 — one operator's open trips in the scope: not complete, not cancelled. Only the columns the
+ * driver's screen shows; the organization-wide `listTrips` is the office's.
+ */
+export async function listOpenTripsForOperator(operatorId: number, scope: TenantScope) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({ id: trips.id, tripNumber: trips.tripNumber, status: trips.status, jobId: trips.jobId, unitId: trips.unitId, operatorId: trips.operatorId, startedAt: trips.startedAt })
+    .from(trips)
+    .where(and(eq(trips.operatorId, operatorId), notInArray(trips.status, ["complete", "cancelled"]), orgScopeWhere(trips, scope)))
+    .orderBy(trips.id)
+    .limit(100);
+}
 export async function createTrip(input: InsertTrip, scope: TenantScope) {
   const db = await getDb();
   if (!db) return undefined;
