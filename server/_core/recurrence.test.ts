@@ -1,5 +1,5 @@
 /**
- * 0247 — recurrence keeps the wall clock, not the instant.
+ * 0257 — recurrence keeps the wall clock, not the instant.
  *
  * Every date here is fixed and compared with other fixed dates; nothing reads the real clock.
  */

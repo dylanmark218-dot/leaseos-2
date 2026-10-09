@@ -19,7 +19,8 @@ cd "$(dirname "$0")/.."
 list_tests() {
   local cmd="${LEASEOS_VITEST_LIST_CMD:-pnpm exec vitest list --filesOnly}"
   local list
-  list=$($cmd 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E '\.(test|spec)\.tsx?$' | sort || true)
+  # With test.projects, vitest prefixes each file with its project ("[client] client/…"); the path is what counts.
+  list=$($cmd 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^\[[^]]+\] //' | grep -E '\.(test|spec)\.tsx?$' | sort || true)
   if [ -z "$list" ]; then
     echo "current-state: the runner listed no test files (\`$cmd\`); refusing to write a count of 0" >&2
     return 1
@@ -361,7 +362,7 @@ view-models. Sign-in, organization chooser, workspace chooser and the refusal
 screens at `/login` and `/workspaces`, each rendering only what the server
 offered and each run through the axe WCAG A/AA rules at three widths.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
-Calendar and tasks at `/work` (0247): agenda, day and week over the merged
+Calendar and tasks at `/work` (0257): agenda, day and week over the merged
 calendar, the seven views, the board by lane with task detail and the actions
 the server listed, reminders with acknowledge, snooze and cancel, and the
 device's reminder queue — the cached schedule, what is due with no service, and
@@ -1102,7 +1103,7 @@ qualification the work requires blocks, and a date nobody has established is
 unknown rather than fine. Rotations answer for days before the anchor as well as
 after, because a rotation set up today still has to describe last month.
 
-The work calendar, the task board and the reminder engine (0247) keep that rule
+The work calendar, the task board and the reminder engine (0257) keep that rule
 and add the one table the projection could not: what nothing else owns. A
 meeting, a training session, a stand-down, a driver's own appointment and a
 block of time for a task are stored; leave, expiries, rotations, dispatch

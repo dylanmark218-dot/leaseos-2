@@ -858,7 +858,7 @@ Two registries exist, as recorded in survey §18 item 1. Neither refers to the o
 | | Model-facing **Tool** | Gateway-facing **Capability** |
 |---|---|---|
 | Type | `ToolDefinition` (`server/_core/ai/tools/registry.ts`) | `CapabilityDefinition` (`server/_core/actionGateway.ts`) |
-| Registry | `SECRETARY_TOOLS` (11 tools: 5 `read.*`, 5 `propose.*`, `human.requestAction`) | `CAPABILITIES` in `agentRouter.ts` (6 entries) |
+| Registry | `SECRETARY_TOOLS` (12 tools: 6 `read.*`, 5 `propose.*`, `human.requestAction`) | `CAPABILITIES` in `agentRouter.ts` (6 entries) |
 | Binds to | one `ProcedureName`, checked by the compiler | a list of permission names + `RiskLevel` |
 | Categories / risk | `read`, `propose`, `human_step`; `FORBIDDEN_CATEGORIES` = commit, delete, permission_change, mode_change, payment, outbound_email, outbound_web | `read` → `restricted` |
 | Status | **DECLARED_UNWIRED** | **IMPLEMENTED** as data and decision, never executes |
@@ -873,6 +873,7 @@ request (`read.currentJob`, `notify.dispatch`, `seal.document` do not exist):
 | `read.unitSpecs` | `units.list` | — |
 | `read.closeoutState` | `closeout.state` | — |
 | `read.approvedDocuments` | `assistant.passageList` | — |
+| `read.sourceProfile` | `sourceProfile.get` | — (Integration Checkpoint 2; reads facts labelled by who said them, never records or verifies one) |
 | `propose.unloadStop` | `assistant.draft` | `formKey: "unload_stop"` |
 | `propose.disposalTicket` | `assistant.draft` | `formKey: "disposal_ticket"` |
 | `propose.preTripFinding` | `assistant.draft` | `formKey: "defect_report"` |
@@ -880,8 +881,8 @@ request (`read.currentJob`, `notify.dispatch`, `seal.document` do not exist):
 | `propose.fuelReceipt` | `assistant.draft` | `formKey: "fuel_receipt"` |
 | `human.requestAction` | `agent.requestAction` | — |
 
-`PROPOSE_TOOLS_NOT_POSSIBLE_YET` records `propose.dutyEvent`, `propose.workOrder` and
-`propose.billingLine` as blocked on missing `FORMS` entries. No facility-lookup tool, current-job
+`PROPOSE_TOOLS_NOT_POSSIBLE_YET` records `propose.dutyEvent`, `propose.workOrder`,
+`propose.billingLine` and `propose.sourceProfileFact` (Integration Checkpoint 2) as blocked on missing `FORMS` entries. No facility-lookup tool, current-job
 tool, notification tool or sealing tool exists.
 
 **Authorization path for a tool, hop by hop.** This is the survey §5 path with the refusal point at

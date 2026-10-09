@@ -217,9 +217,10 @@ export async function applyEventConsequences(
   // Read existing open tasks for this subject so dedupe is decided against
   // the database, not against an in-memory guess.
   const [openRows] = await tx.execute<Row[]>(
+    // TEN-INBOX-1: another organization's open task for the same subject decides nothing here.
     `SELECT dedupeKey, status FROM operationalTasks
-     WHERE subjectType = ? AND subjectId = ? AND status NOT IN ('completed','cancelled')`,
-    [event.subject.entityType, event.subject.entityId]
+     WHERE tenantId = ? AND subjectType = ? AND subjectId = ? AND status NOT IN ('completed','cancelled')`,
+    [event.tenantId, event.subject.entityType, event.subject.entityId]
   );
 
   const plan = planTasks(
@@ -433,7 +434,7 @@ export function createWorkerPorts(
     async heartbeat(workerId, at) {
       // v22.1 — retry sweep for failed webhook deliveries that are due, and (SEC-004) expired claims.
       try { await sweepWebhookRetries(at, { workerId }); } catch (e) { console.warn("[worker] webhook retry sweep failed", e instanceof Error ? e.message : e); }
-      // 0247 — fire due reminders, mark the missed, climb the ladders. Keyed, so a second pass is a no-op.
+      // 0257 — fire due reminders, mark the missed, climb the ladders. Keyed, so a second pass is a no-op.
       try { const db = await getDb(); if (db) await sweepWork(db, at); } catch (e) { console.warn("[worker] work sweep failed", e instanceof Error ? e.message : e); }
     },
     async markProcessed(id) {

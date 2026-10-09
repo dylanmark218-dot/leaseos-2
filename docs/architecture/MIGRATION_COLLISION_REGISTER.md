@@ -87,7 +87,7 @@ branches. Every number from `0175` to `0188` is claimed by at least one open bra
 | 0182 | `0182_board_membership.sql`, `0182_customer_account_profile.sql`, `0182_document_control_intake.sql`, `0182_integration_hub_connectors.sql`, `0182_safety_program_builder.sql` | communications-marketplace, customer-contract-rates, document-control, integration-hub, safety-program-builder | open branches | five-way | first to merge keeps it |
 | 0183 | `0183_customer_contracts_rate_sheets.sql`, `0183_document_control_disposal.sql`, `0183_integration_hub_delivery_and_sync.sql`, `0183_open_work_offers_availability.sql` | customer-contract-rates, document-control, integration-hub, communications-marketplace | open branches | four-way | first to merge keeps it |
 | 0184 | `0184_integration_hub_dead_letters_conflicts.sql`, `0184_job_commercial_context.sql` | integration-hub, customer-contract-rates | open branches | two-way | first to merge keeps it |
-| 0185 | `0185_assistant_proposal_tenancy.sql`, `0185_webhook_delivery_claim.sql` | `claude/relaxed-carson-qfcopf`, `claude/sec-004-webhook-delivery-integrity` | open branches | two-way | first to merge keeps it |
+| 0185 | `0185_webhook_delivery_claim.sql` | `claude/sec-004-webhook-delivery-integrity` | merged | collided with AIL-1A's later claim | SEC-004 keeps 0185; AIL-1A renumbered at merge (`0210`, now `0252`) |
 | 0186 | `0186_external_source_categories.sql` | `claude/canadian-govt-apis-leaseos-q33l42` | open branch | none | — |
 | 0187 | `0187_training_compliance_operations.sql` | `claude/training-academy-workforce-q3mdse` | open branch | none (was 0174, collided with main) | — |
 | 0188 | `0188_source_review_history_guards.sql` | `claude/training-academy-workforce-q3mdse` | open branch | none | — |
@@ -107,6 +107,54 @@ Next free number at that time: `0191` (superseded above).
 * **2026-09-24 (C1b-1)**: rescanned after #6, #9, #11, #10, #13, #17, #18, #21, #23–#25 merged. C1b-1 takes
   `0189`, the first number no branch holds, rather than `0175` (named free on 2026-09-23 and claimed by
   four branches since). No other branch renumbered.
+
+## Claim: 0250–0251 (Integration Checkpoint 2 — client → site → tank/source profile, 2026-10-08)
+
+Drafted as `0247`–`0248` against `main` `74bd88d` (head `0245`), when those were the first contiguous slots free on
+`main` and on every remote ref. Never merged to `main` and never applied to a shared environment. By the time it merged
+`main` (`92890fd`), `main` held `0247` (billing, below). Scan over `origin/main` and all 318 remote refs immediately
+before the merge commit:
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0244, 0245, 0247 | (on `main`) | `main` | merged | main keeps them |
+| 0246 | `0246_organization_knowledge_entries.sql` | `claude/relaxed-carson-qfcopf` (and `pr/91`) | open | keeps it |
+| 0246 | `0246_sign_attest_layout_guards.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with relaxed-carson |
+| 0247 | `0247_governance_receipts.sql` | `claude/leaseos-trust-governance-fx7v2x` | open | with main; renumbers at its merge |
+| 0247 | `0247_work_calendar_tasks_reminders.sql` | `claude/work-calendar-task-engine-0mtjyk` | open | with main; renumbers at its merge |
+| 0248 | `0248_rule_proposals.sql` | `claude/axle-rule-entry-t3` | open | keeps it |
+| 0249 | `0249_field_device_macos_platform.sql` | `claude/leaseos-platform-architecture-uyd8gs` | open | keeps it |
+| **0250** | **`0250_source_profiles.sql`** | **`feat/end-to-end-operations-integration`** | **claiming** | **keeps 0250** (moved from 0247; contents unchanged apart from the header) |
+| **0251** | **`0251_source_profile_guards.sql`** | **`feat/end-to-end-operations-integration`** | **claiming** | **keeps 0251** (moved from 0248; trigger DDL in its own file, unchanged apart from the header) |
+
+No ref held anything at or above `0250` at that scan. Both files create only the two new tables and their triggers;
+neither touches a table any other migration in this range touches, so the move changes no DDL order.
+**Next free number for new work: `0252`** (re-check with the scan before committing).
+
+## Claim: 0247 (v23.32 — Billing, Invoicing, Accounts Receivable, 2026-10-08)
+
+Drafted as `0228`, committed as `0233`, moved to `0245` when it merged `main` `251f758` (2026-10-04); never merged to
+`main` and never applied to a shared environment. By its next merge of `main` (`8964e96`), `main` itself held `0245`
+(Client Services Portal, #103 — see its claim below). Scan over `origin/main` and all 158 remote refs immediately
+before the merge commit:
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0228–0233, 0236–0241, 0245 | (on `main`) | `main` | merged | main keeps them |
+| 0242, 0243 | `0242_fleet_asset_identity.sql`, `0243_fleet_component_guards.sql` | `claude/fleet-equipment-portfolio-design-3d13d5` | open | keeps them |
+| 0244 | `0244_disposal_ticket_verification.sql` | `claude/document-control-g-disposal` | open | keeps it |
+| 0245 | `0245_assistant_proposal_tenancy.sql` | `claude/relaxed-carson-qfcopf` | open | with main; renumbers at its merge |
+| 0245 | `0245_sign_attest_layouts.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with main; renumbers at its merge |
+| 0246 | `0246_organization_knowledge_entries.sql` | `claude/relaxed-carson-qfcopf` | open | keeps it |
+| 0246 | `0246_sign_attest_layout_guards.sql` | `claude/leaseos-sign-attest-design-5993ar` | open | with relaxed-carson |
+| **0247** | **`0247_billing_invoicing_ar.sql`** | **`claude/leaseos-billing-invoicing-ar`** | **claiming** | **keeps 0247** (moved from 0245; contents unchanged apart from the header) |
+
+No ref held anything at or above `0247` at that scan.
+
+**Rescan at the merge of `main` `292eff0` (2026-10-08, 161 refs).** `0244` (Document Control G, #162) is now on
+`main`, below the head, and applies by name. `claude/axle-rule-entry-t3` holds `0248_rule_proposals.sql` (open).
+No other ref holds `0247`; billing keeps it. **Next free number for new work: `0249`** (re-check with the scan before
+committing).
 
 ## Claim: 0233 (approved external source registry, 2026-10-03)
 
@@ -297,7 +345,7 @@ the 0181–0190 range is held entirely by open branches.
 
 | Number | Migration file | Branch | PR | Status | Collision | Intended resolution |
 |---|---|---|---|---|---|---|
-| 0185 | `0185_webhook_delivery_claim.sql` | `claude/sec-004-webhook-delivery-integrity` | #20 | reconciled onto `main`; integrating | **`claude/relaxed-carson-qfcopf` also claims `0185`** (`0185_assistant_proposal_tenancy.sql`) | **SEC-004 keeps `0185`**: it claimed the number at 2026-09-24 07:52 when it was free on `main` and every branch; the other claim followed 77 minutes later and did not meet the "free everywhere" standard. That branch renumbers at its own integration, as the academy branch's `0174` does |
+| 0185 | `0185_webhook_delivery_claim.sql` | `claude/sec-004-webhook-delivery-integrity` | #20 | merged | **AIL-1A also claimed `0185`** (`0185_assistant_proposal_tenancy.sql`) | **SEC-004 keeps `0185`**: it claimed the number at 2026-09-24 07:52 when it was free on `main` and every branch; AIL-1A's migration moved at merge (`0210`, now `0252`) |
 | 0191 | `0191_encrypted_secrets.sql` | `feature/secret-management-foundation` | #45 | **merged** | none | recorded late — see change log |
 | 0192 | `0192_provider_credentials.sql` | `feature/secret-management-foundation` | #45 | **merged** | none | recorded late — see change log |
 | 0193 | `0193_mfa_secret_ref.sql` | `feature/mfa-secret-migration` | #47 | **merged** | none | recorded late — see change log |
@@ -311,7 +359,7 @@ claiming, not taken from this line.
   being entered here** — a bookkeeping defect in S2-A/B/C and S2-D, not a numbering one: all three
   numbers were verified free across every branch before use, and none collided. The register is the
   repository's record of that verification, and three merges' worth of it was missing. Also recorded
-  the `0185` double-claim, resolved in SEC-004's favour on claim order. No migration file renamed.
+  the `0185` double-claim, resolved in SEC-004's favour on claim order. AIL-1A moved its migration (`0210`, now `0252`).
 ## State at Document Control adoption (2026-09-24, `main` = `1680e94`)
 
 The owner adopted `claude/document-control-architecture-jlffzk` as the Document Control implementation
@@ -579,6 +627,27 @@ before it was ever applied on main. The ledger runner applies it by name.
 **Next free number after this: `0237`** (re-check with the scan before committing).
 
 * **2026-10-03 (Driver Portfolio hardening)**: drafted `0229`, renumbered to `0236` on merging `main` `60de8c2` (0229–0235 claimed by open branches); next free `0237`.
+
+## Claim: 0242–0243 (Fleet & Equipment Portfolio asset core, 2026-10-03)
+
+The asset core (`claude/fleet-equipment-portfolio-design-3d13d5`) was drafted as `0220`, moved to `0221`/`0222`
+when `claude/eld-compliance-intelligence-ramlrd` took `0220`, and to `0237`/`0238` on merging `main` `2864723`,
+which had taken `0221`/`0222` (mechanic portal CP2). It moves once more on merging `main` `d93eb13`: the
+marketplace branches (`claude/leaseos-marketplace-bidding-h3stdw`, `claude/marketplace-main-reconcile`) took
+`0237`–`0240` and `claude/safety-compliance-program-builder-2qnty0` holds `0241`, none of them merged yet. Rather
+than race them, this branch takes `0242` and `0243`, the first two numbers free on `main` and on every remote
+branch at the scan. No environment applied the asset-core migrations under an earlier number. The foundation's
+`0199`–`0201` are main's; this branch carries them unchanged from main.
+
+| Number | Migration file | Branch | PR | Base (merge-base with main) | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|---|
+| 0242 | `0242_fleet_asset_identity.sql` | `claude/fleet-equipment-portfolio-design-3d13d5` | none yet | `d93eb13` | gated | none | keeps 0242 |
+| 0243 | `0243_fleet_component_guards.sql` | `claude/fleet-equipment-portfolio-design-3d13d5` | none yet | `d93eb13` | gated | none | keeps 0243 |
+
+**Next free number after this: `0244`** (re-check with the scan before committing).
+
+* **2026-10-03 (Fleet asset core)**: `0221`/`0222` → `0237`/`0238` on merging `main` `2864723`; then → `0242`/`0243`
+  on merging `main` `d93eb13` (0237–0241 held by open branches); next free `0244`.
 * **2026-10-03 (Marketplace renumber, second move, PR #109)**: `main` took `0236` for the compliance-document
   recorder (#135) while the marketplace branch held `0233`–`0236` unmerged, and `0233`–`0235` are now also claimed
   by other open branches (billing/AR, external source registry and the safety event chain at `0233`; payroll at
@@ -619,3 +688,78 @@ own `0175` (`sessionFamilies`, B23.2) was touched.
 
 * **2026-10-04 (Client Services Portal merge)**: `0175_client_services_portal.sql` renumbered `0245` on
   merging `main` (`251f758`); `main`'s own `0175_session_families.sql` kept its number. Next free `0246`.
+
+## Claim: 0244 (Document Control G, manual slice, 2026-10-04; merged with main 2026-10-08)
+
+| Number | Migration file | Branch | PR | Base (merge-base with main) | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|---|
+| 0244 | `0244_disposal_ticket_verification.sql` | `claude/document-control-g-disposal` | [#162](https://github.com/dylanmark218-dot/leaseos-2/pull/162), merged `73410b0` | `origin/main` at the 2026-10-08 merge | gated green (full `ci-gate.sh`: migrations, parity 512/512, typecheck, census, 8633/8637 tests — the one unrelated failure is a pre-existing, date-triggered insurance-renewal fixture in `server/surfaces.test.ts`, reproduced identically on untouched `origin/main`; production build) | none | keeps 0244 |
+
+Three nullable columns on `disposalTickets` (`verifiedByUserId`, `verifiedAt`, `verificationNote`): who verified a
+disposal record against the facility's paper, and when. Claimed 2026-10-04 when `main`'s head was `0241` and the fleet
+branches held `0242`–`0243`. The Client Services Portal then took `0245` *because* this branch held `0244` (recorded
+above), so `0244` now sits below `main`'s head and applies by name, as `0213` does. The adopted branch's equivalent
+(`0183_document_control_disposal.sql` on `claude/document-control-architecture-jlffzk`) was never merged or applied.
+At the 2026-10-08 scan of `main` and all 163 remote branches the highest slot held anywhere is `0246`
+(`claude/relaxed-carson-qfcopf`, `claude/leaseos-sign-attest-design-5993ar`).
+
+**Next free number for new work: `0247`** (re-check with the scan before committing).
+
+* **2026-10-08 (Integration Checkpoint 2, merge of `main` `92890fd`)**: the source-profile migrations, drafted as
+  `0247`–`0248`, moved unchanged apart from their headers to `0250`–`0251` (see "Claim: 0250–0251" above): `main`
+  took `0247` (billing), and open branches hold `0248` (`claude/axle-rule-entry-t3`) and `0249`
+  (`claude/leaseos-platform-architecture-uyd8gs`). The `0247` pointer just above is superseded.
+  **Next free number for new work: `0252`** (re-check with the scan before committing).
+
+## AIL-1A and AIL-1B renumbered to `0252`–`0253` (2026-10-08, `main` = `1e68233`, `claude/relaxed-carson-qfcopf`, #91)
+
+| Number | Migration file | Was | Branch | PR | Status | Collision | Resolution |
+|---|---|---|---|---|---|---|---|
+| 0252 | `0252_assistant_proposal_tenancy.sql` | `0185` → `0210` → `0245` (→ `0247`, `0249`, never pushed) | `claude/relaxed-carson-qfcopf` | #91 | gated | `0245` is `main`'s Client Services Portal (#103); `0247` is `main`'s billing (#152); `0249` is `claude/leaseos-platform-architecture-uyd8gs` | moved |
+| 0253 | `0253_organization_knowledge_entries.sql` | `0214` → `0246` (→ `0248`, `0250`, never pushed) | `claude/relaxed-carson-qfcopf` | #91 | gated | `0246` is `claude/leaseos-sign-attest-design-5993ar`; `0248` is `claude/axle-rule-entry-t3` (T3); `0250` is `main`'s source profiles | moved |
+
+At the 2026-10-04 merge (`main` = `251f758`) these two took `0245` and `0246`, the first numbers free everywhere at
+that scan (`main` held `0210` and `0214`). Neither reached `main`. By 2026-10-08 `main` had taken `0245` for the Client
+Services Portal, and the sign & attest branch held `0245`–`0246`, so this branch, the unmerged claimant, moved again.
+It moved three times that day; only the last was pushed.
+
+1. **`0247`/`0248`, on merging `main` `d70ec1b`.** A scan at about 08:40 UTC found nothing at or above `0247`, and
+   the branch reported the pair as free. At 08:47 UTC `claude/leaseos-billing-invoicing-ar` moved its billing
+   migration `0245` → `0247` (`a62aed8`, #152). The owner caught the collision before anything was pushed.
+2. **`0249`/`0250`, on merging `main` `73410b0`.** A rescan at 08:59 UTC (320 refs) found nothing at or above `0248`.
+   `0248` was T3's planned number, so the branch took `0249` and `0250`. By 09:28 UTC (324 refs) T3 had pushed
+   `0248_rule_proposals`, and `0249`/`0250` were still free. The full gate passed on that tree (`0acb690`).
+3. **`0252`/`0253`, on merging `main` `1e68233`.** The pre-push rescan at 16:16 UTC (337 refs) found `0249` held by
+   `claude/leaseos-platform-architecture-uyd8gs` (`0249_field_device_macos_platform`). It also found `0250`–`0251` on
+   `main` (Integration Checkpoint 2's source profiles, which had moved there for the same reasons) and `0247` on
+   `main` (billing). Nothing was at or above `0252`, so this branch took `0252` and `0253`.
+
+They stay in order (AIL-1B's table follows AIL-1A's column). Both files' SQL is unchanged; only their headers record
+the moves. Every in-code comment naming this branch's slots was updated in the same commit, and nothing naming another
+checkpoint's slot was touched.
+
+**Rule this branch follows:** a number is not claimed until it is on the remote. The scan runs again immediately
+before the push, not only when the number is chosen. Step 3 above is that rule catching a collision that a gated,
+ready-to-push tree would otherwise have carried. If the pre-push scan finds `0252` or `0253` taken, the branch
+renumbers and re-gates before pushing.
+
+**Next free number for new work: `0254`.** Re-check with the scan immediately before pushing.
+
+## Claim: 0257 (Work Calendar, Task & Reminder Engine, 2026-10-08, `main` = `8a500c1`, `claude/work-calendar-task-engine-0mtjyk`)
+
+Drafted as `0170` when that was the first number free everywhere; moved to `0247` on merging `main` `8964e96`
+(head `0245`, with `0246` held by two open branches). Never applied to a shared environment. By the merge with
+`main` `8a500c1`, `main` held `0247` itself (billing, v23.32) and its head was `0253`. Scan over `origin/main`
+and all 169 remote refs before the merge commit, and over 167 and then 168 refs again before pushing (each pre-push re-scan found a slot newly claimed while the merge was being gated):
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0247, 0250–0253 | (on `main`) | `main` | merged | main keeps them |
+| 0254 | `0254_records_file_manager_indexes.sql` | `claude/leaseos-records-file-manager-bqgyjk` | open | keeps it |
+| 0255 | `0255_analytics_report_runs.sql` | `claude/leaseos-analytics-reporting-ko9ylj` | open | keeps it (claimed while this merge was being gated; the pre-push re-scan caught it) |
+| 0256 | `0256_marketplace_conversations.sql` | `claude/leaseos-marketplace-bidding-h3stdw` | open | keeps it (claimed while this merge was being gated; the second pre-push re-scan caught it) |
+| **0257** | **`0257_work_calendar_tasks_reminders.sql`** | **`claude/work-calendar-task-engine-0mtjyk`** | **claiming** | **keeps 0257** (moved from 0247, briefly 0255 and 0256 before pushing; contents unchanged apart from the header) |
+
+No ref held anything at or above `0257` at the last re-scan. The file creates only this subsystem's ten tables.
+
+**Next free number for new work: `0258`.** Re-check with the scan immediately before pushing.

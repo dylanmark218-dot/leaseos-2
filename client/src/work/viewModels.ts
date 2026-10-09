@@ -1,5 +1,5 @@
 /**
- * 0247 — what the work screens show, as pure functions of the server's answers.
+ * 0257 — what the work screens show, as pure functions of the server's answers.
  *
  * Same shape as the portal view-models: every decision about layout — which day a thing sits on,
  * which lane a task is in, which words a state gets — is here, so it can be proved in Node and

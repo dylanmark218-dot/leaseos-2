@@ -113,7 +113,7 @@ gate "5. Procedure census: no bare protectedProcedure, every ungated procedure p
 pnpm exec tsx scripts/procedure-census.ts --enforce
 
 gate "6. Test suite (includes column-level parity and reserved-word audit)"
-# Two reporters: `basic` for a human reading the job log, `json` for the gate.
+# Two reporters: `default` for a human reading the job log (vitest 4 removed `basic`), `json` for the gate.
 #
 # B23.1B — the gate used to grep the human output, and that is why this block
 # was rewritten. Locally vitest writes ` ✓ server/x.db.test.ts`; in CI it
@@ -125,7 +125,7 @@ gate "6. Test suite (includes column-level parity and reserved-word audit)"
 # earlier run would be read as this run's result — a green gate describing a
 # suite that never executed, which is the whole failure mode being closed here.
 rm -f "$VITEST_JSON"
-LEASEOS_PORTAL_MFA_KEY="${LEASEOS_PORTAL_MFA_KEY:-}" pnpm exec vitest run --reporter=basic --reporter=json --outputFile.json="$VITEST_JSON" 2>&1 | tee "$VITEST_GATE_OUT"
+LEASEOS_PORTAL_MFA_KEY="${LEASEOS_PORTAL_MFA_KEY:-}" pnpm exec vitest run --reporter=default --reporter=json --outputFile.json="$VITEST_JSON" 2>&1 | tee "$VITEST_GATE_OUT"
 # pipefail is on, so a failing vitest still fails the gate through the pipe.
 
 # A suite that needs a database and skips anyway is a suite that is not running and looks

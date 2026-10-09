@@ -1,5 +1,5 @@
 /**
- * 0247 — the device's half of the reminder engine.
+ * 0257 — the device's half of the reminder engine.
  *
  * The rule, the same one the evidence outbox runs on: no signal stops synchronization, not the
  * worker. While the phone can reach the server it pulls the schedule (`work.deviceSchedule`);

@@ -6,17 +6,17 @@ here can be added rather than read.
 
 | Measure | Value | Read from |
 |---|---|---|
-| Release | **v23.31** | `LEASEOS_RELEASE` (or explicit argument 1) |
-| Tables | **523** | `mysqlTable(` declarations in `drizzle/schema.ts` |
-| Migrations | **222** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
-| Role-authorized procedures | **1023** | `roleProcedure(` call sites across all routers |
+| Release | **v23.32** | `LEASEOS_RELEASE` (or explicit argument 1) |
+| Tables | **532** | `mysqlTable(` declarations in `drizzle/schema.ts` |
+| Migrations | **230** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
+| Role-authorized procedures | **1078** | `roleProcedure(` call sites across all routers |
 | Externally-gated procedures (portal) | **50** | `externalProcedure(` call sites in `server/portalRouter.ts` |
 | Integration-gated procedures (machines) | **2** | `integrationProcedure(` call sites in `server/integrationRouter.ts` |
 | Tracking-gated procedures (one-time links) | **11** | `trackingProcedure(` call sites in `server/trackingRouter.ts` |
 | Bare `protectedProcedure` | **0** | must be 0 |
-| Permissions | **460** | the `Permission` union |
-| Sensitive (fail-closed) permissions | **192** | `SENSITIVE_PERMISSIONS` |
-| Universal (self-scoped) permissions | **23** | `UNIVERSAL_PERMISSIONS` |
+| Permissions | **488** | the `Permission` union |
+| Sensitive (fail-closed) permissions | **206** | `SENSITIVE_PERMISSIONS` |
+| Universal (self-scoped) permissions | **24** | `UNIVERSAL_PERMISSIONS` |
 | Test files / cases | **computed by the gate, not committed** | `scripts/current-state.sh --metrics` → `artifacts/current-state-metrics.json`, printed by gate 8. Files are the runner's own list; cases are `it(` occurrences in source. Not committed because nearly every pull request changes them |
 | Native-only runtime bindings | **7 throw `NotOnDeviceError`** | `client/src/runtime/adapters/capacitor.ts` |
 
@@ -254,7 +254,7 @@ view-models. Sign-in, organization chooser, workspace chooser and the refusal
 screens at `/login` and `/workspaces`, each rendering only what the server
 offered and each run through the axe WCAG A/AA rules at three widths.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
-Calendar and tasks at `/work` (0247): agenda, day and week over the merged
+Calendar and tasks at `/work` (0257): agenda, day and week over the merged
 calendar, the seven views, the board by lane with task detail and the actions
 the server listed, reminders with acknowledge, snooze and cancel, and the
 device's reminder queue — the cached schedule, what is due with no service, and
@@ -995,7 +995,7 @@ qualification the work requires blocks, and a date nobody has established is
 unknown rather than fine. Rotations answer for days before the anchor as well as
 after, because a rotation set up today still has to describe last month.
 
-The work calendar, the task board and the reminder engine (0247) keep that rule
+The work calendar, the task board and the reminder engine (0257) keep that rule
 and add the one table the projection could not: what nothing else owns. A
 meeting, a training session, a stand-down, a driver's own appointment and a
 block of time for a task are stored; leave, expiries, rotations, dispatch

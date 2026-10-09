@@ -38,6 +38,7 @@ holds the counts; a bare `protectedProcedure` added later fails the build.
 | `server/surfacesRouter.ts` | `ROLE_AUTHORIZED` | **6** |
 | `server/dispatchRouter.ts` | `ROLE_AUTHORIZED` | **11** |
 | `server/customerCommercialRouter.ts` | `ROLE_AUTHORIZED` | **40** |
+| `server/billingRouter.ts` | `ROLE_AUTHORIZED` (v23.32, 0247; every procedure also `moneyScoped` — the strict F1 boundary — and the approvals, reversals, holds and export marks fail closed as sensitive permissions) | **38** |
 | `server/iftaRouter.ts` | `ROLE_AUTHORIZED` | **7** |
 | `server/fuelOpsRouter.ts` | `ROLE_AUTHORIZED` | **7** |
 | `server/periodRouter.ts` | `ROLE_AUTHORIZED` | **3** |
@@ -48,6 +49,7 @@ holds the counts; a bare `protectedProcedure` added later fails the build.
 | `server/shopRouter.ts` | `ROLE_AUTHORIZED` | **25** |
 | `server/maintenanceRouter.ts` | `ROLE_AUTHORIZED` | **10** |
 | `server/fleetPortfolioRouter.ts` | `ROLE_AUTHORIZED` | **9** |
+| `server/fleetAssetRouter.ts` | `ROLE_AUTHORIZED` | **10** |
 | `server/assetRouter.ts` | `ROLE_AUTHORIZED` | **10** |
 | `server/safetyProgramRouter.ts` (0228, Safety & Compliance Program Builder) | `ROLE_AUTHORIZED` | **38** |
 | `server/projectRouter.ts` | `ROLE_AUTHORIZED` | **9** |
@@ -61,7 +63,8 @@ holds the counts; a bare `protectedProcedure` added later fails the build.
 | `server/attestRouter.ts` | `ROLE_AUTHORIZED` — SA1 Sign & Attest (`docs/sign-attest/SA1_OWNER_RULING.md`); `attest.sign` and `attest.decline` are universal and self-scoped (the signer row must name `ctx.user.id`); every other write is sensitive | **14** |
 | `server/eldRouter.ts` | `ROLE_AUTHORIZED` (0220: `eld.eventsAppend` self-scoped to the enrolled device; `eld.deviceIntegrity` an office read; `eld.hosStatus` gated on `hos.read`, own operator only unless the caller also holds `eld.read`; 0224: `eld.dutyDayDesignate` sensitive, safety and management; `eld.dutyDayHistory` an office read) | **5** |
 | `server/clientServicesRouter.ts` | `ROLE_AUTHORIZED` (0245: tracking links, releases, open-ticket billing, the customer audit ledger) | **18** |
-| `server/workRouter.ts` | `ROLE_AUTHORIZED` (0247: the work calendar, the task board and the reminder engine; five permissions — `work.own`, `work.assign`, `work.verify`, `work.scheduling`, `work.sweep` — with assign and verify fail-closed; B23.2 adds `work.scheduleAssess`, the composed dispatch answer) | **34** |
+| `server/workRouter.ts` | `ROLE_AUTHORIZED` (0257: the work calendar, the task board and the reminder engine; five permissions — `work.own`, `work.assign`, `work.verify`, `work.scheduling`, `work.sweep` — with assign and verify fail-closed; B23.2 adds `work.scheduleAssess`, the composed dispatch answer) | **34** |
+| `server/sourceProfileRouter.ts` | `ROLE_AUTHORIZED` (Integration Checkpoint 2, 0250: the client → site → tank/source profile; a fact is verified only by a second person) | **5** |
 | `server/portalRouter.ts` | `EXTERNAL_IDENTITY` (`externalProcedure`; the count is generated into `LEASEOS_CURRENT_STATE.md` and never written here) | **0** |
 | `server/trackingRouter.ts` | `TRACKING_LINK` (`trackingProcedure`, 0245: a one-time link's scope, one job, one organization; the count is generated into `LEASEOS_CURRENT_STATE.md` and never written here) | **0** |
 | `server/driverPortfolioRouter.ts` | `ROLE_AUTHORIZED` (0212; the three `portfolio.*_own` permissions are universal and self-scoped to the operator linked to the session) | **17** |
@@ -69,7 +72,7 @@ holds the counts; a bare `protectedProcedure` added later fails the build.
 | `server/driverPortfolioRouter.ts` | `PUBLIC` | 1 (`shareRedeem`: one credential behind a 256-bit token, only its hash stored; re-read on every redemption; revocable; at most 7 days) |
 | Anywhere | bare `protectedProcedure` | **0** |
 
-**607 role-authorized procedures across the surfaces listed above.** Zero on bare `protectedProcedure`.
+**660 role-authorized procedures across the surfaces listed above.** Zero on bare `protectedProcedure`.
 The table lists the surfaces reviewed here, not every router; the system-wide count is generated into
 `LEASEOS_CURRENT_STATE.md`. The numbers in this table are written by `node scripts/procedure-inventory.mjs`,
 which reads them from the routers (CP1.5: nine rows had drifted below their routers and the total said 356).

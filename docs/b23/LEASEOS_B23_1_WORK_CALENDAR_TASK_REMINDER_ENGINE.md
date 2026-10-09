@@ -1,6 +1,6 @@
 # LeaseOS B23.1 — Work Calendar + Task & Reminder Engine
 
-Status: **first vertical slice, gate-verified locally** · migration `0247` · 2026-09-23
+Status: **first vertical slice, gate-verified locally** · migration `0257` · 2026-09-23
 
 ## Purpose
 
@@ -16,7 +16,7 @@ brief's intent kept.
 
 | The brief said | The tree already had | Decision |
 |---|---|---|
-| `calendar_events` as the calendar's table | `server/calendarRouter.ts` (v22.20): a calendar **projected at read time** from leave, qualification expiries, shift interest and rotations, with `LEASEOS_CURRENT_STATE.md` stating "the calendar adds no table of its own" | **Both, by ownership.** Every date another context owns stays projected and is never copied. `calendarEvents` (0247) holds only what nothing else owns — a meeting, a training session, a stand-down, a personal appointment, a block of time for a task. A stored row may *link* to a record (`sourceType`/`sourceRef`) and moving it here is refused: "change the date there and the calendar follows". |
+| `calendar_events` as the calendar's table | `server/calendarRouter.ts` (v22.20): a calendar **projected at read time** from leave, qualification expiries, shift interest and rotations, with `LEASEOS_CURRENT_STATE.md` stating "the calendar adds no table of its own" | **Both, by ownership.** Every date another context owns stays projected and is never copied. `calendarEvents` (0257) holds only what nothing else owns — a meeting, a training session, a stand-down, a personal appointment, a block of time for a task. A stored row may *link* to a record (`sourceType`/`sourceRef`) and moving it here is refused: "change the date there and the calendar follows". |
 | A task board with checklists, comments, dependencies, reminders, personal and company workflows | `operationalTasks` (0015): tasks the **workflow engine derives from domain events**, one condition one task, role-assigned, with `requiresEvidence` | **Not the same thing, so not the same table.** `workTasks` holds work a person or the company created for a person. Workflow consequences stay where they are; a future step may project them onto the board read-only. The evidence rule is carried over: regulated work is submitted with evidence and verified by a second person. |
 | A `notification_deliveries` table | `workflowNotifications` (0015): channel, status, `sentAt` / `viewedAt` / `acknowledgedAt`, read by the inbox and by the escalation ladder | **Reused.** A reminder that fires writes one `workflowNotifications` row per channel under a derived, unique key. The inbox and every existing reader see it; no second delivery system exists. |
 | Escalation policies | `server/_core/escalation.ts`: the ladder engine, "viewed is not acknowledged" | **Reused** for company reminders; the policy is stored on the reminder. A personal reminder returns no ladder whatever it carries, and the validator refuses to store one. |
@@ -35,7 +35,7 @@ engine's own words. No adapter reads a duty log, a certificate image or an invoi
 
 ## What was built
 
-**Schema (0247), ten tables:** `recurrenceRules`, `calendarEvents`, `calendarEventParticipants`,
+**Schema (0257), ten tables:** `recurrenceRules`, `calendarEvents`, `calendarEventParticipants`,
 `workTasks`, `workTaskChecklistItems`, `workTaskDependencies`, `workTaskComments`,
 `workTaskAttachments` (pointers to vault evidence, no bytes), `reminders`, `reminderActions`
 (append-only, `actionRef` unique), `workAuditEvents` (append-only; a private subject's row carries

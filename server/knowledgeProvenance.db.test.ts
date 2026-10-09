@@ -90,11 +90,15 @@ afterAll(async () => {
 /* ------------------------------------------------------------------ */
 
 d("the catalogue describes sources and never licenses them", () => {
-  it("seeds the six Checkpoint 1 sources unassessed, with every permission off", async () => {
-    for (const e of SEED_CATALOGUE) expect(await registerCatalogueEntry(e)).toEqual({ written: true, sourceId: e.sourceId });
+  it("a catalogue write never sets a licence: each seed, written fresh, lands unassessed with every permission off", async () => {
+    // Fresh ids, so this holds regardless of whether another suite has since assessed the real seed rows.
+    const ids = SEED_CATALOGUE.map((e) => `${e.sourceId}-${rnd()}`.slice(0, 64));
+    for (const [i, e] of SEED_CATALOGUE.entries()) {
+      expect(await registerCatalogueEntry({ ...e, sourceId: ids[i]! })).toEqual({ written: true, sourceId: ids[i] });
+    }
     const [rows] = await pool.query(
       `SELECT sourceId, licenceStatus, linkingAuthorized, ragIngestionAuthorized, commercialReuseAuthorized, authorityLevel, active, robotsStatus
-       FROM knowledgeSources WHERE sourceId IN (?)`, [SEED_CATALOGUE.map((e) => e.sourceId)]);
+       FROM knowledgeSources WHERE sourceId IN (?)`, [ids]);
     const list = rows as Record<string, unknown>[];
     expect(list).toHaveLength(6);
     for (const r of list) {
@@ -153,8 +157,10 @@ d("a retrieval is refused when it should never have happened", () => {
     expect(await snap(`t-nowhere-${rnd()}`, "KD-x", "text")).toMatchObject({ recorded: false, code: "SOURCE_NOT_CATALOGUED" });
   });
 
-  it("a catalogued source with no licence assessment — every seed today", async () => {
-    expect(await snap(SEED_CATALOGUE[0]!.sourceId, "KD-x", "text")).toMatchObject({ recorded: false, code: "NO_LICENCE_ASSESSMENT" });
+  it("a catalogued source with no licence assessment", async () => {
+    const id = `t-unassessed-${rnd()}`;
+    await registerCatalogueEntry(entry(id));
+    expect(await snap(id, "KD-x", "text")).toMatchObject({ recorded: false, code: "NO_LICENCE_ASSESSMENT" });
   });
 
   it("a retired source", async () => {

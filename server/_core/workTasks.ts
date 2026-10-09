@@ -1,5 +1,5 @@
 /**
- * 0247 — the task board's state machine.
+ * 0257 — the task board's state machine.
  *
  * Pure. No network, no database.
  *

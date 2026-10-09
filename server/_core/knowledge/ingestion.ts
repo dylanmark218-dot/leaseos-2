@@ -5,7 +5,7 @@
  *   → snapshot → release → chunks
  *
  * Every refusal that can be made without touching the network is made first. A source with
- * no licence assessment — every seed today — is refused before robots.txt is even asked
+ * no licence assessment is refused before robots.txt is even asked
  * for, so an unassessed source costs its publisher nothing and leaves no trace in their
  * logs. The run returns a step-by-step report rather than throwing, because the controller
  * reading it needs to know where it stopped and why, not that it stopped.

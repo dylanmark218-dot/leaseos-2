@@ -64,8 +64,10 @@ async function seed(orgRef: string, requester: number, marker: string) {
   );
   const [job] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO jobs (jobCode, type, customer, location, status, orgRef) VALUES (?,?,?,?,'dispatched',?)", [`JOB-${marker}`, "Hydrovac", "Fixture", "Somewhere", orgRef]);
   await pool.execute(
-    "INSERT INTO assistantProposals (proposalId, formKey, formVersion, title, targetRef, jobId, createdByUserId, commitState) VALUES (?, 'defect_report', 1, ?, ?, ?, ?, 'awaiting_readback')",
-    [`P-${marker}`, `Proposal ${marker}`, `target ${marker}`, job.insertId, requester],
+    // AIL-1A: a proposal carries the organization it was drafted in, as a production draft stamps it; an
+    // unstamped (legacy) proposal is shown to nobody.
+    "INSERT INTO assistantProposals (proposalId, tenantId, tenantDerivedFrom, formKey, formVersion, title, targetRef, jobId, createdByUserId, commitState) VALUES (?, ?, 'membership', 'defect_report', 1, ?, ?, ?, ?, 'awaiting_readback')",
+    [`P-${marker}`, orgRef, `Proposal ${marker}`, `target ${marker}`, job.insertId, requester],
   );
   const [fe] = await pool.execute<mysql.ResultSetHeader>(
     "INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?,?, 'corporation', 'AB', ?)",
