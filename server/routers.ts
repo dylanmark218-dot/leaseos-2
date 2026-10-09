@@ -55,6 +55,8 @@ import {
 } from "./payrollRouter";
 import { payrollCompensationRouter } from "./payrollCompensationRouter";   // payroll P1 (0226)
 import { payrollScheduleRouter } from "./payrollScheduleRouter";   // payroll P2 (0227)
+import { payrollTimeRouter } from "./payrollTimeRouter";   // payroll P3 (0234)
+import { payrollExpenseRouter } from "./payrollExpenseRouter";   // payroll P4 (0235)
 import { sourceRegistryRouter } from "./sourceRegistryRouter";   // approved external source registry (0233)
 import { fundingRouter, portalsRouter } from "./portalFundingRouter";
 import { purchasingRouter, recoveryRouter, roadsideRouter, vendorRouter } from "./purchasingRouter";
@@ -402,6 +404,8 @@ export const appRouter = router({
   payroll: payrollRouter,
   payrollCompensation: payrollCompensationRouter,
   payrollSchedule: payrollScheduleRouter,
+  payrollTime: payrollTimeRouter,
+  payrollExpense: payrollExpenseRouter,
   sourceRegistry: sourceRegistryRouter,
   contractors: contractorRouter,
   contractorOperations: contractorOperationsRouter,

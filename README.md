@@ -112,8 +112,13 @@ Read that file for the current list and its rules; one worth knowing is that `JW
 is measured in **bytes**, not characters, because a 32-character hex string carries only
 16 bytes of entropy.
 
-There is no `.env.example` yet. It is deliberately not hand-written — it will be generated
-from `env.ts` so the two cannot drift.
+`.env.example` lists every variable the code reads — names only, no values — and is
+generated, never hand-written: run `pnpm env:example` after adding one, or
+`server/envExample.test.ts` fails. Copy it to `.env` and fill in what you use. Variables
+read in place rather than through `ENV` are declared in `DIRECT_READ_ENV_VARS` with a
+decision (required, optional, dev-only or undecided) and what happens when each is unset;
+`.env.example` prints both. `server/envDeclarations.test.ts` fails on a new read that is
+not declared. `VITE_*` variables are listed separately: they reach the browser bundle.
 
 ## Contributing
 

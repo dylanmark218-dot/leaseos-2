@@ -43,6 +43,7 @@ import { Building2,
   GraduationCap,
   Store,
   Cylinder,
+  Wallet,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -68,6 +69,8 @@ const menuItems = [
   { icon: Factory, label: "Disposal directory", path: "/disposal-directory" },
   { icon: Timer, label: "Trip operations", path: "/trip-operations" },
   { icon: GraduationCap, label: "Training Academy", path: "/training-academy" },
+  { icon: Wallet, label: "My credential wallet", path: "/wallet" },
+  { icon: FileCheck2, label: "Driver credentials", path: "/credentials" },
   { icon: Store, label: "Marketplace", path: "/marketplace" },
 ];
 

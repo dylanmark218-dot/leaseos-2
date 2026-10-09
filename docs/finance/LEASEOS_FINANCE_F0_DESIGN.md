@@ -464,7 +464,7 @@ All tests run under `scripts/ci-gate.sh`; none may skip while a database is conf
 |---|---|---|---|
 | **F0** | This survey and design | none | — |
 | **F1** | **Money tenant fence** + revoked-role fix + void period guard + structural pin | **none** | owner approval of this document |
-| F2 | Finance primitives: request idempotency, `financialEvents` (append-only, guarded), `invoices.accountingDate`, `decide` in-transaction, emission from existing AR transitions | yes | F1, G15 ruling |
+| F2 | Finance primitives: request idempotency, `financialEvents` (append-only, guarded), `invoices.accountingDate`, emission from existing AR transitions. (`decide` in-transaction is **done**, ahead of F2: §F2-safe.) | yes | F1, G15 ruling |
 | F3 | AP/expense slice: AP payments, payment reversals, line tax codes, receipt → expense → approval → payable via the existing outbox and assistant commit | yes | F2 |
 | F4 | Inventory and procurement: scope `parts`, locations, stock categories, PO lines, receiving, three-way match, issue → unit/WO cost event | yes | F2, **P6.7** |
 | F5 | Job and fleet costing: `financeDimensions`; revenue − direct cost by job, customer, unit and project from events | yes | F3, F4 |
@@ -479,3 +479,63 @@ All tests run under `scripts/ci-gate.sh`; none may skip while a database is conf
 3. **G14**: which of the two `0170` branches renumbers?
 4. **P6.7**: which limit governs a purchase order? This is needed before F4.
 5. **NULL-entity legacy rows**: after F1 they are visible only to the default scope. Confirm that this is intended, or name the entity to assign them to.
+
+## F2-safe: the approval ladder decides in the caller's transaction (done ahead of F2)
+
+**Owner ruling:** F2 stays frozen under the SPINE moratorium (G15). Only the part that adds no table, no
+migration and no engine goes ahead: a repair of existing code.
+
+**Defect.** `commercialApprovalService.decide()` was a string of independent statements, and every router
+caller flipped its subject's status in a separate step afterwards. This caused two problems:
+
+1. **Concurrent approvers.**
+   - On first contact, two deciders could both try to insert the ledger row, and the second failed on
+     `UNIQUE(subjectType, subjectRef)`.
+   - On an existing row, two final approvers both read the same prior signatures, both signed as number N+1,
+     and both reported "satisfied".
+2. **A satisfied ledger over an undecided subject.** When a caller's own write failed after a satisfying
+   signature (for example, a credit refused because the invoice balance had changed), the ledger stayed
+   "satisfied" while the credit stayed "requested". No retry could repair it, because a satisfied ledger
+   answers "Already satisfied".
+
+**Fix** (`server/_core/commercialApprovalService.ts`, no schema change):
+
+- **Caller's transaction.** `decide(tx, …)` runs inside the caller's transaction. With a plain database
+  handle it opens its own transaction, at READ COMMITTED.
+- **Ledger row lock.** The ledger row is locked (`SELECT … FOR UPDATE`, a record lock on its unique key)
+  before its signatures are read.
+- **First contact.** The ledger's own unique key settles it: `INSERT … ON DUPLICATE KEY UPDATE` makes the
+  losing insert a waiting no-op.
+- **Plain signature reads.** Signatures are read without a lock. A locking read takes InnoDB gap locks, and
+  then two *different* subjects' first signatures deadlock on a shared gap; the first test run showed exactly
+  that. Plain reads are current here because every caller locks its own subject row before its first plain
+  read, and a standalone decision runs at READ COMMITTED.
+- **Callers.** Each one now decides inside its own transaction, under its subject's lock, and re-checks the
+  subject's status there:
+  - `ar.creditDecide` and `ar.writeOffDecide` (`cashRouter`), where the write-off's decision, credit mint and
+    invoice status are now one transaction;
+  - `billing.creditDecide` (`billingService.creditDecide` receives the ledger decision as a function);
+  - `vendor.billApprove` and `vendor.paymentRelease` (`purchasingRouter`);
+  - payroll compensation approval, which already passed its transaction and gains the locking.
+
+  A blocked or awaiting decision still commits what it recorded, as before, and is reported after the commit.
+
+**Tests.**
+
+- `server/approvalLedgerAtomicity.db.test.ts`, real database:
+  - 8 subjects × 2 first-contact approvers racing: one ledger row each, signatures 1 and 2, satisfied exactly once;
+  - 8 subjects × 2 final approvers racing on an existing ledger: one "satisfied", one "Already satisfied", exactly two signatures;
+  - one person deciding 4 times at once counts once;
+  - a caller transaction that fails after a satisfying decision leaves no signature, and a retry succeeds;
+  - a rolled-back first contact leaves no orphan ledger row.
+- `billing.db.test.ts`: in the two-credits race, the refused credit's ledger is not "satisfied", and the
+  credit can still be decided.
+
+**Mutation checks.** Each of these was put back on its own, and each failed the tests:
+
+- the old service;
+- no ledger row lock (this one first went undetected, and the existing-ledger race was added for it);
+- no READ COMMITTED;
+- the routers deciding outside their transaction;
+- a lone decision run without a transaction.
+

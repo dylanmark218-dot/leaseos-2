@@ -22,6 +22,8 @@ import { registerCatalogueEntry, registerSource } from "../server/_core/knowledg
 import { licenceFor } from "../server/_core/knowledge/sourceGate";
 import { crawlerIdentity } from "../server/_core/knowledge/collectors";
 import { ingestSource } from "../server/_core/knowledge/ingestion";
+import { guardedCollectorFetch } from "../server/_core/knowledge/guardedFetch";
+import { httpsTransport, systemResolver } from "../server/_core/egressHttp";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -51,7 +53,9 @@ const sources = values("--source").length ? values("--source") : SEED_CATALOGUE.
 let failed = 0;
 for (const sourceId of sources) {
   const report = await ingestSource(sourceId, {
-    fetch: (url, init) => fetch(url, init),
+    // Every request goes through the egress guard: resolved addresses checked and pinned, one
+    // deadline, the source's byte ceiling, redirects reported and never followed.
+    fetch: guardedCollectorFetch({ resolve: systemResolver, transport: httpsTransport }),
     now: () => new Date(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     identity,

@@ -108,6 +108,51 @@ Next free number at that time: `0191` (superseded above).
   `0189`, the first number no branch holds, rather than `0175` (named free on 2026-09-23 and claimed by
   four branches since). No other branch renumbered.
 
+## Claim: 0235 (payroll P4 — employee expenses and payroll reimbursements, 2026-10-03)
+
+`main` = `9ec123a` at allocation (then `9895188`, a test-only fix, merged in before the commit). Scan over `origin/main`
+and all 135 remote refs immediately before the file was written and again before the commit: 0228 (safety, main),
+0229–0232 (integration hub), 0233 (three open branches), 0234 (payroll P3, carried by this branch); nothing at or above
+`0235`.
+
+| Number | Migration file | Branch | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|
+| **0235** | **`0235_payroll_expense_reimbursements.sql`** | **`claude/payroll-p4-expenses-reimbursements`** | **claiming** | **none** | **keeps 0235** |
+
+**Next free number for new work: `0236`** (re-check with the scan before committing).
+
+## Move: payroll P3 0228 → 0234 (on merging main into payroll P4, 2026-10-03)
+
+P3 (`claude/payroll-p3-time-candidates`, head `507ec9a`) claimed `0228` and was gated there, but it had not merged when
+main took `0228` for the Safety & Compliance Program Builder (#99, `9ec123a`). The scan over `origin/main` and all 135
+remote refs at the P4 synchronization:
+
+| Number | Migration file | Branch | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|
+| 0228 | `0228_safety_program_builder.sql` | `main` | merged | with payroll P3's draft | keeps 0228 |
+| 0229–0232 | `0229_integration_hub_connectors.sql` … `0232_integration_hub_conflicts_and_links.sql` | `claude/integration-hub-subsystem-6nzrkw` | open | none | keeps them |
+| 0233 | `0233_external_source_registry.sql`, `0233_billing_invoicing_ar.sql`, `0233_safety_program_event_chain_unique.sql` | `claude/external-source-registry`, `claude/leaseos-billing-invoicing-ar`, `claude/safety-compliance-program-builder-2qnty0` | open | with each other | first to merge keeps it |
+| **0234** | **`0234_payroll_time_candidates_exceptions.sql`** (was `0228_…`) | **`claude/payroll-p4-expenses-reimbursements`** (carries P3) | **claiming** | **none** | **keeps 0234** |
+
+No environment had applied it as `0228`; the DDL is unchanged. The P3 branch itself still names `0228` and must not
+be merged on its own: P4 carries P3 with the corrected number. Next free: `0235` (P4 claims it below).
+
+## Claim: 0228 (payroll P3 — payroll time, operational candidates, earning approval and exceptions, 2026-10-03)
+
+`main` = `b36f43a` (P2 merged as #131), migration head **`0227_payroll_pay_schedules.sql`**. Scan over `origin/main`
+and all 131 remote refs immediately before the file was written, and again before the commit:
+
+| Number | Migration file | Branch | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|
+| 0220 | `0220_eld_event_ledger.sql` | `claude/eld-compliance-intelligence-ramlrd` | open | with integration hub | first to merge keeps it |
+| 0220–0223 | `0220_integration_hub_connectors.sql` … `0223_integration_hub_conflicts_and_links.sql` | `claude/integration-hub-subsystem-6nzrkw` | open | 0220 with ELD | first to merge keeps it |
+| 0224 | `0224_eld_duty_day_designations.sql` | `claude/eld-compliance-intelligence-ramlrd` | open | with ci-stabilization | first to merge keeps it |
+| 0224, 0225 | `0224_offline_capture_identity_scope.sql`, `0225_queued_package_identity_scope.sql` | `fix/main-ci-stabilization` | open | 0224 with ELD | first to merge keeps it |
+| **0228** | **`0228_payroll_time_candidates_exceptions.sql`** | **`claude/payroll-p3-time-candidates`** | **claiming** | **none** | **keeps 0228** |
+
+No ref holds anything at or above `0228`. **Next free number for new work: `0229`** (re-check with the scan before
+committing).
+
 ## Claim: 0250–0251 (Integration Checkpoint 2 — client → site → tank/source profile, 2026-10-08)
 
 Drafted as `0247`–`0248` against `main` `74bd88d` (head `0245`), when those were the first contiguous slots free on
@@ -744,3 +789,11 @@ ready-to-push tree would otherwise have carried. If the pre-push scan finds `025
 renumbers and re-gates before pushing.
 
 **Next free number for new work: `0254`.** Re-check with the scan immediately before pushing.
+
+## State at the Safety & Compliance closeout (2026-10-08, `main` = `8a500c1`, after PRs #176 and #177)
+
+`main` migration head: **`0253_organization_knowledge_entries.sql`** (229 migrations). Neither closeout PR added a
+migration. At the post-merge scan of `main` and all 165 remote branches, `claude/leaseos-records-file-manager-bqgyjk`
+holds `0254` and no branch holds a higher slot.
+
+**Next free number for new work: `0255`** (re-check with the scan immediately before pushing).

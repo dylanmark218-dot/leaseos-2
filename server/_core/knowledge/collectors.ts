@@ -96,8 +96,10 @@ export type CollectorEnvironment = {
   /**
    * Called with `redirect: "manual"`, always. A redirect is how a crawl leaves its source's
    * domain without anyone deciding it should, so collectors report it instead of following it.
+   * `maxBytes`, when given, is the source's ceiling, so a body past it is never read at all.
+   * In production this is `guardedCollectorFetch` (knowledge/guardedFetch.ts): the egress guard.
    */
-  fetch: (url: string, init: { headers: Record<string, string>; redirect: "manual" }) => Promise<{
+  fetch: (url: string, init: { headers: Record<string, string>; redirect: "manual"; maxBytes?: number }) => Promise<{
     status: number; headers: { get(name: string): string | null }; arrayBuffer(): Promise<ArrayBuffer>;
   }>;
   now: () => Date;
@@ -154,10 +156,13 @@ function httpCollector(kind: CollectorKind): Collector {
 
       let res: Awaited<ReturnType<CollectorEnvironment["fetch"]>>;
       try {
-        res = await env.fetch(req.url, { headers, redirect: "manual" });
+        res = await env.fetch(req.url, { headers, redirect: "manual", maxBytes: req.maxBytes });
       } catch (e) {
+        // The egress guard refuses by throwing — a private address, a body over the ceiling, a
+        // content type the request did not ask for — and says why; that is not a network failure.
+        const refused = e instanceof Error && e.name === "EgressRefused";
         return { ...base, httpStatus: null, contentType: null, etag: null, lastModified: null,
-          note: `network failure: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300) };
+          note: `${refused ? "refused by the egress guard" : "network failure"}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300) };
       }
       const meta = {
         ...base, httpStatus: res.status,
