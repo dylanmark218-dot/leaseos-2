@@ -121,6 +121,11 @@ describe("the real tree", () => {
     // merging main (8964e96) it moved, unchanged, to 0247, the first slot free on main and on all 158 remote refs.
     expect(files).toContain("0247_billing_invoicing_ar.sql");
     expect(files.filter(f => /^02(33|45)_billing_invoicing_ar\.sql$/.test(f))).toEqual([]);
+    // Integration Checkpoint 2 (the client → site → tank/source profile) took 0250–0251. Drafted as 0247–0248 against
+    // main 74bd88d (head 0245); before it merged, main took 0247 (billing, above) and open branches held 0248
+    // (axle-rule-entry-t3) and 0249 (leaseos-platform-architecture), so on merging main (92890fd) it moved, unchanged
+    // apart from the header, to 0250–0251, the first contiguous slots free on main and on all 318 remote refs.
+    expect(files.filter(f => /_source_profile(s|_guards)\.sql$/.test(f))).toEqual(["0250_source_profiles.sql", "0251_source_profile_guards.sql"]);
     // S2-FLEET-A: 0213 (0213_runtime_instances), claimed when main's head was 0209 and 0210–0212 were held
     // by the driver-portfolio branch; 0214–0245 landed on main afterwards, so 0213 sits below the head and
     // applies by name like 0207/0208 and 0214–0216 do. It asserts only what it owns — never that a neighbouring
@@ -132,14 +137,24 @@ describe("the real tree", () => {
     // 0244, so 0244 sits below the head and applies by name. It asserts only what it owns.
     expect(files).toContain("0244_disposal_ticket_verification.sql");
     expect(files.filter(f => f.startsWith("0244_"))).toEqual(["0244_disposal_ticket_verification.sql"]);
+    // The Fleet & Equipment Portfolio asset core holds 0242–0243 (asset identity and its guards). Drafted as 0220, it
+    // moved to 0221 when the ELD branch took 0220, to 0237 when main took 0221–0222 (CP2), and to 0242 when the
+    // marketplace took 0237–0240 and the safety program follow-up 0241. Below main's head; applies by name. It
+    // asserts only what it owns.
+    expect(files.filter(f => /^024[23]_/.test(f))).toEqual(["0242_fleet_asset_identity.sql", "0243_fleet_component_guards.sql"]);
+    // AIL-1A's assistant tenancy (written as 0185, then 0210, 0245, 0247 and 0249) and AIL-1B's organization knowledge
+    // (written as 0214, then 0246, 0248 and 0250) took 0252 and 0253 on merging main 1e68233 on 2026-10-08. By then main
+    // held 0247 (billing) and 0250-0251 (source profiles, above); open branches held 0247 (governance receipts, work
+    // calendar), 0248 (T3's rule proposals) and 0249 (platform architecture). A scan of every branch and PR head found
+    // nothing at or above 0252. The register records the scans.
+    expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0252_assistant_proposal_tenancy.sql"]);
+    expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0253_organization_knowledge_entries.sql"]);
     // Sign & Attest SA3 (layouts and their trigger-only guard) was built as 0245–0246 on 2026-10-04, when 0244 was the
-    // highest slot held anywhere. Main then took 0245 (the portal above) and 0247 while SA3 was unmerged, and open
-    // branches hold 0246–0248, so on merging main (a16ff20) SA3 moved, unchanged, to 0249–0250, the first slots free
-    // on main and on every remote ref.
-    expect(files).toContain("0249_sign_attest_layouts.sql");
-    expect(files).toContain("0250_sign_attest_layout_guards.sql");
-    expect(files.filter(f => /^02(45|46)_sign_attest_/.test(f))).toEqual([]);
-    expect(headSlot(files)).toBe("0250");
+    // highest slot held anywhere. While it was unmerged main took 0245, 0247 and 0250–0253, open branches took 0246,
+    // 0248, 0249 and 0254 (records file manager), so on merging main (8a500c1) SA3 moved, unchanged, to 0255–0256, the
+    // first slots free on main and on every remote ref.
+    expect(files.filter(f => /_sign_attest_layout(s|_guards)\.sql$/.test(f))).toEqual(["0255_sign_attest_layouts.sql", "0256_sign_attest_layout_guards.sql"]);
+    expect(headSlot(files)).toBe("0256");
   });
 
   it("keeps the reserved slots empty", () => {

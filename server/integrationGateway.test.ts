@@ -133,6 +133,56 @@ d("machines, in and out", () => {
     expect(audits.map(a => a.outcome)).toContain("allowed");
   });
 
+  it("resolves an ELD duty status by name only within the client's organization, and refuses a name two operators share", async () => {
+    // Interim rule until LISO-01 replaces names with confirmed identifiers: a name resolves only when exactly one
+    // operator in the client's organization carries it. Never the first row the database happens to return.
+    const controller = await withRole("controller");
+    const eld = await callerFor(controller).integration.clientRegister({ name: "ELD Co", kind: "eld", scopes: ["eld_duty_status"] });
+    const { orgRef } = await machine(eld.key).inbound.me();
+    const op = async (name: string, ownerOrgRef: string | null) => {
+      const [r] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (userId, name, licenseExpiresAt) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 400 DAY))", [nextUser(), name]);
+      const id = Number(r.insertId);
+      if (ownerOrgRef) await pool.execute("INSERT INTO coreRecordOwnership (orgRef, recordType, recordId, assignedByUserId) VALUES (?, 'operator', ?, 1)", [ownerOrgRef, id]);
+      return id;
+    };
+    // Ownership the way the client's organization reads it: the historical single tenant owns rows with no owner.
+    const mine = orgRef === "default" ? null : orgRef;
+    const duty = (operatorRef: string, k: string) => machine(eld.key).inbound.ingest({ feed: "eld_duty_status", idempotencyKey: k, payload: { dutyStatus: "on_duty", startedAt: "2026-09-10T06:00:00Z", operatorRef } });
+    const dutyRowsFor = async (id: number) => Number((await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM dutyRecords WHERE operatorId = ?", [id]))[0][0].n);
+
+    // A name carried by exactly one operator here resolves to that operator.
+    const solo = key("Solo Driver");
+    const soloId = await op(solo, mine);
+    const ok = await duty(solo, key("k1"));
+    expect(ok).toMatchObject({ status: "accepted", becomes: "duty record" });
+    expect(await dutyRowsFor(soloId)).toBe(1);
+
+    // Two operators here share a name: refused as ambiguous, attributed to nobody, kept as a rejected event.
+    const twin = key("Twin Driver");
+    const [a, b] = [await op(twin, mine), await op(twin, mine)];
+    const amb = await duty(twin, key("k2"));
+    expect(amb.status).toBe("rejected");
+    if (amb.status === "rejected") expect(amb.refusals[0]).toMatch(/ambiguous/);
+    expect([await dutyRowsFor(a), await dutyRowsFor(b)]).toEqual([0, 0]);
+    const [kept] = await pool.execute<mysql.RowDataPacket[]>("SELECT status, rejectionReason FROM inboundEvents WHERE inboundRef = ?", [amb.inboundRef]);
+    expect(kept[0]).toMatchObject({ status: "rejected", rejectionReason: expect.stringMatching(/ambiguous/) });
+
+    // Another organization's operator with the same name, inserted first, neither resolves nor blocks this one's.
+    const shared = key("Shared Name");
+    const foreign = await op(shared, `other-${key("org").slice(0, 30)}`);
+    const local = await op(shared, mine);
+    expect(await duty(shared, key("k3"))).toMatchObject({ status: "accepted" });
+    expect([await dutyRowsFor(foreign), await dutyRowsFor(local)]).toEqual([0, 1]);
+
+    // A name only another organization has is not on record here.
+    const elsewhere = key("Elsewhere Only");
+    const away = await op(elsewhere, `other-${key("org").slice(0, 30)}`);
+    const none = await duty(elsewhere, key("k4"));
+    expect(none.status).toBe("rejected");
+    if (none.status === "rejected") expect(none.refusals[0]).toMatch(/not on record for this organization/);
+    expect(await dutyRowsFor(away)).toBe(0);
+  });
+
   it("subscribes a webhook with a secret shown once, delivers a signed event, retries a failing endpoint on the schedule, and goes dead", async () => {
     const controller = await withRole("controller");
     await expect(callerFor(controller).integration.webhookSubscribe({ name: "x", url: "http://insecure.example/hook", eventTypes: ["*"] })).rejects.toThrow(/https only/);

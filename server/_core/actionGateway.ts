@@ -87,6 +87,7 @@ export const NEVER_AUTONOMOUS: readonly string[] = [
  */
 export const HUMAN_AUTHORIZATION_PERMISSIONS: readonly string[] = [
   "fleet.hold.release",           // fleet.holdRelease; and an incident's hold, through its safety review
+  "fleet.lifecycle.set",          // fleet.lifecycleSet: returning a retired or stored unit to the fleet, or taking one out
   "maintenance.record_release",   // mechanic release (return to service) and resolving the defects it names
   "maintenance.revoke_release",   // withdrawing a return to service
   "enforcement.release",          // clearing an out-of-service order
@@ -123,10 +124,15 @@ export function buildRegistry(definitions: readonly CapabilityDefinition[]): Reg
 /* ------------------------------------------------------------------ */
 
 export type InstructionAuthority =
-  | "system" | "leaseos_policy" | "company_policy" | "authorized_user" | "workflow_data" | "external_content";
+  | "system" | "leaseos_policy" | "company_policy" | "authorized_user" | "workflow_data" | "organization_knowledge" | "external_content";
 
+/**
+ * Highest first. AIL-1B.1: `organization_knowledge` (a company's APPROVED knowledge) sits below trusted
+ * operational records and above retrieved/external content — and, like both, outside MAY_INSTRUCT. Where
+ * it disagrees with policy, compliance or a record, it loses by this order, not by a model's judgement.
+ */
 const AUTHORITY_ORDER: InstructionAuthority[] = [
-  "system", "leaseos_policy", "company_policy", "authorized_user", "workflow_data", "external_content",
+  "system", "leaseos_policy", "company_policy", "authorized_user", "workflow_data", "organization_knowledge", "external_content",
 ];
 
 /** The lowest authority that may originate an action at all. */

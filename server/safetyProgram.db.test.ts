@@ -44,6 +44,12 @@ async function platformPerson(role: string) {
   await pool.execute("INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?,'global',1,NOW())", [userId, role]);
   return userId;
 }
+/** A LeaseOS platform administrator (#61, F1.3): `users.role = "admin"` on the users row — no domain role, no membership. */
+async function platformAdmin() {
+  const userId = seq++;
+  await pool.execute("INSERT INTO users (id, openId, role) VALUES (?,?,'admin')", [userId, `sp-admin-${userId}-${rnd()}`]);
+  return userId;
+}
 const code = async (fn: () => Promise<unknown>) => { try { await fn(); return "ok"; } catch (e) { return (e as { code?: string }).code ?? "error"; } };
 const message = async (fn: () => Promise<unknown>) => { try { await fn(); return ""; } catch (e) { return (e as { message?: string }).message ?? ""; } };
 
@@ -56,16 +62,17 @@ d("0228 — Safety & Compliance Program Builder", () => {
     const auditor = await personIn(orgRef, "auditor", "OFFICE_ADMIN");
     const outsider = await personIn(await org(), "management", "OFFICE_ADMIN");
     const S = callerFor(safety), M = callerFor(manager), D = callerFor(driver), A = callerFor(auditor), X = callerFor(outsider);
+    const PA = callerFor(await platformAdmin()), PB = callerFor(await platformAdmin());   // the shared library's writers
 
     // The library is platform-wide and outlives a test run: put the foundation templates back to skeletons so
     // this run proves the skeleton → draft → reviewed transitions itself rather than inheriting them.
     await pool.execute("UPDATE policyTemplates SET contentStatus = 'skeleton', contentHash = '' WHERE moduleKey IN ('company_foundation', 'ohs', 'nsc_trucking', 'oilfield_industrial') AND orgRef IS NULL");
 
     // --- library: seeded from code, idempotent, unverified
-    const first = await S.safetyProgram.syncCatalog();
+    const first = await PA.safetyProgram.syncCatalog();
     expect(first.modulesUpserted).toBe(14);
     expect(first.templateCount).toBeGreaterThan(250);
-    const second = await S.safetyProgram.syncCatalog();
+    const second = await PA.safetyProgram.syncCatalog();
     expect(second.templatesInserted).toBe(0); expect(second.referencesInserted).toBe(0);
     const catalog = await A.safetyProgram.catalog();
     expect(catalog.seeded).toBe(true);
@@ -77,30 +84,32 @@ d("0228 — Safety & Compliance Program Builder", () => {
 
     // --- the driver may not manage the library or write policy; the auditor may read and not write
     expect(await code(() => D.safetyProgram.syncCatalog())).toBe("FORBIDDEN");
+    expect(await message(() => S.safetyProgram.syncCatalog())).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);   // an organization's safety lead does not write the shared library
     expect(await code(() => D.safetyProgram.policyCreate({ templateKey: "company_foundation.health_and_safety_policy" }))).toBe("FORBIDDEN");
     expect(await code(() => A.safetyProgram.policyCreate({ templateKey: "company_foundation.health_and_safety_policy" }))).toBe("FORBIDDEN");
 
     // --- content pack: skeleton → draft, idempotent, reviewed never overwritten
-    const c1 = await S.safetyProgram.syncContent();
+    const c1 = await PA.safetyProgram.syncContent();
     expect(c1.packs.map(p => [p.packRef, p.drafted, p.revised, p.unchanged, p.skippedReviewed.length, p.missingTemplates.length])).toEqual([
       ["ab_commercial_oilfield_v1.company_foundation", 19, 0, 0, 0, 0],
       ["ab_commercial_oilfield_v1.ohs", 39, 0, 0, 0, 0],
       ["ab_commercial_oilfield_v1.nsc_trucking", 41, 0, 0, 0, 0],
       ["ab_commercial_oilfield_v1.oilfield_industrial", 36, 0, 0, 0, 0],
     ]);
-    const onlyOhs = await S.safetyProgram.syncContent({ packRef: "ab_commercial_oilfield_v1.ohs" });
+    const onlyOhs = await PA.safetyProgram.syncContent({ packRef: "ab_commercial_oilfield_v1.ohs" });
     expect(onlyOhs.packs.map(p => [p.packRef, p.unchanged])).toEqual([["ab_commercial_oilfield_v1.ohs", 39]]);   // one category at a time
-    const c2 = await S.safetyProgram.syncContent();
+    const c2 = await PA.safetyProgram.syncContent();
     expect(c2.packs.map(p => p.unchanged)).toEqual([19, 39, 41, 36]);
-    expect(await code(() => S.safetyProgram.syncContent({ packRef: "no.such.pack" }))).toBe("NOT_FOUND");
+    expect(await code(() => PA.safetyProgram.syncContent({ packRef: "no.such.pack" }))).toBe("NOT_FOUND");
     expect(await code(() => D.safetyProgram.syncContent())).toBe("FORBIDDEN");
+    expect(await message(() => S.safetyProgram.syncContent())).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
     const drafted = await A.safetyProgram.templateDetail({ templateKey: "company_foundation.health_and_safety_policy" });
     expect(drafted.contentStatus).toBe("draft");
     expect(drafted.sections.find(x => x.heading === "Policy statement")!.body).toMatch(/\{\{company\.name\}\} will provide a healthy and safe workplace/);
     await pool.execute("UPDATE policyTemplates SET contentStatus = 'reviewed' WHERE templateKey = 'company_foundation.quality_policy'");   // a person reviewed it
-    const c3 = await S.safetyProgram.syncContent();
+    const c3 = await PA.safetyProgram.syncContent();
     expect(c3.packs[0]!.skippedReviewed).toEqual(["company_foundation.quality_policy"]);
-    await S.safetyProgram.syncCatalog();   // the catalog sync never resets a drafted or reviewed template to a skeleton
+    await PA.safetyProgram.syncCatalog();   // the catalog sync never resets a drafted or reviewed template to a skeleton
     expect((await A.safetyProgram.templateDetail({ templateKey: "company_foundation.health_and_safety_policy" })).contentStatus).toBe("draft");
 
     // --- program: obligations and assembly
@@ -228,15 +237,14 @@ d("0228 — Safety & Compliance Program Builder", () => {
     expect(await message(() => S.safetyProgram.correctiveActionVerify({ actionRef: ca.actionRef, verificationNote: "looks fine" }))).toMatch(/completed an action cannot verify/);
     await M.safetyProgram.correctiveActionVerify({ actionRef: ca.actionRef, verificationNote: "Muster sheet on file" });
 
-    // --- references: shared by every organization, so written and verified only from the platform scope; recorder never verifies
+    // --- references: shared by every organization, so written and verified only with platform authority (F1.3); recorder never verifies
     const rk = `ab.test_${rnd().toLowerCase()}`;
-    const P1 = callerFor(await platformPerson("safety")), P2 = callerFor(await platformPerson("management"));
-    expect(await message(() => S.safetyProgram.referenceUpsert({ referenceKey: rk, jurisdiction: "CA-AB", authority: "Alberta", instrument: "Test instrument", title: "Test reference" }))).toMatch(/shared by every organization/);
-    await P1.safetyProgram.referenceUpsert({ referenceKey: rk, jurisdiction: "CA-AB", authority: "Alberta", instrument: "Test instrument", title: "Test reference" });
+    expect(await message(() => S.safetyProgram.referenceUpsert({ referenceKey: rk, jurisdiction: "CA-AB", authority: "Alberta", instrument: "Test instrument", title: "Test reference" }))).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+    await PA.safetyProgram.referenceUpsert({ referenceKey: rk, jurisdiction: "CA-AB", authority: "Alberta", instrument: "Test instrument", title: "Test reference" });
     expect(await code(() => M.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "an organization verifying for everyone" }))).toBe("FORBIDDEN");
-    expect(await message(() => P1.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "checked" }))).toMatch(/recorded a reference cannot verify/);
-    expect((await P2.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "Checked against the consolidated instrument" })).verificationStatus).toBe("verified");
-    await P1.safetyProgram.referenceUpsert({ referenceKey: rk, jurisdiction: "CA-AB", authority: "Alberta", instrument: "Test instrument (amended)", title: "Test reference" });
+    expect(await message(() => PA.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "checked" }))).toMatch(/recorded a reference cannot verify/);
+    expect((await PB.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "Checked against the consolidated instrument" })).verificationStatus).toBe("verified");
+    await PA.safetyProgram.referenceUpsert({ referenceKey: rk, jurisdiction: "CA-AB", authority: "Alberta", instrument: "Test instrument (amended)", title: "Test reference" });
     expect((await A.safetyProgram.referenceList({ jurisdiction: "CA-AB" })).find(r => r.referenceKey === rk)!.verificationStatus).toBe("unverified");   // an edited citation is unverified again
 
     // --- readiness and package
@@ -264,7 +272,7 @@ d("0228 — Safety & Compliance Program Builder", () => {
     const otherWorker = await personIn(orgB, "driver");
     const S = callerFor(safety), X = callerFor(outsider);
     const PS = callerFor(await platformPerson("safety")), PM = callerFor(await platformPerson("management"));
-    await S.safetyProgram.syncCatalog();
+    await callerFor(await platformAdmin()).safetyProgram.syncCatalog();
 
     // Fixtures that belong to organization B.
     const [entA] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (orgRef, entityRef, legalName, taxpayerType, jurisdiction, status) VALUES (?,?,?,'corporation','CA-AB','active')", [orgA, `ENT-${rnd()}`, "A Vac Ltd."]);
@@ -310,5 +318,85 @@ d("0228 — Safety & Compliance Program Builder", () => {
     expect((await S.safetyProgram.events({ verifyChain: true, limit: 1 })).chain).toMatchObject({ intact: true, brokenAt: null });
     const [[dupes]] = await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM (SELECT previousHash FROM safetyProgramEvents WHERE previousHash IS NOT NULL GROUP BY previousHash HAVING COUNT(*) > 1) d");
     expect(Number(dupes!.n)).toBe(0);
+  }, 120_000);
+
+  it("writes the shared library only with platform authority (#61, F1.3), and every organization still reads it", async () => {
+    const orgA = await org(), orgB = await org();
+    const driverA = await personIn(orgA, "driver");                                   // an ordinary company user
+    const adminA = await personIn(orgA, "management", "OFFICE_ADMIN");                // a company administrator: manage + verify, no platform authority
+    const auditorA = await personIn(orgA, "auditor", "OFFICE_ADMIN");
+    const adminB = await personIn(orgB, "management", "OFFICE_ADMIN");                // another tenant's administrator
+    const unaffiliated = await platformPerson("management");                         // the single tenant's manager: no membership is not platform authority
+    const pa = await platformAdmin(), pb = await platformAdmin();
+    const memberAdmin = await personIn(orgA, "driver");                               // a platform admin who also belongs to an organization
+    await pool.execute("INSERT INTO users (id, openId, role) VALUES (?,?,'admin')", [memberAdmin, `sp-admin-${memberAdmin}-${rnd()}`]);
+    const PA = callerFor(pa), PB = callerFor(pb);
+    const claimsAdmin = appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: adminA, role: "admin" } as never });   // a session's claim is not authority
+    const rk = `pa.test_${rnd().toLowerCase()}`;
+    const cite = (title: string) => ({ referenceKey: rk, jurisdiction: "CA-AB", authority: "FIXTURE AUTHORITY", instrument: "FIXTURE INSTRUMENT — not a real regulation", title });
+    const rows = async () => (await pool.execute<mysql.RowDataPacket[]>("SELECT title, verificationStatus, recordedByUserId, verifiedByUserId FROM regulatoryReferences WHERE referenceKey = ?", [rk]))[0];
+
+    // Refused, every one of them, for every library write — before and after the reference exists.
+    const refused: [string, ReturnType<typeof callerFor>][] = [["ordinary user", callerFor(driverA)], ["company administrator", callerFor(adminA)], ["another tenant", callerFor(adminB)], ["unaffiliated manager", callerFor(unaffiliated)], ["session claiming admin", claimsAdmin]];
+    for (const [who, c] of refused) {
+      expect(await message(() => c.safetyProgram.referenceUpsert(cite("not theirs to write"))), who).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+      expect(await message(() => c.safetyProgram.syncCatalog()), who).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+      expect(await message(() => c.safetyProgram.syncContent({ packRef: "ab_commercial_oilfield_v1.ohs" })), who).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+    }
+    expect(await rows()).toEqual([]);
+
+    // Platform authority creates, then updates; an edited citation is unverified again.
+    expect(await PA.safetyProgram.referenceUpsert(cite("Platform reference"))).toEqual({ referenceKey: rk, verificationStatus: "unverified" });
+    expect(await rows()).toMatchObject([{ title: "Platform reference", verificationStatus: "unverified", recordedByUserId: pa }]);
+    for (const [who, c] of refused) {
+      expect(await message(() => c.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "an organization verifying for everyone" })), who).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+    }
+    // Verification: another platform administrator; the recorder never verifies its own.
+    expect(await message(() => PA.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "checked" }))).toMatch(/recorded a reference cannot verify/);
+    expect((await PB.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "Checked against the fixture instrument" })).verificationStatus).toBe("verified");
+    expect(await rows()).toMatchObject([{ verificationStatus: "verified", verifiedByUserId: pb }]);
+    // users.role decides, not membership: a platform admin who belongs to an organization still has platform authority.
+    await callerFor(memberAdmin).safetyProgram.referenceUpsert(cite("Platform reference (amended)"));
+    expect(await rows()).toMatchObject([{ title: "Platform reference (amended)", verificationStatus: "unverified", recordedByUserId: memberAdmin }]);
+    expect(await message(() => callerFor(adminA).safetyProgram.referenceUpsert(cite("rewritten by a tenant")))).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+    expect(await rows()).toMatchObject([{ title: "Platform reference (amended)" }]);
+
+    // Every organization reads the shared catalog, unchanged by who may write it.
+    for (const reader of [adminA, auditorA, adminB]) {
+      expect((await callerFor(reader).safetyProgram.referenceList({ jurisdiction: "CA-AB" })).find(r => r.referenceKey === rk)?.title).toBe("Platform reference (amended)");
+    }
+    expect((await callerFor(auditorA).safetyProgram.catalog()).seeded).toBe(true);
+
+    // Authority is read from the users row on every call: a demoted administrator is refused at once.
+    await pool.execute("UPDATE users SET role = 'user' WHERE id = ?", [pb]);
+    expect(await message(() => PB.safetyProgram.referenceVerify({ referenceKey: rk, verificationNote: "after demotion" }))).toMatch(/PLATFORM_AUTHORITY_REQUIRED/);
+    // Every refusal is on the authorization trail, as platform authority.
+    const [[denied]] = await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM authorizationDecisions WHERE actorUserId = ? AND procedureName = 'safetyProgram.referenceUpsert' AND permission = 'platform.authority' AND outcome = 'denied_permission'", [adminA]);
+    expect(Number(denied!.n)).toBeGreaterThanOrEqual(2);
+  }, 120_000);
+
+  it("holds each scope to its own training requirements: the single tenant's never reach an organization, nor one organization's another", async () => {
+    const orgA = await org(), orgB = await org();
+    const safetyA = callerFor(await personIn(orgA, "safety", "SAFETY_COMPLIANCE")), driverA = await personIn(orgA, "driver");
+    const safetyB = callerFor(await personIn(orgB, "safety", "SAFETY_COMPLIANCE"));
+    const single = callerFor(await platformPerson("safety"));                          // the historical single tenant (scopeKey "platform")
+    const position = `POS_${rnd()}`;
+    const requirement = (title: string) => ({ positionCode: position, requirementKind: "company_training" as const, qualificationCode: `Q_${rnd()}`, title, enforcement: "block" as const });
+    const listed = async (c: ReturnType<typeof callerFor>) => (await c.safetyProgram.trainingRequirementList({ positionCode: position })).map(r => r.title).sort();
+
+    const st = await single.safetyProgram.trainingRequirementUpsert(requirement("single tenant's own requirement"));
+    const a = await safetyA.safetyProgram.trainingRequirementUpsert(requirement("A's own requirement"));
+    expect(await listed(single)).toEqual(["single tenant's own requirement"]);
+    expect(await listed(safetyA)).toEqual(["A's own requirement"]);
+    expect(await listed(safetyB)).toEqual([]);
+
+    // A's matrix for this position is computed from A's requirement alone — the single tenant's is never enforced on A.
+    await safetyA.safetyProgram.trainingMatrixCompute({ workers: [{ userId: driverA, positionCode: position }] });
+    const refs = (await safetyA.safetyProgram.trainingMatrix({ userId: driverA })).rows.map(r => r.requirementRef);
+    expect(refs).toContain(a.requirementRef);
+    expect(refs).not.toContain(st.requirementRef);
+    // …and the single tenant cannot edit A's, nor A the single tenant's.
+    expect(await code(() => single.safetyProgram.trainingRequirementUpsert({ ...requirement("rewritten"), requirementRef: a.requirementRef }))).toBe("NOT_FOUND");
+    expect(await code(() => safetyA.safetyProgram.trainingRequirementUpsert({ ...requirement("rewritten"), requirementRef: st.requirementRef }))).toBe("NOT_FOUND");
   }, 120_000);
 });

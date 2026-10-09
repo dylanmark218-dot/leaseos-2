@@ -55,6 +55,11 @@ const dbOrThrow = async (): Promise<Db> => {
  *
  * Reasons and conditions are stored, not summarised: a future reader should not
  * have to re-derive why a source was blocked, or guess what would unblock it.
+ *
+ * An upsert of the licence half only — the mirror of `registerCatalogueEntry`, which
+ * writes only the catalogue half. A source is normally catalogued before it is
+ * assessed, so the row usually exists; re-recording an assessment replaces the
+ * licence columns and touches nothing that describes the source.
  */
 export async function registerSource(record: SourceLicenceRecord, assessedByUserId: number): Promise<void> {
   const db = await dbOrThrow();
@@ -65,12 +70,11 @@ export async function registerSource(record: SourceLicenceRecord, assessedByUser
     throw new Error(
       `"${record.source_name}" cannot be stored as commercially authorized without a permission document`);
   }
+  if (!Number.isInteger(assessedByUserId) || assessedByUserId < 1) {
+    throw new Error("an assessment is recorded by a named person");
+  }
 
-  await db.insert(knowledgeSources).values({
-    sourceId: record.source_id,
-    sourceName: record.source_name,
-    owner: record.owner,
-    jurisdiction: record.jurisdiction,
+  const licence = {
     assessmentId: record.assessment_id,
     // The assessment stores an ISO date string; the column is a date.
     assessedAt: new Date(record.assessed_at),
@@ -83,10 +87,15 @@ export async function registerSource(record: SourceLicenceRecord, assessedByUser
     apiProductionAuthorized: record.api_production_authorized,
     commercialReuseAuthorized: record.commercial_reuse_authorized,
     permissionDocumentId: record.permission_document_id,
+    permissionRecordedByUserId: record.permission_document_id ? assessedByUserId : null,
+    permissionRecordedAt: record.permission_document_id ? new Date() : null,
     reasonsJson: record.reasons,
     conditionsToUnblockJson: record.conditions_to_unblock,
     officialSourcesJson: record.sources,
-  });
+  };
+  await db.insert(knowledgeSources)
+    .values({ sourceId: record.source_id, sourceName: record.source_name, owner: record.owner, jurisdiction: record.jurisdiction, ...licence })
+    .onDuplicateKeyUpdate({ set: licence });
 }
 
 /* ------------------------------------------------------------------ */

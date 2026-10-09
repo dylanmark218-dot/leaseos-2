@@ -29,10 +29,10 @@ row, the receipt and the PDF.
 
 ## What SA3 authorizes, exhaustively
 
-- Migrations `0249` (`attestFieldLayouts`) and `0250` (trigger-only: a released layout is immutable and
+- Migrations `0255` (`attestFieldLayouts`) and `0256` (trigger-only: a released layout is immutable and
   never deleted; an artifact's content is never rewritten and the row never deleted — the design's
   "finalized artifact" rule, which SA1 left to the service alone). Built as `0245`/`0246`; moved, unchanged,
-  when `main` took `0245` first.
+  when `main` and open branches took `0245`–`0254` first.
 - `server/_core/attest/attestLayouts.ts`: create (draft, versioned per template revision), update
   (draft only), release (fields and hash fixed), retire, list, get; `attest.open` with `layoutRef`
   copies a released layout's fields into the new revision, each field naming its layout.

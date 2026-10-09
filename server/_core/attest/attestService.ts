@@ -719,7 +719,7 @@ async function receiptFor(tx: Tx, rev: AttestDocumentRevisionRow, generatedAt: D
 
 /**
  * SA3 — render the finalized PDF from the revision's rows and sealed bytes, store it content-addressed,
- * record it as a `finalized_pdf` artifact (never rewritten: 0250) and chain an `artifact_generated` event.
+ * record it as a `finalized_pdf` artifact (never rewritten: 0256) and chain an `artifact_generated` event.
  * The renderer is deterministic, so `verifyRevision` can re-render it and compare (design §8.4–8.5).
  */
 async function finalizedPdfInTx(tx: Tx, chain: Chain, rev: AttestDocumentRevisionRow, actor: ActorRow, caller: Caller, chainHead: string, finalizedAt: Date): Promise<NonNullable<FinalizeResult["pdf"]>> {

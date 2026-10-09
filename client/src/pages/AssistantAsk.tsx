@@ -137,6 +137,10 @@ export default function AssistantAsk() {
                       {" · "}rev {passage.revision}
                     </span>
                   </figcaption>
+                  {/* A condition of the licence that permits showing this text, not decoration. */}
+                  {passage.reproductionNotice && (
+                    <p className="text-xs text-muted-foreground">{passage.reproductionNotice}</p>
+                  )}
                 </figure>
               ))}
 
