@@ -1,5 +1,5 @@
 /**
- * P10.6 (0193) — the private client ↔ bidder conversation, through the real routers.
+ * P10.6 (0256) — the private client ↔ bidder conversation, through the real routers.
  *
  * What is proved: the conversation is an ordinary `messageChannels` row the EXISTING board
  * carries. `marketplace.conversationOpen` establishes the channel; `board.post`, `board.read`,
@@ -23,7 +23,7 @@ describe("marketplace conversation — preconditions", () => {
 
 const d = DB_URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let seq = 360_000_000 + Math.floor(Math.random() * 50_000);
+let seq = 365_000_000 + Math.floor(Math.random() * 50_000);   // its own band: 360_000_000 is sourceRegistry's
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 const callerFor = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 
@@ -247,3 +247,34 @@ d("tenant isolation, path by path", () => {
     await expect(callerFor(t.aDriver).board.history({ messageRef: toBidder.messageRef })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
+
+d("main's board paths (0205) on a marketplace channel", () => {
+  it("refuses moderation by either party, so neither company reads past the role rule or strikes the other's words", async () => {
+    const t = await tender();
+    const clientManager = await member(t.client, ["management"]);   // holds board.moderate and marketplace.read
+    const bidderManager = await member(t.bidderA, ["management"]);
+    const { channelRef } = await callerFor(t.clientOffice).marketplace.conversationOpen({ postingRef: t.postingRef, bidderOrgRef: t.bidderA });
+    const said = await callerFor(t.clientOffice).board.post({ channelRef, body: "We will pay standby at 50%", deviceCreatedAt: new Date() });
+    await expect(callerFor(clientManager).board.moderateRead({ channelRef, reason: "routine moderation review" })).rejects.toThrow(/neither moderates the other/);
+    await expect(callerFor(bidderManager).board.moderateRead({ channelRef, reason: "routine moderation review" })).rejects.toThrow(/neither moderates the other/);
+    // By reference the refusal is the usual NOT FOUND, and the client's statement still stands.
+    await expect(callerFor(bidderManager).board.moderateWithdraw({ messageRef: said.messageRef, reason: "we dispute this offer" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await callerFor(t.aOffice).board.read({ channelRef })).messages.map(m => m.body)).toEqual(["We will pay standby at 50%"]);
+    // The author still withdraws their own.
+    await callerFor(t.clientOffice).board.withdraw({ messageRef: said.messageRef });
+    expect((await callerFor(t.aOffice).board.read({ channelRef })).messages).toEqual([]);
+  });
+
+  it("lists the conversation in each party's board inbox for those who may read it, and nowhere else", async () => {
+    const t = await tender();
+    const { channelRef } = await callerFor(t.clientOffice).marketplace.conversationOpen({ postingRef: t.postingRef, bidderOrgRef: t.bidderA });
+    const has = async (userId: number) => (await callerFor(userId).board.mine()).channels.some(c => c.channelRef === channelRef);
+    expect(await has(t.clientOffice)).toBe(true);
+    expect(await has(t.aDispatch)).toBe(true);        // the bidder, though the channel's tenant is the client's
+    expect(await has(t.aDriver)).toBe(false);         // board.read without marketplace.read
+    expect(await has(t.clientDriver)).toBe(false);
+    expect(await has(t.bOffice)).toBe(false);         // a rival bidder on the same tender
+    expect(await has(t.strangerOffice)).toBe(false);
+  });
+});
+

@@ -7,6 +7,7 @@
  *  3. assessments and practical evidence are bound to one immutable course version;
  *  4. certificate issuance fails closed until the governing source snapshot is reviewed.
  */
+import { complianceRequirementValidity } from "./_core/complianceDocumentValidity";
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -19,6 +20,8 @@ import { resolveSheetScan, ticketClassOf } from "./_core/sheetSerial";
 import { academyAssessmentSheets } from "../drizzle/schema";
 import { roleProcedure, router } from "./_core/trpc";
 import { actingScopeFor, getDb, userInScope } from "./db";
+import { userKeyedWhere } from "./financeScope";
+import { financeScopeFor } from "./_core/entityScope";
 import {
   academyAssignments,
   academyAssessmentAttempts,
@@ -606,10 +609,13 @@ export const trainingAcademyRouter = router({
       const db = await dbOrThrow();
       const document = (await db.select().from(complianceDocuments).where(eq(complianceDocuments.id, input.complianceDocumentId)).limit(1))[0];
       if (!document) throw new TRPCError({ code: "NOT_FOUND", message: "Foreign TDG compliance document not found" });
-      if (document.verificationStatus !== "verified") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Foreign TDG recognition requires a verified compliance document" });
       if (document.ownerType !== "user" || document.ownerId !== input.userId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Foreign TDG compliance document does not belong to the selected user" });
-      if (!document.expiresAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Foreign TDG recognition requires a verified document expiry" });
-      if (document.expiresAt.getTime() !== input.expiresAt.getTime()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Foreign TDG expiry must match the verified compliance document" });
+      // SPINE item 2: the named document must be in force by the canonical verdict — verified, with
+      // a recorded expiry not yet passed, and already effective. This used to check only that it was
+      // verified and carried a date, so an expired or not-yet-effective certificate was recognized.
+      const standing = complianceRequirementValidity([document], [document.docType], new Date());
+      if (standing.state !== "in_force" && standing.state !== "expiring") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Foreign TDG recognition requires a compliance document in force — ${standing.reason}` });
+      if (document.expiresAt?.getTime() !== input.expiresAt.getTime()) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Foreign TDG expiry must match the verified compliance document" });
       const d = foreignTdgRoadCertificateDecision({ issuingJurisdiction: input.issuingJurisdiction, vehicleLicenceJurisdiction: input.vehicleLicenceJurisdiction, trainingStandard: input.trainingStandard, documentValidInIssuingJurisdiction: input.documentValidInIssuingJurisdiction, expiresAt: input.expiresAt });
       if (!d.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: d.blockers.join("; ") });
       const qualificationRef = ref("ACAD-QUAL");
@@ -745,7 +751,8 @@ export const trainingAcademyRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
       const cert = (await db.select().from(academyCertificates).where(eq(academyCertificates.certificateRef, input.certificateRef)).limit(1))[0];
-      if (!cert) throw new TRPCError({ code: "NOT_FOUND", message: "Certificate not found" });
+      // SEC-1: a request is about a learner, and the learner must be in the caller's organization.
+      if (!cert || !(await userInScope(cert.userId, await actingScopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: "Certificate not found" });
       const requestRef = ref("ACAD-INSP");
       const req = { requestRef, requestDatedAt: input.requestDatedAt, requestReceivedAt: input.requestReceivedAt ?? null, subjectUserId: cert.userId, certificateRef: cert.certificateRef };
       const deadline = responseDeadline(req, new Date());
@@ -760,7 +767,8 @@ export const trainingAcademyRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
       const r = (await db.select().from(academyInspectorRequests).where(eq(academyInspectorRequests.requestRef, input.requestRef)).limit(1))[0];
-      if (!r) throw new TRPCError({ code: "NOT_FOUND", message: "Inspector request not found" });
+      // SEC-1: through its learner, as at creation.
+      if (!r || r.subjectUserId == null || !(await userInScope(r.subjectUserId, await actingScopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: "Inspector request not found" });
       if (r.state === "withdrawn") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Request was withdrawn" });
       const cert = (await db.select().from(academyCertificates).where(eq(academyCertificates.id, r.certificateId)).limit(1))[0] ?? null;
       const attempts = cert ? await db.select({ id: academyAssessmentAttempts.id }).from(academyAssessmentAttempts).where(eq(academyAssessmentAttempts.assignmentId, cert.assignmentId)) : [];
@@ -783,9 +791,10 @@ export const trainingAcademyRouter = router({
 
   /** Open requests with their deadlines — the exception-centre feed. */
   inspectorRequestList: roleProcedure("academy.inspectorRequestList")
-    .query(async () => {
+    .query(async ({ ctx }) => {
       const db = await dbOrThrow();
-      const rows = await db.select().from(academyInspectorRequests).orderBy(academyInspectorRequests.dueAt);
+      // SEC-1: requests about this organization's learners only.
+      const rows = await db.select().from(academyInspectorRequests).where(userKeyedWhere(db as never, academyInspectorRequests.subjectUserId, await financeScopeFor(db as never, ctx.user.id))).orderBy(academyInspectorRequests.dueAt);
       const now = new Date();
       return rows.map(r => {
         const d = responseDeadline({ requestRef: r.requestRef, requestDatedAt: r.requestDatedAt, requestReceivedAt: r.requestReceivedAt, subjectUserId: r.subjectUserId, certificateRef: String(r.certificateId) }, now);

@@ -1,5 +1,5 @@
 /**
- * Verified marketplace readiness (0192, P10.3) through the real router, against a real database.
+ * Verified marketplace readiness (0240, P10.3) through the real router, against a real database.
  *
  * The registries are written as their own surfaces write them (see fixtures/marketplaceQualify.ts),
  * and the marketplace reads them through the engines that already decide validity. Proved here:
@@ -240,7 +240,18 @@ d("tenant isolation and authorization", () => {
     expect(aRow.currentReadiness).toMatchObject({ eligibility: "eligible", blockerCount: 0 });
     expect(aRow.currentReadiness!.checks.find(c => c.check === "worker_qualifications")).toEqual({ check: "worker_qualifications", result: "PASS" });
     const text = JSON.stringify(seen);
-    for (const secret of [...qa.holdingRefs, ...qa.userIds.map(String), qa.policyRef!, String(qa.financialEntityId)]) expect(text).not.toContain(secret);
+    // References are long and unique, so a substring is a leak. Numeric ids are short, and a fresh
+    // database hands out ones like 19 that occur inside any content hash; so an id leaks when a value
+    // is that number, or names it as a whole word in text (timestamps aside, whose digits are dates).
+    for (const ref of [...qa.qualificationRefs, qa.policyRef!]) expect(text).not.toContain(ref);
+    const leaves: unknown[] = [];
+    const walk = (v: unknown): void => { if (v && typeof v === "object") Object.values(v).forEach(walk); else leaves.push(v); };
+    walk(seen);
+    for (const id of [...qa.userIds, qa.financialEntityId]) {
+      const word = new RegExp(`(?<![\\w.-])${id}(?![\\w.-])`);
+      const named = leaves.filter(v => v === id || (typeof v === "string" && !/^\d{4}-\d{2}-\d{2}T/.test(v) && word.test(v)));
+      expect(named, `id ${id} reaches the client`).toEqual([]);
+    }
     expect(text).not.toMatch(/"detail"/);
     expect(seen.some(x => x.bidRef === db2.bidRef)).toBe(false);   // a draft is nobody's business but the bidder's
 
@@ -262,8 +273,8 @@ d("tenant isolation and authorization", () => {
     await qualifyOrganization(pool, unverified, { ...COMPLIANT, coverageVerified: false });
     const p = await tender(clientOffice);
 
-    const s1 = await callerFor(suspendedOffice).marketplace.bidReadiness({ postingRef: p.postingRef });
-    expect(s1.blockers.map(b => b.check)).toEqual(["organization"]);
+    // Since v23.26 the acting scope refuses a suspended company's member outright, before readiness is asked.
+    await expect(callerFor(suspendedOffice).marketplace.bidReadiness({ postingRef: p.postingRef })).rejects.toThrow(/No active organization membership/);
     const s2 = await callerFor(unverifiedOffice).marketplace.bidReadiness({ postingRef: p.postingRef });
     expect(checkOf(s2, "insurance")).toMatchObject({ result: "UNKNOWN", blocking: true });
     expect(s2.verdict).toBe("blocked");

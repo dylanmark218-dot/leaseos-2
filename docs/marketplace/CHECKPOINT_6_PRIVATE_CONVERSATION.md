@@ -1,9 +1,9 @@
 # Marketplace — Checkpoint 6 (P10.6): the private client ↔ bidder conversation
 
-**Release label:** v23.31
-**Migration:** `0193_marketplace_conversations.sql`
-**Date:** 2026-10-08
-**Builds on:** checkpoints 1–5 (0189–0192, v23.30)
+**Release label:** none of its own — the branch carries main's `v23.31`; `main` is at `v23.32`, and release labels are main's to assign
+**Migration:** `0256_marketplace_conversations.sql` (drafted as `0193`, which `main` holds)
+**Date:** 2026-10-08, integrated with `main` 2026-10-09
+**Builds on:** checkpoints 1–5 (`0237`–`0240`, formerly `0189`–`0192`)
 
 ## What this is
 
@@ -72,11 +72,31 @@ counterparty organization.
 Authorization: `marketplace.conversationOpen` is `board.post`; `marketplace.conversations` is
 `board.read`. The conversation is a board conversation and is gated like one.
 
+## Integration with main's board (0205)
+
+`main` reworked the board while this checkpoint was being built: direct, group, department, unit and
+shift channels, explicit channel membership, moderation, and a channel inbox. The marketplace channel
+sits inside that model as an `open`-membership channel, and four of `main`'s new paths needed a rule:
+
+* **Recipients.** `main` refuses any recipient outside the poster's organization. The marketplace
+  audience is the other organization's by definition, so it is derived first, as its own branch of
+  the recipient chain, and exempted from that check. Named recipients are still refused.
+* **Moderation.** `moderateRead` lends its caller `management`, and `moderateWithdraw` withdraws
+  another person's message. Across two companies that would let one read past the role rule or
+  strike the other's statements from a negotiation. `openChannel` refuses moderation on a
+  marketplace channel. A two-party moderation model is a decision for the owner, not this
+  checkpoint.
+* **Inbox.** `board.mine` lists the acting tenant's channels. It now also lists the marketplace
+  channels the organization was opened into; `openChannel` still decides each row.
+* **Membership management.** `memberAdd` and `memberRemove` apply only to explicit channels and are
+  refused here.
+
 ## What is deliberately not here
 
 * No cross-organization attachments (above).
 * No per-message visibility, no "sealed" messages, no moderation beyond the board's own author
   edit/withdraw. The channel is the unit of access.
+* No moderation by either party (above).
 * No ratings, no closeout: P10.7.
 * No message engine of its own: no new tables for messages, receipts, revisions or notifications.
 
@@ -102,8 +122,9 @@ Authorization: `marketplace.conversationOpen` is `board.post`; `marketplace.conv
 * `client/src/pages/MarketplaceView.dom.test.tsx` (+1): the card asks for a bid first, opens
   without naming an organization, shows the thread and sends trimmed text to the channel it was
   given. The a11y fixture now renders the card with a thread open on every Marketplace surface.
-* The census pins move: 670 → 672 procedures, 732 → 734 router paths, the marketplace router row
-  36 → 38 in the authorization inventory. `columnParity` and `verify-parity.sh` agree with 0193.
+* The census pins move by two on the merged tree: 940 → 942 procedures, 1018 → 1020 router paths;
+  the marketplace router row (38) is restored to the authorization inventory, which main's merge had
+  dropped. `migrationSlots` records `0256` and the new head. `columnParity` and `verify-parity.sh` agree.
 
 ## Next
 

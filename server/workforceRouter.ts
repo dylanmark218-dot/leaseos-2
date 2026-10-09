@@ -2,14 +2,20 @@
  * Workforce lifecycle — the API.
  */
 import { TRPCError } from "@trpc/server";
-import { actingScopeFor, orgScopeWhere, userInScope, type TenantScope } from "./db";
+import { actingScopeFor, createOperator, operatorForUserInScope, orgScopeWhere, userInScope, type TenantScope } from "./db";
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { z } from "zod";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { getDb, revokeUserRole } from "./db";
-import { applicantScreenings, applicants, competencySignoffs, complianceDocuments, fieldDevices, offboardings, onboardingPlans, onboardingTasks, operators, probationReviews, serializedTools, toolCheckouts, trainingRecords, userRoleAssignments } from "../drizzle/schema";
+import { resolveActingScope } from "./_core/actingScope";
+import { applicantScreenings, applicants, competencySignoffs, complianceDocuments, fieldDevices, offboardings, onboardingPlans, onboardingTasks, probationReviews, serializedTools, toolCheckouts, trainingRecords, userRoleAssignments } from "../drizzle/schema";
 import { COURSE_CREDENTIALS, competencyDecision, hireReadiness, offboardingClose, onboardingGaps, probationDecision, screeningRecordDecision, trainingVerification } from "./_core/workforce";
+import { assertMayDecide } from "./credentialVerificationService";
+import { recordPortfolioEvent } from "./driverPortfolioService";
+import { affectedRows } from "./_core/enforcementCommit";
+import { isMedicalDocType } from "./_core/compliancePassport";
+import { credentialType } from "./_core/driverPortfolio";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 async function dbOrThrow() { const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return db; }
@@ -26,16 +32,62 @@ const DRIVER_ONBOARDING = [
   { taskCode: "ride_along", title: "Ride-along with a senior operator", credentialDocType: null, credentialValidDays: null, dueDays: 14 },
 ] as const;
 
-async function ownerFor(userId: number): Promise<{ ownerType: "operator" | "user"; ownerId: number }> {
-  const db = await dbOrThrow();
-  const op = (await db.select({ id: operators.id }).from(operators).where(eq(operators.userId, userId)).limit(1))[0];
-  return op ? { ownerType: "operator", ownerId: op.id } : { ownerType: "user", ownerId: userId };
+/**
+ * B23.1A — live grants this person holds that belong to NO organization.
+ *
+ * `scopeType='global'` is platform-wide authority: it reaches every company in
+ * the deployment, so no single company's offboarding can revoke it. Counted so
+ * that the one door an offboarding cannot shut is named in its own words
+ * instead of vanishing when the revoke was scoped to the acting organization.
+ */
+async function platformWideGrantsHeldBy(db: Awaited<ReturnType<typeof dbOrThrow>>, userId: number): Promise<number> {
+  const rows = await db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(
+    eq(userRoleAssignments.userId, userId),
+    eq(userRoleAssignments.scopeType, "global"),
+    isNull(userRoleAssignments.revokedAt),
+  ));
+  return rows.length;
 }
-async function writeCredential(args: { userId: number; docType: string; title: string; issuedAt: Date; expiresAt: Date | null; evidenceRecordId: number; source: string; verifiedByUserId: number }) {
-  const db = await dbOrThrow();
-  const owner = await ownerFor(args.userId);
-  const ins = await db.insert(complianceDocuments).values({ ownerType: owner.ownerType, ownerId: owner.ownerId, docType: args.docType, requirementKey: null, title: args.title, identifier: null, storageKey: null, storageUrl: null, capturedAt: new Date(), issuedAt: args.issuedAt, expiresAt: args.expiresAt, jurisdiction: null, verificationStatus: "verified", verifiedByUserId: args.verifiedByUserId, verifiedAt: new Date(), privateDetail: false, evidenceRecordId: args.evidenceRecordId, source: args.source, confidence: "high" } as never);
-  return Number(ins[0]?.insertId ?? 0);
+
+type Db = Awaited<ReturnType<typeof dbOrThrow>>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * The record a minted credential belongs to: the person's operator record IN THE VERIFIER'S
+ * ORGANIZATION. One person can drive for several organizations, each with its own operator row;
+ * a credential verified here never lands on another organization's record. More than one here is
+ * ambiguous and refused rather than guessed.
+ */
+async function ownerFor(db: Db | Tx, userId: number, scope: TenantScope): Promise<{ ownerType: "operator" | "user"; ownerId: number }> {
+  // The one lookup of a person's operator record (operatorIdentityGuard), read inside the caller's transaction.
+  const op = await operatorForUserInScope(userId, scope, db);
+  if (op.kind === "ambiguous") throw new TRPCError({ code: "CONFLICT", message: "This person has more than one operator record in this organization; resolve that before verifying" });
+  return op.kind === "resolved" ? { ownerType: "operator", ownerId: op.operatorId } : { ownerType: "user", ownerId: userId };
+}
+
+/**
+ * Mint the verified credential, inside the caller's transaction (after its conditional claim), with
+ * the portfolio audit an operator's credential gets on every other path: who recorded it, and who
+ * verified it, via which procedure.
+ */
+async function writeCredential(tx: Tx, scope: TenantScope, args: { userId: number; docType: string; title: string; issuedAt: Date; expiresAt: Date | null; evidenceRecordId: number; source: string; verifiedByUserId: number; recordedByUserId: number | null; path: "workforce.taskVerify" | "workforce.trainingVerify" }) {
+  const owner = await ownerFor(tx, args.userId, scope);
+  const now = new Date();
+  const privateDetail = isMedicalDocType(args.docType);
+  const ins = await tx.insert(complianceDocuments).values({ ownerType: owner.ownerType, ownerId: owner.ownerId, docType: args.docType, requirementKey: null, title: args.title, identifier: null, storageKey: null, storageUrl: null, capturedAt: now, issuedAt: args.issuedAt, expiresAt: args.expiresAt, jurisdiction: null, verificationStatus: "verified", verifiedByUserId: args.verifiedByUserId, verifiedAt: now, privateDetail, evidenceRecordId: args.evidenceRecordId, source: args.source, confidence: "high", recordedByUserId: args.recordedByUserId } as never);
+  const credentialId = Number(ins[0]?.insertId ?? 0);
+  if (owner.ownerType === "operator" && !privateDetail && credentialId) {
+    const orgRef = scope.tenantId === SINGLE_TENANT_ID ? null : scope.tenantId;
+    const label = credentialType(args.docType)?.label ?? args.docType;
+    if (args.recordedByUserId != null) await recordPortfolioEvent(tx, { orgRef, operatorId: owner.ownerId, credentialId, actorUserId: args.recordedByUserId, eventType: "credential_uploaded", detail: `${label} recorded via ${args.path === "workforce.taskVerify" ? "workforce.taskComplete" : "workforce.trainingRecord"} for verification`, at: now });
+    await recordPortfolioEvent(tx, { orgRef, operatorId: owner.ownerId, credentialId, actorUserId: args.verifiedByUserId, eventType: "credential_verified", detail: `${label} verified via ${args.path}`, at: now });
+  }
+  return credentialId;
+}
+
+/** Exactly one row, or another decision got there first. */
+function claimed(r: unknown) {
+  if (affectedRows(r) !== 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Another decision on this record completed first" });
 }
 
 export const workforceRouter = router({
@@ -83,7 +135,11 @@ export const workforceRouter = router({
       const existing = (await db.select({ id: onboardingPlans.id }).from(onboardingPlans).where(eq(onboardingPlans.userId, input.userId)).limit(1))[0];
       if (existing) throw new TRPCError({ code: "CONFLICT", message: "This user already has an onboarding plan" });
       const isDriver = /driver|operator/i.test(a.roleApplied);
-      if (isDriver && !(await db.select({ id: operators.id }).from(operators).where(eq(operators.userId, input.userId)).limit(1))[0]) await db.insert(operators).values({ userId: input.userId, name: a.fullName, licenseExpiresAt: input.licenseExpiresAt ?? null } as never);
+      // The driver's operator record belongs to the hiring organization: one there already counts, one elsewhere does not.
+      if (isDriver) {
+        const scope = await actingScopeFor(ctx.user.id);
+        if ((await operatorForUserInScope(input.userId, scope)).kind === "none") await createOperator({ userId: input.userId, name: a.fullName, licenseExpiresAt: input.licenseExpiresAt ?? null } as never, scope, ctx.user.id);
+      }
       const planRef = ref("ONB");
       const probationEndsAt = new Date(input.startDate.getTime() + input.probationDays * 86_400_000);
       const ins = await db.insert(onboardingPlans).values({ planRef, userId: input.userId, applicantId: a.id, position: a.roleApplied, startDate: input.startDate, probationEndsAt, createdByUserId: ctx.user.id });
@@ -144,8 +200,18 @@ export const workforceRouter = router({
     if (!t.completedAt || !t.evidenceRecordId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Not completed with evidence" });
     if (t.completedByUserId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "The person who completed the task may not verify it" });
     if (t.verifiedAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Already verified" });
-    const docId = await writeCredential({ userId: p.userId, docType: t.credentialDocType, title: t.title, issuedAt: t.completedAt, expiresAt: t.credentialValidDays ? new Date(t.completedAt.getTime() + t.credentialValidDays * 86_400_000) : null, evidenceRecordId: t.evidenceRecordId, source: `onboarding ${p.planRef}/${t.taskCode}`, verifiedByUserId: ctx.user.id });
-    await db.update(onboardingTasks).set({ verifiedByUserId: ctx.user.id, verifiedAt: new Date(), complianceDocumentId: docId }).where(eq(onboardingTasks.id, t.id));
+    // The credential this mints is verified at birth: the one separation-of-duties rule also refuses the
+    // person the plan is for, not only the person who completed the task.
+    assertMayDecide({ verifierUserId: ctx.user.id, subjectUserId: p.userId, recordedByUserIds: t.completedByUserId != null ? [t.completedByUserId] : [], state: "needs_review" });
+    const scope = await actingScopeFor(ctx.user.id);
+    const completedAt = t.completedAt, evidenceRecordId = t.evidenceRecordId, docType = t.credentialDocType;
+    const docId = await db.transaction(async tx => {
+      // Claim first, conditionally: two verifiers holding the same read cannot both mint.
+      claimed(await tx.update(onboardingTasks).set({ verifiedByUserId: ctx.user.id, verifiedAt: new Date() }).where(and(eq(onboardingTasks.id, t.id), isNull(onboardingTasks.verifiedAt))));
+      const id = await writeCredential(tx, scope, { userId: p.userId, docType, title: t.title, issuedAt: completedAt, expiresAt: t.credentialValidDays ? new Date(completedAt.getTime() + t.credentialValidDays * 86_400_000) : null, evidenceRecordId, source: `onboarding ${p.planRef}/${t.taskCode}`, verifiedByUserId: ctx.user.id, recordedByUserId: t.completedByUserId ?? null, path: "workforce.taskVerify" });
+      await tx.update(onboardingTasks).set({ complianceDocumentId: id }).where(eq(onboardingTasks.id, t.id));
+      return id;
+    });
     const tasks = await db.select().from(onboardingTasks).where(eq(onboardingTasks.planId, p.id));
     const gaps = onboardingGaps(tasks, new Date());
     if (gaps.complete && p.status === "in_progress") await db.update(onboardingPlans).set({ status: "complete" }).where(eq(onboardingPlans.id, p.id));
@@ -172,12 +238,23 @@ export const workforceRouter = router({
     const t = (await db.select().from(trainingRecords).where(eq(trainingRecords.trainingRef, input.trainingRef)).limit(1))[0];
     if (!t) throw new TRPCError({ code: "NOT_FOUND", message: "Training record not found" });
     if (t.verificationStatus !== "unverified") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Already ${t.verificationStatus}` });
-    if (input.decision === "rejected") { await db.update(trainingRecords).set({ verificationStatus: "rejected", verifiedByUserId: ctx.user.id, verifiedAt: new Date() }).where(eq(trainingRecords.id, t.id)); return { trainingRef: t.trainingRef, verificationStatus: "rejected" as const, complianceDocumentId: null }; }
+    const unverified = and(eq(trainingRecords.id, t.id), eq(trainingRecords.verificationStatus, "unverified"));
+    if (input.decision === "rejected") { claimed(await db.update(trainingRecords).set({ verificationStatus: "rejected", verifiedByUserId: ctx.user.id, verifiedAt: new Date() }).where(unverified)); return { trainingRef: t.trainingRef, verificationStatus: "rejected" as const, complianceDocumentId: null }; }
+    // The credential this mints is verified at birth, so the one separation-of-duties rule applies here too:
+    // neither the person trained nor the person who recorded the training may verify it.
+    assertMayDecide({ verifierUserId: ctx.user.id, subjectUserId: t.userId, recordedByUserIds: [t.recordedByUserId], state: "needs_review" });
     const v = trainingVerification({ courseCode: t.courseCode, evidenceRecordId: t.evidenceRecordId, expiresAt: t.expiresAt, completedAt: t.completedAt, recordedByUserId: t.recordedByUserId, verifierUserId: ctx.user.id });
     if (!v.permitted) throw new TRPCError({ code: v.refusals.some(r => r.includes("may not verify")) ? "FORBIDDEN" : "PRECONDITION_FAILED", message: v.refusals.join("; ") });
-    let docId: number | null = null;
-    if (v.credential) docId = await writeCredential({ userId: t.userId, docType: v.credential.docType, title: t.title, issuedAt: t.completedAt, expiresAt: v.credential.expiresAt, evidenceRecordId: t.evidenceRecordId!, source: `training ${t.trainingRef}${t.certificateNumber ? ` #${t.certificateNumber}` : ""}`, verifiedByUserId: ctx.user.id });
-    await db.update(trainingRecords).set({ verificationStatus: "verified", verifiedByUserId: ctx.user.id, verifiedAt: new Date(), complianceDocumentId: docId }).where(eq(trainingRecords.id, t.id));
+    const scope = await actingScopeFor(ctx.user.id);
+    const credential = v.credential;
+    const docId = await db.transaction(async tx => {
+      // Claim first, conditionally: a concurrent reject or verify that landed first wins, and this mints nothing.
+      claimed(await tx.update(trainingRecords).set({ verificationStatus: "verified", verifiedByUserId: ctx.user.id, verifiedAt: new Date() }).where(unverified));
+      if (!credential) return null;
+      const id = await writeCredential(tx, scope, { userId: t.userId, docType: credential.docType, title: t.title, issuedAt: t.completedAt, expiresAt: credential.expiresAt, evidenceRecordId: t.evidenceRecordId!, source: `training ${t.trainingRef}${t.certificateNumber ? ` #${t.certificateNumber}` : ""}`, verifiedByUserId: ctx.user.id, recordedByUserId: t.recordedByUserId, path: "workforce.trainingVerify" });
+      await tx.update(trainingRecords).set({ complianceDocumentId: id }).where(eq(trainingRecords.id, t.id));
+      return id;
+    });
     return { trainingRef: t.trainingRef, verificationStatus: "verified" as const, complianceDocumentId: docId, expiresAt: v.credential?.expiresAt ?? null, note: v.refusals[0] ?? null };
   }),
 
@@ -245,12 +322,43 @@ export const workforceRouter = router({
     const db = await dbOrThrow();
     const o = (await db.select().from(offboardings).where(eq(offboardings.offboardingRef, input.offboardingRef)).limit(1))[0];
     if (!o) throw new TRPCError({ code: "NOT_FOUND", message: "Offboarding not found" });
-    const roles = await db.select().from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), isNull(userRoleAssignments.revokedAt)));
-    for (const r of roles) await revokeUserRole({ userId: o.userId, role: r.role, revokedByUserId: ctx.user.id, reason: `offboarding ${o.offboardingRef}` });
+    // B23.1 — offboarding ends employment at THIS company, not everywhere.
+    //
+    // This used to select every un-revoked grant the account held and revoke
+    // each one, so a driver who also wrenched for a different employer lost
+    // that job too the moment one of them processed an offboarding. The grants
+    // revoked are now only the ones this organization issued.
+    const acting = await resolveActingScope(db, ctx.user.id);
+    const roles = await db.select().from(userRoleAssignments).where(and(
+      eq(userRoleAssignments.userId, o.userId),
+      eq(userRoleAssignments.orgRef, acting.tenantId),
+      isNull(userRoleAssignments.revokedAt),
+    ));
+    for (const r of roles) await revokeUserRole({ userId: o.userId, role: r.role, organization: acting.tenantId, revokedByUserId: ctx.user.id, reason: `offboarding ${o.offboardingRef}` });
     const devices = await db.select().from(fieldDevices).where(and(eq(fieldDevices.userId, o.userId), isNull(fieldDevices.revokedAt)));
     for (const d of devices) await db.update(fieldDevices).set({ status: "revoked", revokedAt: new Date(), revokedByUserId: ctx.user.id, revocationReason: `offboarding ${o.offboardingRef}` }).where(eq(fieldDevices.id, d.id));
     await db.update(offboardings).set({ rolesRevokedAt: new Date(), devicesRevokedAt: new Date() }).where(eq(offboardings.id, o.id));
-    return { offboardingRef: o.offboardingRef, rolesRevoked: roles.length, devicesRevoked: devices.length };
+    return {
+      offboardingRef: o.offboardingRef,
+      rolesRevoked: roles.length,
+      devicesRevoked: devices.length,
+      // B23.1A — a door this company cannot shut, counted rather than ignored.
+      //
+      // Scoping the revoke to the acting organization was the fix for a
+      // dual-employed worker losing their other job. It also means a
+      // PLATFORM-WIDE grant (`scopeType='global'`, belonging to no
+      // organization) survives an offboarding untouched, and the person walks
+      // out still holding authority in every company in the deployment.
+      //
+      // It is not revoked here: one employer cannot unilaterally strip
+      // platform authority, and if it could, so could any other. 0170's
+      // backfill creates none of these and nothing in the codebase issues one
+      // any more, so the honest treatment is to report the number in the act
+      // that would otherwise have hidden it. Close is not blocked on it —
+      // there is no procedure that could clear it, and a door with no key is a
+      // dead end rather than a control.
+      platformWideGrantsUntouched: await platformWideGrantsHeldBy(db, o.userId),
+    };
   }),
 
   offboardingStatus: roleProcedure("workforce.offboardingStatus").input(z.object({ offboardingRef: z.string().min(1).max(64) })).query(async ({ ctx, input }) => {
@@ -263,13 +371,24 @@ export const workforceRouter = router({
     const o = (await db.select().from(offboardings).where(eq(offboardings.offboardingRef, input.offboardingRef)).limit(1))[0];
     if (!o) throw new TRPCError({ code: "NOT_FOUND", message: "Offboarding not found" });
     const [roles, devices, tools] = await Promise.all([
-      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), isNull(userRoleAssignments.revokedAt))),
+      // B23.1A — this organization's grants only. Offboarding revokes what
+      // THIS company issued, so counting a person's other employer's roles
+      // here would mean a dual-employed worker's offboarding could never
+      // close: it would forever report roles the revoke step cannot touch.
+      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), eq(userRoleAssignments.orgRef, (await actingScopeFor(ctx.user.id)).tenantId), isNull(userRoleAssignments.revokedAt))),
       db.select({ id: fieldDevices.id }).from(fieldDevices).where(and(eq(fieldDevices.userId, o.userId), isNull(fieldDevices.revokedAt))),
       db.select({ id: toolCheckouts.id, toolId: toolCheckouts.toolId }).from(toolCheckouts).where(and(eq(toolCheckouts.workerUserId, o.userId), isNull(toolCheckouts.returnedAt))),
     ]);
     const c = offboardingClose({ activeRoles: roles.length, activeDevices: devices.length, activeIdentities: 0, toolsOut: tools.length, finalPayProposed: !!o.finalPayProposedAt, lastDay: o.lastDay, now: new Date() });
     const toolRows = tools.length ? await db.select({ id: serializedTools.id, serial: serializedTools.serial }).from(serializedTools) : [];
-    return { offboardingRef: o.offboardingRef, status: o.status, canClose: c.permitted, open: c.open, toolsOut: tools.map(t => toolRows.find(x => x.id === t.toolId)?.serial ?? String(t.toolId)) };
+    return {
+      offboardingRef: o.offboardingRef, status: o.status, canClose: c.permitted, open: c.open,
+      toolsOut: tools.map(t => toolRows.find(x => x.id === t.toolId)?.serial ?? String(t.toolId)),
+      // B23.1A — see offboardingRevokeAccess. Reported beside `open` rather
+      // than inside it: `open` is what THIS offboarding can close, and this is
+      // the one thing it cannot.
+      platformWideGrants: await platformWideGrantsHeldBy(db, o.userId),
+    };
   }),
 
   offboardingClose: roleProcedure("workforce.offboardingClose").input(z.object({ offboardingRef: z.string().min(1).max(64), finalPayProposed: z.boolean().default(false) })).mutation(async ({ ctx, input }) => {
@@ -284,7 +403,11 @@ export const workforceRouter = router({
     if (o.status === "complete") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Already complete" });
     if (input.finalPayProposed && !o.finalPayProposedAt) await db.update(offboardings).set({ finalPayProposedAt: new Date() }).where(eq(offboardings.id, o.id));
     const [roles, devices, tools] = await Promise.all([
-      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), isNull(userRoleAssignments.revokedAt))),
+      // B23.1A — this organization's grants only. Offboarding revokes what
+      // THIS company issued, so counting a person's other employer's roles
+      // here would mean a dual-employed worker's offboarding could never
+      // close: it would forever report roles the revoke step cannot touch.
+      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), eq(userRoleAssignments.orgRef, (await actingScopeFor(ctx.user.id)).tenantId), isNull(userRoleAssignments.revokedAt))),
       db.select({ id: fieldDevices.id }).from(fieldDevices).where(and(eq(fieldDevices.userId, o.userId), isNull(fieldDevices.revokedAt))),
       db.select({ id: toolCheckouts.id }).from(toolCheckouts).where(and(eq(toolCheckouts.workerUserId, o.userId), isNull(toolCheckouts.returnedAt))),
     ]);

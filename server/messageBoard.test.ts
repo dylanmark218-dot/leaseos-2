@@ -106,7 +106,7 @@ describe("a client channel is separated, not filtered", () => {
   });
 });
 
-describe("a marketplace channel is open to its two organizations and nobody else (0193)", () => {
+describe("a marketplace channel is open to its two organizations and nobody else (0256)", () => {
   const conversation = channel({ type: "marketplace", channelRef: "CH-TENDER", ownerOrgRef: "ORG-CLIENT", counterpartyOrgRef: "ORG-BIDDER" });
   const staffOf = (orgRef: string | null | undefined): Viewer => ({ userId: 7, internal: true, clientRef: null, roles: ["dispatcher"], orgRef });
 
