@@ -92,7 +92,15 @@ assertions removed, all 4 per-path cases failed on the hold itself (`expected un
 
 ## Gate
 
-GATE_DETAIL
+`scripts/ci-gate.sh`, unmodified, from an empty database on Node 22.23.3 (`.nvmrc`):
+
+| Run | Commit | Result |
+|---|---|---|
+| First | `73ee8dc` | stage 6: 564 of 565 files. `productionDependencyBoundary` failed: "the worker graph is small" found `@trpc/server`, because `_core/enforcementCommit` now imported the lifecycle. Fixed in `5c0a994` (the injected `defects` writer above). |
+| Result | `5c0a994` | **`== PASS ==`**: 565 of 565 files, 8762 passed, 3 skipped. Fixture isolation, the production build, production-only boot, the external, tracking and machine gates, and the current-state document were all green. `defectPathsHold.db` 7/7, `productionPath` 1/1, `defectLifecycle.db` 11/11, `productionDependencyBoundary` 12/12. |
+
+No migration, no new procedure and no new permission, so the pins and the current-state counts are
+unchanged.
 
 ## Not in CP2a
 
