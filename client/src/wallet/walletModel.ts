@@ -135,3 +135,44 @@ export function groupCards(cards: readonly WalletCardData[]): { category: string
 export const verificationWords: Record<WalletCardData["verification"], string> = {
   verified: "Verified", awaiting_verification: "Awaiting verification", rejected: "Rejected", none: "Not on file",
 };
+
+/**
+ * The server's warning thresholds (server/_core/driverPortfolio.ts EXPIRY_WARNING_DAYS; a DOM test
+ * pins the two equal). Needed here only to re-tier a card on a saved copy as the clock moves.
+ */
+export const WARNING_DAYS = [90, 60, 30, 14, 7] as const;
+const DAY_MS = 86_400_000;
+
+export type CardAt = WalletCardData & {
+  /** The card's verification and requirement are as of the copy; its expiry is judged now. */
+  asOfCopy: boolean;
+};
+
+/**
+ * A card as of `now`. A live answer is the server's, read moments ago; a saved copy is not, so its
+ * day count and expiry are re-judged against the clock: a ticket past its `expiresAt` is expired,
+ * whatever it said when the copy was saved, and nothing on a saved or stale copy reads "Current"
+ * past that moment. Verification and whether it is required stay as the copy recorded them.
+ */
+export function cardAt(c: WalletCardData, now: Date, src: WalletSource): CardAt {
+  if (src.kind === "live" || !c.expiresAt) return { ...c, asOfCopy: src.kind !== "live" };
+  const exp = new Date(c.expiresAt).getTime();
+  const daysRemaining = Math.floor((exp - now.getTime()) / DAY_MS);
+  if (now.getTime() >= exp) {
+    return { ...c, daysRemaining, state: "expired", satisfied: false, warningTier: "expired", reason: `${c.label} expired ${shortDate(c.expiresAt)}`, action: c.action ?? "Upload the renewed certificate", asOfCopy: true };
+  }
+  let tier: WalletCardData["warningTier"] = null;
+  for (const t of WARNING_DAYS) if (daysRemaining <= t) tier = t;
+  return { ...c, daysRemaining, warningTier: c.satisfied ? tier : c.warningTier, asOfCopy: true };
+}
+
+/** The wallet with every card judged as of `now` (see cardAt). */
+export function walletAt(src: WalletSource, now: Date): MyWallet {
+  if (src.kind === "live") return src.wallet;
+  const days = (d: Date | string) => Math.floor((new Date(d).getTime() - now.getTime()) / DAY_MS);
+  return {
+    ...src.wallet,
+    cards: src.wallet.cards.map(c => cardAt(c, now, src)),
+    upcomingExpirations: src.wallet.upcomingExpirations.map(a => ({ ...a, daysRemaining: days(a.expiresAt) })),
+  };
+}

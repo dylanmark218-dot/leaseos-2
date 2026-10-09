@@ -3,8 +3,8 @@
  * with why it is no longer the one in force. The history needs a connection; offline, the card from
  * the saved wallet is shown and the history says it is not on this device.
  */
-import { ToneChip } from "./DriverWalletView";
-import { cardTone, shortDate, stateWords, verificationWords } from "./walletModel";
+import { cardChip, ToneChip } from "./DriverWalletView";
+import { cardTone, shortDate, verificationWords } from "./walletModel";
 import type { CredentialHistory, CredentialSummaryData, WalletCardData } from "./walletTypes";
 
 export type HistoryState =
@@ -19,6 +19,8 @@ export type CredentialDetailViewProps = {
   card: WalletCardData | null;
   /** True when the card came from the copy saved on this device. */
   cardIsCached: boolean;
+  /** True when that copy is past its validUntil: nothing on it reads "Current". */
+  stale: boolean;
   history: HistoryState;
   onBack: () => void;
 };
@@ -44,7 +46,7 @@ export function CredentialDetailView(p: CredentialDetailViewProps) {
         <section aria-labelledby="card-heading" className="rounded border border-slate-300 p-3 text-sm" data-testid="credential-card">
           <h2 id="card-heading" className="mb-2 flex flex-wrap items-center justify-between gap-2 font-semibold">
             <span>On your wallet</span>
-            <ToneChip tone={cardTone(p.card)}>{p.card.satisfied ? "Current" : stateWords(p.card.state)}</ToneChip>
+            <ToneChip tone={p.stale && p.card.satisfied ? "unknown" : cardTone(p.card)}>{cardChip(p.card, p.stale)}</ToneChip>
           </h2>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
             <dt className="text-slate-700">Requirement</dt><dd>{p.card.required === "mandatory" ? "Required by your company" : p.card.required === "informational" ? "Recommended by your company" : "Not required; held"}</dd>

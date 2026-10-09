@@ -103,13 +103,14 @@ function Queue(p: CredentialReviewViewProps) {
 function DecisionForm({ item, deciding, onDecide, onOpenOperator }: { item: QueueItem; deciding: boolean; onDecide: (d: Decision) => void; onOpenOperator: (id: number) => void }) {
   const [note, setNote] = useState("");
   const [expiry, setExpiry] = useState(item.expiresAt ? shortDate(item.expiresAt) : "");
-  const decide = (outcome: Decision["outcome"]) => (e: FormEvent) => {
-    e.preventDefault();
+  // Both decisions are explicit clicks: Enter in a field submits nothing, so a corrected date can
+  // never verify a credential the reviewer meant to reject.
+  const decide = (outcome: Decision["outcome"]) => () => {
     const corrected = expiry && expiry !== (item.expiresAt ? shortDate(item.expiresAt) : "") ? new Date(`${expiry}T00:00:00Z`) : null;
     onDecide({ credentialId: item.credentialId, outcome, note: note.trim() || null, expiresAt: corrected });
   };
   return (
-    <form className="space-y-2 rounded border border-slate-300 p-3 text-sm" aria-label={`Decide ${item.title}`} onSubmit={decide("verified")}>
+    <form className="space-y-2 rounded border border-slate-300 p-3 text-sm" aria-label={`Decide ${item.title}`} onSubmit={(e: FormEvent) => e.preventDefault()}>
       <h2 className="font-semibold">{item.title}</h2>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1">
         <dt className="text-slate-700">Driver</dt><dd><button type="button" className="underline" onClick={() => onOpenOperator(item.operatorId)}>{item.operatorName}</button></dd>
@@ -124,7 +125,7 @@ function DecisionForm({ item, deciding, onDecide, onOpenOperator }: { item: Queu
         <textarea value={note} onChange={e => setNote(e.target.value)} maxLength={300} rows={2} className="mt-1 block w-full rounded border border-slate-400 px-2 py-1" />
       </label>
       <div className="flex gap-2">
-        <button type="submit" disabled={deciding} className="rounded border border-emerald-800 bg-emerald-800 px-3 py-1 text-white disabled:opacity-60">Verify</button>
+        <button type="button" disabled={deciding} onClick={decide("verified")} className="rounded border border-emerald-800 bg-emerald-800 px-3 py-1 text-white disabled:opacity-60">Verify</button>
         <button type="button" disabled={deciding} onClick={decide("rejected")} className="rounded border border-red-800 px-3 py-1 text-red-900 disabled:opacity-60">Reject</button>
       </div>
     </form>

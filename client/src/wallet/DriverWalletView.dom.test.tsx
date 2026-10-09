@@ -40,6 +40,16 @@ describe("the status and what it does not mean", () => {
     expect(screen.getByTestId("stale-note")).toBeInTheDocument();
   });
 
+  it("on a stale copy, no card reads 'Current', and a ticket past its expiry reads expired", () => {
+    const w = wallet();
+    render(<DriverWalletView {...props({ state: { kind: "loaded", source: { kind: "cached", wallet: w, savedAt: AT, reason: "offline" } }, now: new Date(AT.getTime() + 13 * 86_400_000), online: false })} />);
+    expect(status()).toHaveAttribute("data-status", "STALE");
+    const tickets = screen.getByRole("list", { name: "Safety tickets" });
+    expect(within(tickets).getByRole("button", { name: /^First Aid/ })).toHaveTextContent("expired");
+    expect(within(tickets).getByRole("button", { name: /^H2S Alive/ })).toHaveTextContent("Current when saved");
+    expect(screen.queryByText("Current")).toBeNull();
+  });
+
   it("NOT READY stays NOT READY however much time passes", () => {
     render(<DriverWalletView {...props({ state: { kind: "loaded", source: { kind: "cached", wallet: notReady(), savedAt: AT, reason: "offline" } }, now: new Date(AT.getTime() + 30 * 86_400_000), online: false })} />);
     expect(status()).toHaveAttribute("data-status", "NOT READY");
@@ -96,15 +106,21 @@ describe("warnings and credentials", () => {
 
 describe("one credential", () => {
   it("shows the card and every copy on record with why it is not in force", () => {
-    render(<CredentialDetailView code="h2s_alive" card={card()} cardIsCached={false} history={{ kind: "loaded", data: history() }} onBack={() => {}} />);
+    render(<CredentialDetailView code="h2s_alive" card={card()} cardIsCached={false} stale={false} history={{ kind: "loaded", data: history() }} onBack={() => {}} />);
     expect(screen.getByRole("heading", { level: 1, name: "H2S Alive" })).toBeInTheDocument();
     const copies = within(screen.getByRole("list", { name: "Copies on record" })).getAllByRole("listitem");
     expect(copies[0]).toHaveTextContent("In force");
     expect(copies[1]).toHaveTextContent("Replaced by a newer verified copy");
   });
 
+  it("on a stale copy, a card that was current says so, not 'Current'", () => {
+    render(<CredentialDetailView code="h2s_alive" card={card()} cardIsCached stale history={{ kind: "offline" }} onBack={() => {}} />);
+    expect(screen.getByTestId("credential-card")).toHaveTextContent("Current when saved");
+    expect(screen.getByTestId("credential-card")).not.toHaveTextContent(/\bCurrent$/);
+  });
+
   it("offline, shows the saved card and says the full record is not on this device", () => {
-    render(<CredentialDetailView code="h2s_alive" card={card({ identifier: "••••4411" })} cardIsCached history={{ kind: "offline" }} onBack={() => {}} />);
+    render(<CredentialDetailView code="h2s_alive" card={card({ identifier: "••••4411" })} cardIsCached stale={false} history={{ kind: "offline" }} onBack={() => {}} />);
     expect(screen.getByTestId("credential-card")).toHaveTextContent("From the copy saved on this device");
     expect(screen.getByTestId("history-offline")).toBeInTheDocument();
   });

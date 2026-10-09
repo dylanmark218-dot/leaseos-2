@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from "react";
 import {
-  appliesTo, cardTone, freshnessLine, groupCards, presentStatus, shortDate, sourceLine, stateWords, statusNow, verificationWords, warnings,
+  appliesTo, cardTone, freshnessLine, groupCards, presentStatus, shortDate, sourceLine, stateWords, statusNow, verificationWords, walletAt, warnings,
   type WalletSource,
 } from "./walletModel";
 import type { WalletCardData } from "./walletTypes";
@@ -71,7 +71,8 @@ function Body(p: DriverWalletViewProps) {
 }
 
 function Loaded({ source, now, onOpenCredential }: { source: WalletSource; now: Date; onOpenCredential: (code: string) => void }) {
-  const w = source.wallet;
+  // A saved copy's cards are re-judged against the clock: a ticket past its expiry is expired now.
+  const w = walletAt(source, now);
   const status = statusNow(source, now);
   const st = presentStatus(status, w.cache.validUntil);
   const ws = warnings(w);
@@ -121,7 +122,7 @@ function Loaded({ source, now, onOpenCredential }: { source: WalletSource; now: 
           <div key={g.category}>
             <h3 className="mb-1 text-sm font-semibold text-slate-800">{g.label}</h3>
             <ul className="space-y-2" aria-label={g.label}>
-              {g.cards.map(c => <li key={`${c.kind}:${c.code}`}><CardRow card={c} onOpen={onOpenCredential} /></li>)}
+              {g.cards.map(c => <li key={`${c.kind}:${c.code}`}><CardRow card={c} stale={stale} onOpen={onOpenCredential} /></li>)}
             </ul>
           </div>
         ))}
@@ -145,13 +146,20 @@ function Loaded({ source, now, onOpenCredential }: { source: WalletSource; now: 
   );
 }
 
-function CardRow({ card: c, onOpen }: { card: WalletCardData; onOpen: (code: string) => void }) {
-  const tone = cardTone(c);
+/** What a card's chip says. On a stale copy nothing reads "Current": it was current when saved. */
+export const cardChip = (c: WalletCardData, stale: boolean) =>
+  !c.satisfied ? stateWords(c.state)
+  : stale ? "Current when saved"
+  : c.warningTier != null ? `Expires in ${c.daysRemaining} days`
+  : "Current";
+
+function CardRow({ card: c, stale, onOpen }: { card: WalletCardData; stale: boolean; onOpen: (code: string) => void }) {
+  const tone = stale && c.satisfied ? "unknown" : cardTone(c);
   const body = (
     <>
       <span className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{c.label}</span>
-        <ToneChip tone={tone}>{c.satisfied ? (c.warningTier != null ? `Expires in ${c.daysRemaining} days` : "Current") : stateWords(c.state)}</ToneChip>
+        <ToneChip tone={tone}>{cardChip(c, stale)}</ToneChip>
       </span>
       <span className="mt-1 block text-xs text-slate-700">
         {c.required === "mandatory" ? "Required by your company" : c.required === "informational" ? "Recommended by your company" : "Held"}

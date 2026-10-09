@@ -41,6 +41,25 @@ The flow is: wallet → readiness state → credentials → expiry/action warnin
 
 `client/src/dispatch/OperatorQualification.tsx` sits next to the existing readiness panel. It takes the subject from `dispatch.listRoles` (the first filled slot, the same rule the readiness panel uses) and asks `driverPortfolio.operatorReadiness`. That is `composeReadiness()`'s verdict, summarized: ticks, crosses and operator findings. The panel is restricted: no certificate numbers, documents or history. It is never served from cache; a failed check is shown as a failure. There is no second `canDispatch`.
 
+## Fixed from the independent review
+
+| # | Finding | Fix |
+|---|---|---|
+| H1 | An offline launch hit the sign-in gate (the `auth.me` read waits for a network), so the saved wallet was reachable only if the tab had stayed open | `/wallet` renders inside the signed-in layout only when online. Offline it opens on its own, using the copy of whoever last read a wallet on this device (`wallet.lastIdentity`). |
+| H2 | react-query keeps old data after a failed re-read. After an organization switch, or a refetch that failed, the old answer showed as "Read from LeaseOS" | Live means read during this visit and not failed (`dataUpdatedAt ≥ mount`, `!isError`). Anything else is the labelled saved copy, or nothing. |
+| M1 | A server refusal (no operator here, membership ended) still showed the saved copy as "could not be reached" | FORBIDDEN, UNAUTHORIZED and NOT_FOUND are checked first, show no wallet, and clear the saved copy. |
+| M2 | The saved copy was keyed by user only, so one driver in two organizations could see the other organization's baseline offline | The key and the saved record carry both user and organization (from `session.context`), and both are compared on read. |
+| M3 | On a saved or stale copy, cards kept the server's "Current" and day counts as the clock moved | `cardAt` / `walletAt` re-judge expiry and tier against now on a saved copy: past `expiresAt` reads as expired. A stale copy says "Current when saved", never "Current". Tiers are pinned to the server's `EXPIRY_WARNING_DAYS`. |
+| M4 | Enter in the expiry field submitted the form as Verify | Both decisions are explicit buttons; submitting the form does nothing. |
+| M5 | A portfolio re-read (reconnect or remount) wrote extra `portfolio_viewed` rows and shifted the audit page boundary | The portfolio is read once per visit (no refetch on focus or reconnect). Older audit pages reset whenever the first page is re-read. |
+| L1, L2, L6 | Status judged on a clock up to 60 s old; a slow load could overwrite a fresh save; the panel's verdict looked like a driver-only verdict | Status is judged at render; a save made this visit wins over an in-flight load; the panel says "Job verdict" and that it covers unit, trailer and route. |
+
+Reported, not changed (outside a UI-only PR):
+- **L5 (server, already on main).** `requirementUpdate`'s `bindingInput.partial()` keeps `.default("mandatory")`, so an update that omits `enforcement` resets it to mandatory. This UI always sends it.
+- **L4.** A corrected expiry is sent as UTC midnight of the chosen day. Clearing the date can't remove an expiry; the upload's date stays.
+- **L3.** Switching users without a page reload is not reachable today, because sign-in is a full redirect.
+- **L7.** The tablist has no arrow-key movement.
+
 ## Not in this checkpoint
 
 - Credential upload. It must go through Quick Capture / the outbox (`spineItem3Structure`), which is the receipt-capture work's lane.

@@ -33,6 +33,17 @@ describe("the verification queue", () => {
     expect(onDecide).toHaveBeenCalledWith({ credentialId: 50_421, outcome: "rejected", note: null, expiresAt: null });
   });
 
+  it("Enter in a field submits nothing: only the Verify or Reject button decides", () => {
+    const onDecide = vi.fn();
+    render(<CredentialReviewView {...reviewProps({ onDecide })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Sam Ortiz — WHMIS/ }));
+    const form = screen.getByRole("form", { name: "Decide WHMIS" });
+    fireEvent.change(within(form).getByLabelText("Expiry on the certificate"), { target: { value: "2029-01-31" } });
+    fireEvent.submit(form);
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(within(form).getAllByRole("button").every(b => b.getAttribute("type") === "button")).toBe(true);
+  });
+
   it("shows the server's refusal in its words", () => {
     render(<CredentialReviewView {...reviewProps({ notice: { tone: "error", text: "The person who recorded or submitted the credential may not verify it" } })} />);
     expect(screen.getByRole("alert")).toHaveTextContent("may not verify it");

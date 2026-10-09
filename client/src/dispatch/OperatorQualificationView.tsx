@@ -45,14 +45,15 @@ function Body({ state }: { state: QualificationPanelState }) {
   switch (state.kind) {
     case "no_subject": return <p className="text-slate-700">No driver is assigned to this job yet.</p>;
     case "loading": return <p role="status" className="text-slate-700">Checking the driver against this job…</p>;
-    case "unauthorized": return <p role="status" className="text-slate-700">Your login does not hold dispatch read access; the server refused the check.</p>;
+    case "unauthorized": return <p role="status" className="text-slate-700">Your login does not hold the permission for this check; the server refused it.</p>;
     case "failed": return <p role="alert" className="rounded border border-red-700 bg-red-50 p-2 text-red-900">The check could not be made: {state.message}. A check that failed is not a driver who is clear.</p>;
     case "loaded": {
       const d = state.data;
       const v = verdictOf(d.verdict);
       return (
         <>
-          <p className={`rounded border p-2 font-medium ${v.box}`} data-testid="qualification-verdict" data-verdict={d.verdict}><span aria-hidden="true" className="mr-1">{v.mark}</span>{v.label}</p>
+          <p className={`rounded border p-2 font-medium ${v.box}`} data-testid="qualification-verdict" data-verdict={d.verdict}><span aria-hidden="true" className="mr-1">{v.mark}</span>Job verdict: {v.label}</p>
+          <p className="text-xs text-slate-700">The verdict is dispatch readiness's for the whole job — the unit, trailer and route as well as the driver. The lines below are the driver's part.</p>
           {d.explanation && <p className="text-xs text-slate-700">{d.explanation}</p>}
           <ul className="space-y-1" aria-label="Driver requirements for this job">
             <li className="flex justify-between gap-2"><span>Licence class</span><span>{d.licence.ok ? "✓ OK" : `× ${d.licence.reason ?? "Not satisfied"}`}</span></li>

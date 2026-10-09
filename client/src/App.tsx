@@ -40,7 +40,7 @@ import TransmitCheck from "./pages/TransmitCheck";
 import CommunicationsPackageStatus from "./pages/CommunicationsPackageStatus";
 import RoutePreview from "./pages/RoutePreview";
 import AssistantAsk from "./pages/AssistantAsk";
-import DriverWallet from "./wallet/DriverWallet";
+import { WalletPage } from "./wallet/DriverWallet";
 import CredentialReview from "./wallet/admin/CredentialReview";
 import EmployeePortfolio from "./wallet/admin/EmployeePortfolio";
 import AssistantCalibration from "./pages/AssistantCalibration";
@@ -164,8 +164,9 @@ function Router() {
       <Route path="/trip-operations" component={() => <Redirect to="/showcase/trips" />} />
       <Route path="/training-academy" component={() => <DashboardRoute><TrainingAcademy /></DashboardRoute>} />
       {/* Driver Portfolio — the driver's own credential wallet, against driverPortfolio.my* only */}
-      <Route path="/wallet" component={() => <DashboardRoute><DriverWallet /></DashboardRoute>} />
-      <Route path="/wallet/credentials/:code">{(p: { code: string }) => <DashboardRoute><DriverWallet code={decodeURIComponent(p.code)} /></DashboardRoute>}</Route>
+      {/* Online inside the signed-in layout; offline on its own, so a cab with no signal still opens the saved copy. */}
+      <Route path="/wallet" component={() => <WalletPage />} />
+      <Route path="/wallet/credentials/:code">{(p: { code: string }) => <WalletPage code={decodeURIComponent(p.code)} />}</Route>
       {/* Driver Portfolio — Safety / HR / management review; the server's FORBIDDEN is the only gate */}
       <Route path="/credentials" component={() => <DashboardRoute><CredentialReview /></DashboardRoute>} />
       <Route path="/credentials/operators/:operatorId">{(p: { operatorId: string }) => <DashboardRoute><EmployeePortfolio operatorId={Number(p.operatorId)} /></DashboardRoute>}</Route>
