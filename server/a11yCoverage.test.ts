@@ -52,6 +52,7 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/wallet/admin/EmployeePortfolio.tsx": "one driver's portfolio container: a live tRPC caller for portfolio and the paged audit trail; EmployeePortfolioView is the surface",
   "client/src/dispatch/OperatorQualification.tsx": "the qualification panel's container: a live tRPC caller that resolves the job's assigned slot and asks operatorReadiness, never from cache; OperatorQualificationView is the surface",
   "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
+  "client/src/devtools/DevDirectory.tsx": "the Developer Directory's container (development builds only): fetches the two /__dev/api reports and holds the search and selection; DevDirectoryView is the surface, in three states",
   "client/src/pages/SourceProfiles.tsx": "the source-profile container: a live tRPC caller over sourceProfile.* and the customer, location and facility lists, which hands document capture to Quick Capture; SourceProfilesView is the surface, run through the axe rules in five states",
 };
 

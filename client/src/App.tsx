@@ -1,6 +1,6 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import NotFound from "@/pages/NotFound";
 import { Redirect, Route, Switch } from "wouter";
 import { PortalShell } from "./portal/PortalShell";
@@ -51,6 +51,10 @@ import DispatchJobDetail from "./dispatch/DispatchJobDetail";
 import { TrackingPage } from "./tracking/TrackingPage";
 import { ClientPortal } from "./portal/client/ClientPortal";
 import FileManager from "./records/FileManager";
+
+// The Developer Directory (`/dev`). Behind import.meta.env.DEV twice — here and at the route — so a
+// production build has neither the route nor the chunk; scripts/check-dev-exclusion.mjs checks the output.
+const DevDirectory = import.meta.env.DEV ? lazy(() => import("./devtools/DevDirectory")) : null;
 
 function DashboardRoute({ children }: { children: ReactNode }) {
   return <DashboardLayout>{children}</DashboardLayout>;
@@ -170,6 +174,9 @@ function Router() {
       {/* Driver Portfolio — Safety / HR / management review; the server's FORBIDDEN is the only gate */}
       <Route path="/credentials" component={() => <DashboardRoute><CredentialReview /></DashboardRoute>} />
       <Route path="/credentials/operators/:operatorId">{(p: { operatorId: string }) => <DashboardRoute><EmployeePortfolio operatorId={Number(p.operatorId)} /></DashboardRoute>}</Route>
+      {import.meta.env.DEV && DevDirectory && (
+        <Route path="/dev" component={() => <Suspense fallback={null}><DevDirectory /></Suspense>} />
+      )}
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
     </Switch>
