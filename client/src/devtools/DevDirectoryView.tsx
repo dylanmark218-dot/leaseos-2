@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { DirectoryReport, DirectoryRoute } from "../../../server/_core/devDirectory";
 import type { EnvVariable } from "../../../server/_core/devDirectory/envPresence";
+import type { CoverageReport } from "../../../server/_core/devDirectory/coverage";
+import { BackendCoverageView } from "./BackendCoverageView";
 
 export type EnvReport = { variables: EnvVariable[]; note: string };
 
@@ -27,6 +29,9 @@ export type DevDirectoryViewProps = {
   selectedKey: string | null;
   onSelect: (key: string | null) => void;
   onReload: () => void;
+  /** Backend coverage (`/__dev/api/coverage`); optional so a caller without it renders the rest. */
+  coverage?: CoverageReport | null;
+  coverageError?: string | null;
 };
 
 /** A path a browser can open as written: no `:param`, no `*` wildcard, no optional segment. */
@@ -229,6 +234,8 @@ export function DevDirectoryView(p: DevDirectoryViewProps) {
           </section>
         </>
       )}
+
+      <BackendCoverageView coverage={p.coverage ?? null} error={p.coverageError ?? null} />
 
       <section aria-label="Configuration" className="space-y-2">
         <h2 className="text-lg font-semibold">Configuration</h2>

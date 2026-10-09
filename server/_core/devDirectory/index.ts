@@ -4,6 +4,7 @@
  *   GET /__dev/api/routes   every route in App.tsx, what it mounts, the server calls found in its
  *                           import graph and how the server guards each, related test files
  *   GET /__dev/api/env      every configuration name the code reads, and whether it is set
+ *   GET /__dev/api/coverage how many of each router's procedures a real screen calls (./coverage.ts)
  *
  * Both are loopback-only (`./loopbackGuard.ts`) and read-only. The page that renders them is
  * `client/src/devtools/DevDirectory.tsx`, mounted at `/dev` in development builds only.
@@ -17,6 +18,7 @@ import path from "node:path";
 import type { Express } from "express";
 import { annotationFor, NOT_IMPLEMENTED, MODULES, UNANNOTATED, type Module } from "./annotations";
 import { collectCalls, type ClientCall } from "./clientCalls";
+import { buildCoverage, callsAnywhere, type CoverageReport } from "./coverage";
 import { envPresence } from "./envPresence";
 import { loopbackOnly } from "./loopbackGuard";
 import { accessFor, mountedProcedures, type Access } from "./procedureAccess";
@@ -155,12 +157,27 @@ export function buildDirectory(root: string, routerPaths: ReadonlySet<string>, e
   };
 }
 
+/** The backend coverage report for this checkout, measured from the same route analysis as the directory. */
+export function coverageFor(root: string, routerPaths: string[]): CoverageReport {
+  const dir = buildDirectory(root, new Set(routerPaths), {});
+  return buildCoverage(routerPaths, dir.routes.map(r => ({ showcase: r.preview.label === "showcase", calls: r.calls.map(c => c.path) })), callsAnywhere(root));
+}
+
 export function registerDevDirectory(app: Express, root: string = process.cwd()): void {
   app.get(`${DEV_API_PREFIX}/routes`, loopbackOnly, async (_req, res) => {
     try {
       const { appRouter } = await import("../../routers");
       const paths = new Set(Object.keys((appRouter as unknown as { _def: { procedures: Record<string, unknown> } })._def.procedures));
       res.json(buildDirectory(root, paths, process.env));
+    } catch (e) {
+      res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  app.get(`${DEV_API_PREFIX}/coverage`, loopbackOnly, async (_req, res) => {
+    try {
+      const { appRouter } = await import("../../routers");
+      const paths = Object.keys((appRouter as unknown as { _def: { procedures: Record<string, unknown> } })._def.procedures);
+      res.json(coverageFor(root, paths));
     } catch (e) {
       res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
     }

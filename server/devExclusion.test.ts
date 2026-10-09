@@ -31,13 +31,13 @@ function* sources(dir: string): Generator<string> {
 }
 
 describe("1 — source", () => {
-  it("only the development entrypoint and the two terminal scripts import the server modules", () => {
+  it("only the development entrypoint and the terminal scripts import the server modules", () => {
     const importers = [...sources("server"), ...sources("scripts"), ...sources("client/src")]
       .filter(f => !f.startsWith(path.join("server", "_core", "devDirectory")))
       .filter(f => /from\s+["'][^"']*_core\/devDirectory|from\s+["']\.\/devDirectory/.test(readFileSync(f, "utf8")))
       .filter(f => !/import type/.test(readFileSync(f, "utf8").match(/.*_core\/devDirectory.*|.*\.\/devDirectory.*/)?.[0] ?? ""))
       .sort();
-    expect(importers).toEqual(["scripts/dev-routes.ts", "scripts/env-example.ts", "server/_core/dev.ts"]);
+    expect(importers).toEqual(["scripts/dev-coverage.ts", "scripts/dev-routes.ts", "scripts/env-example.ts", "server/_core/dev.ts"]);
   });
 
   it("the client reaches the page only through the DEV-guarded lazy import, and imports server code by type only", () => {
