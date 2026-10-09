@@ -498,7 +498,36 @@ export async function submitSessionInTx(tx: Tx, actor: SubmitActor, scope: Submi
         if (id == null) continue;
         const e = (await tx.select({ id: evidenceRecords.id, jobId: evidenceRecords.jobId, capturedBy: evidenceRecords.capturedBy, sealState: evidenceRecords.sealState }).from(evidenceRecords).where(eq(evidenceRecords.id, id)).limit(1))[0];
         if (!e) return reject("MARK_NOT_SEALED", `Evidence record ${id} for field ${m.fieldKey} does not exist.`);
-        if (e.jobId != null && !sameOrg(await evidenceOrg(tx, e), rev.orgRef)) return reject("MARK_NOT_SEALED", `Evidence record ${id} is not this organization's.`);
+        /*
+         * A1 — checked for every record, not only the ones that carry a job.
+         *
+         * This read `e.jobId != null && !sameOrg(...)`, so evidence with a NULL
+         * `jobId` was never checked at all — and that is the ordinary shape of a
+         * drawn signature's stroke record, not a rare corner. `evidenceOrg` right
+         * above already resolves that case through `capturedBy`, and the sibling
+         * check at line 235 calls it unconditionally; the short-circuit was a bug
+         * rather than an exemption, which is why the comment above this loop
+         * claimed an ownership it had not established.
+         *
+         * What it bought: declare a hash against another company's sealed
+         * job-less record and MARK_HASH_MISMATCH versus acceptance tells you
+         * whether you guessed their content hash. Proved by running it — with the
+         * right hash the submission returned OK and linked their record into this
+         * organization's signed document; with a wrong one it returned CONFLICT.
+         *
+         * `sameOrg(null, null)` is true, so the historical single tenant is
+         * untouched: evidence with no resolvable organization is still usable on a
+         * revision that carries no orgRef, and only there.
+         *
+         * It answers with the refusal a record that DOES NOT EXIST gets, word for
+         * word. The two were already distinguishable by message — "is not this
+         * organization's" against "does not exist" — under the same refusal code,
+         * so walking the id space told a caller which ids are real and someone
+         * else's. A mutation that merely reworded this refusal survived the first
+         * version of the test, which is what exposed it. Same rule as F6: outside
+         * the caller's scope is answered exactly as absent.
+         */
+        if (!sameOrg(await evidenceOrg(tx, e), rev.orgRef)) return reject("MARK_NOT_SEALED", `Evidence record ${id} for field ${m.fieldKey} does not exist.`);
         const seal = (await tx.select({ contentHash: evidenceSeals.contentHash }).from(evidenceSeals).where(eq(evidenceSeals.evidenceRecordId, id)).orderBy(desc(evidenceSeals.version)).limit(1))[0];
         if (col === "strokeEvidenceRecordId" || want) {
           if (!seal || e.sealState === "draft") return reject("MARK_NOT_SEALED", `Evidence record ${id} for field ${m.fieldKey} is not sealed.`);
