@@ -308,6 +308,73 @@ describe("a caller's destination policy narrows the guard and cannot widen it", 
   });
 });
 
+describe("a crawler's GET: its own identity and a conditional request, nothing else", () => {
+  it("sends the caller's user-agent and conditional headers in place of the guard's, and nothing more", async () => {
+    const w = web({ [LAYER]: {} });
+    await guardedGet(LAYER, { resolve: dns({ "gis.example.ca": [PUBLIC] }).resolve, transport: w.transport },
+      { ...LIMITS, requestHeaders: { "user-agent": "LeaseOS-Knowledge/1 (+https://leaseos.example/crawler)", "if-none-match": "\"v7\"", "if-modified-since": "Wed, 01 Oct 2026 00:00:00 GMT" } });
+    expect(w.sent[0]!.headers).toEqual({
+      accept: "application/json", "accept-encoding": "identity", "user-agent": "LeaseOS-Knowledge/1 (+https://leaseos.example/crawler)",
+      "if-none-match": "\"v7\"", "if-modified-since": "Wed, 01 Oct 2026 00:00:00 GMT",
+    });
+  });
+
+  it.each(["authorization", "cookie", "host", "proxy-authorization", "x-forwarded-for", "accept-encoding", "connection"])(
+    "refuses a %s header before any lookup", async name => {
+      const d = dns({ "gis.example.ca": [PUBLIC] });
+      const w = web({ [LAYER]: {} });
+      const e = await refusal(guardedGet(LAYER, { resolve: d.resolve, transport: w.transport }, { ...LIMITS, requestHeaders: { [name]: "x" } as never }));
+      expect(e).toMatchObject({ code: "transport", destination: false });
+      expect(e.message).toContain("not one a caller may set");
+      expect(d.asked).toEqual([]);
+      expect(w.sent).toEqual([]);
+    });
+
+  it.each([["a line feed", "a\nInjected: 1"], ["a carriage return", "a\rb"], ["a NUL", "a\0b"], ["nothing", ""], ["600 characters", "x".repeat(600)]])(
+    "refuses a header value carrying %s", async (_label, value) => {
+      const w = web({ [LAYER]: {} });
+      const e = await refusal(guardedGet(LAYER, { resolve: dns({ "gis.example.ca": [PUBLIC] }).resolve, transport: w.transport }, { ...LIMITS, requestHeaders: { "user-agent": value } }));
+      expect(e.code).toBe("transport");
+      expect(w.sent).toEqual([]);
+    });
+
+  it("hands back ETag and Last-Modified, on a 2xx and on a 304", async () => {
+    const d = dns({ "gis.example.ca": [PUBLIC] });
+    const ok = await guardedGet(LAYER, { resolve: d.resolve, transport: web({ [LAYER]: { headers: { "content-type": "application/json", etag: "\"v8\"", "last-modified": "Thu, 02 Oct 2026 00:00:00 GMT" } } }).transport }, LIMITS);
+    expect(ok).toMatchObject({ ok: true, etag: "\"v8\"", lastModified: "Thu, 02 Oct 2026 00:00:00 GMT", location: null });
+    const unchanged = web({ [LAYER]: { status: 304, headers: { etag: "\"v8\"" }, body: stalled() } });
+    const nm = await guardedGet(LAYER, { resolve: d.resolve, transport: unchanged.transport }, { ...LIMITS, requestHeaders: { "if-none-match": "\"v8\"" } });
+    expect(nm).toMatchObject({ ok: false, status: 304, etag: "\"v8\"" });
+    expect(nm.bytes).toHaveLength(0);
+  });
+});
+
+describe("redirects: report, never follow", () => {
+  it("returns a redirect with its Location, unfollowed, its target neither checked nor looked up", async () => {
+    const d = dns({ "gis.example.ca": [PUBLIC] });
+    const w = web({ [LAYER]: { status: 302, headers: { location: "https://169.254.169.254/latest/meta-data/" } } });
+    const res = await guardedGet(LAYER, { resolve: d.resolve, transport: w.transport }, { ...LIMITS, maxRedirects: 0, redirects: "report" });
+    expect(res).toMatchObject({ ok: false, status: 302, location: "https://169.254.169.254/latest/meta-data/", hops: [LAYER] });
+    expect(d.asked).toEqual(["gis.example.ca"]);
+    expect(w.sent.map(s => s.url)).toEqual([LAYER]);
+    expect(w.closed()).toBe(1);
+  });
+
+  it("still applies every rule to the URL it does request: a private answer and the destination policy refuse as before", async () => {
+    const priv = await refusal(guardedGet(LAYER, { resolve: dns({ "gis.example.ca": ["10.0.0.7"] }).resolve, transport: web({}).transport }, { ...LIMITS, redirects: "report" }));
+    expect(priv.code).toBe("blocked_address");
+    const policy = await refusal(guardedGet(LAYER, { resolve: dns({ "gis.example.ca": [PUBLIC] }).resolve, transport: web({}).transport }, { ...LIMITS, redirects: "report", destinationPolicy: () => "not this one" }));
+    expect(policy.code).toBe("unapproved_destination");
+  });
+
+  it("follows, checked hop by hop, when not asked to report — the default is unchanged", async () => {
+    const moved = "https://gis.example.ca/v2?f=pjson";
+    const w = web({ [LAYER]: { status: 301, headers: { location: moved } }, [moved]: {} });
+    const res = await guardedGet(LAYER, { resolve: dns({ "gis.example.ca": [PUBLIC] }).resolve, transport: w.transport }, LIMITS);
+    expect(res).toMatchObject({ ok: true, url: moved, location: null });
+  });
+});
+
 describe("limits above the guard's ceiling are refused before any request", () => {
   it.each([
     ["timeoutMs", { timeoutMs: EGRESS_CEILINGS.timeoutMs + 1 }],
