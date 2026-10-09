@@ -113,13 +113,19 @@ d("a trip may not name a unit the caller's organization cannot see", () => {
   it("does not let authorization stand in for ownership: every role that may create a trip is refused across the boundary", async () => {
     const A = await org(), B = await org();
     const unitA = await unit(A);
-    // Every role holding trip.write, and a caller holding all of them at once, in organization B.
-    for (const roles of [["driver"], ["dispatcher"], ["office"], ["management"], ["driver", "dispatcher", "office", "management"]]) {
+    // Every role that may create a trip (trip.write_any — D7: a driver may not), and a caller
+    // holding all of them with driver besides, in organization B.
+    for (const roles of [["dispatcher"], ["office"], ["management"], ["driver", "dispatcher", "office", "management"]]) {
       const who = await person(B, roles);
       const t = newTrip(unitA);
       expect((await refusal(caller(who).fieldRoute.trips.create(t), unitA)).code, roles.join("+")).toBe("NOT_FOUND");
       expect(await tripRows(t.tripNumber)).toEqual([]);
     }
+    // A driver alone may not create a trip at all, in any organization — refused before the unit is looked at.
+    const driver = await person(B, ["driver"]);
+    const t = newTrip(unitA);
+    expect((await refusal(caller(driver).fieldRoute.trips.create(t), unitA)).code).toBe("FORBIDDEN");
+    expect(await tripRows(t.tripNumber)).toEqual([]);
     expect(await tripsOnUnit(unitA)).toBe(0);
   }, 60_000);
 

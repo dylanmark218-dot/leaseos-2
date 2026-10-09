@@ -129,7 +129,10 @@ d("typed Assistant commit service", () => {
                  ?, ?, 'confirmed readback', 1, 'awaiting_readback')`,
         [proposalId, `TRIP-${tripId} unload stop`, stopId, tripId, driver]
       );
-      await insertFields(proposalId, [["waitMinutes", "Wait", 8], ["quantity", "Quantity", 8000], ["measurementMethod", "Measured by", "Meter"]]);
+      await insertFields(proposalId, [
+        ["arrivedAt", "Arrived", "10:00"], ["waitMinutes", "Wait", 8], ["operationStartedAt", "Unloading started", "10:15"],
+        ["operationCompletedAt", "Unloading complete", "10:40"], ["quantity", "Quantity", 8000], ["measurementMethod", "Measured by", "Meter"],
+      ]);
       return { proposalId, stopId };
     };
 
