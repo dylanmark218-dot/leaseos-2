@@ -48,6 +48,7 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/pages/Login.tsx": "a live router and session caller; LoginView is the surface, and all four of its states are run through the axe rules",
   "client/src/showcase/hos/HosLogbookWorkspace.tsx": "the HOS showcase's container: runs the engine over the selected demonstration scenario and makes the one hos.profileList read; HosLogbookView is the surface, run through the axe rules in four states",
   "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
+  "client/src/devtools/DevDirectory.tsx": "the Developer Directory's container (development builds only): fetches the two /__dev/api reports and holds the search and selection; DevDirectoryView is the surface, in three states",
   "client/src/pages/SourceProfiles.tsx": "the source-profile container: a live tRPC caller over sourceProfile.* and the customer, location and facility lists, which hands document capture to Quick Capture; SourceProfilesView is the surface, run through the axe rules in five states",
 };
 
