@@ -108,8 +108,8 @@ export const billingRouter = router({
       const s = await scopeOf(ctx.money);
       const subject = await svc.creditDecisionSubject(s, ctx.user.id, input.creditRef);
       // P7.4 — the approval ladder (0133) decides who, and how many people, this amount needs; the actor is the session's.
-      const ledger = await ledgerDecide(s.db, { actorUserId: ctx.user.id, category: "credit", subjectType: "customer_credit", subjectRef: subject.subjectRef, amountCents: subject.amountCents, preparedByUserId: subject.preparedByUserId, decision: input.decision, note: input.note });
-      return svc.creditDecide(s, actorOf(ctx), input, ledger);
+      // F2 (moratorium-safe) — decided inside creditDecide's transaction, after the credit is locked.
+      return svc.creditDecide(s, actorOf(ctx), input, tx => ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "credit", subjectType: "customer_credit", subjectRef: subject.subjectRef, amountCents: subject.amountCents, preparedByUserId: subject.preparedByUserId, decision: input.decision, note: input.note }));
     }),
   adjustmentRequest: moneyScoped(roleProcedure("billing.adjustmentRequest")).input(z.object({ invoiceNumber: NUMBER, amountCents: CENTS.refine(v => v !== 0, "non-zero"), reasonCode: z.enum(["late_fee", "rounding", "fx", "correction", "other"]), reason: REASON }))
     .mutation(async ({ ctx, input }) => svc.adjustmentRequest(await scopeOf(ctx.money), actorOf(ctx), input)),

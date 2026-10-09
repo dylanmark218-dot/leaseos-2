@@ -18,6 +18,7 @@ vi.mock("./storage", () => ({
   storageRead: async (relKey: string) => { const b = objects.get(relKey); if (!b) throw new Error(`no object ${relKey}`); return b; },
 }));
 import { appRouter } from "./routers";
+import { ledgerSubjectRef } from "./billingNumbers";
 
 const DB_URL = process.env.DATABASE_URL;
 const d = DB_URL ? describe : describe.skip;
@@ -404,6 +405,17 @@ d("concurrency: races resolve to exactly one winner", () => {
     expect(decided.filter(x => x.status === "rejected")).toHaveLength(1);
     const [[cred]] = await pool.query<mysql.RowDataPacket[]>("SELECT SUM(amountCents) AS s FROM customerCredits c JOIN invoices i ON i.id = c.invoiceId WHERE i.invoiceNumber = ? AND i.numberScope = ? AND c.status = 'approved'", [third, t.orgRef]);
     expect(Number(cred!.s)).toBe(60_000);
+    // F2 (moratorium-safe) — the refused decision took its approval-ladder signature with it: the loser's ledger is not
+    // "satisfied" over a credit that is still requested (which no retry could ever reach), and the credit can still be decided.
+    const loser = decided[0]!.status === "rejected" ? cr1.creditRef : cr2.creditRef;
+    const [[lc]] = await pool.query<mysql.RowDataPacket[]>("SELECT status, numberScope FROM customerCredits WHERE creditRef = ? AND numberScope = ?", [loser, t.orgRef]);
+    expect(lc!.status).toBe("requested");
+    const [[led]] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM commercialApprovals WHERE subjectType = 'customer_credit' AND subjectRef = ?", [ledgerSubjectRef(loser, lc!.numberScope)]);
+    expect(led?.status ?? "none").not.toBe("satisfied");
+    const retry = loser === cr1.creditRef
+      ? await callerFor(t.controller).billing.creditDecide({ creditRef: loser, decision: "refused", note: "Beyond the balance after the other credit" })
+      : await callerFor(t.management).ar.creditDecide({ creditRef: loser, decision: "refused" });
+    expect(retry.status).toBe("refused");
     expect(cr1.creditRef).toMatch(new RegExp(`^CR-${year}-\\d{6}$`));
   }, 180_000);
 });
