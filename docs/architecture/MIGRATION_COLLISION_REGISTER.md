@@ -789,3 +789,11 @@ ready-to-push tree would otherwise have carried. If the pre-push scan finds `025
 renumbers and re-gates before pushing.
 
 **Next free number for new work: `0254`.** Re-check with the scan immediately before pushing.
+
+## State at the Safety & Compliance closeout (2026-10-08, `main` = `8a500c1`, after PRs #176 and #177)
+
+`main` migration head: **`0253_organization_knowledge_entries.sql`** (229 migrations). Neither closeout PR added a
+migration. At the post-merge scan of `main` and all 165 remote branches, `claude/leaseos-records-file-manager-bqgyjk`
+holds `0254` and no branch holds a higher slot.
+
+**Next free number for new work: `0255`** (re-check with the scan immediately before pushing).
