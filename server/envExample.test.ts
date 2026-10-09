@@ -23,6 +23,15 @@ describe(".env.example", () => {
     for (const line of assignments) expect(line, line).toMatch(/^[A-Z][A-Z0-9_]*=$/);
   });
 
+  it("does not list which files read each variable, so moving code cannot make it stale", () => {
+    expect(committed).not.toContain("read in:");
+  });
+
+  it("prints each declared decision and what happens when the variable is unset", () => {
+    expect(committed).toMatch(/^# optional\. Unset: .*ANY site may frame LeaseOS.*\nLEASEOS_FRAME_ANCESTORS=$/m);
+    expect(committed).toMatch(/^# optional\. Unset: 3000\..*\nPORT=$/m);
+  });
+
   it("lists the variables read only through a function handed the environment", () => {
     for (const name of ["LEASEOS_TRUST_PROXY", "LEASEOS_ALLOWED_ORIGINS", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"]) expect(committed).toMatch(new RegExp(`^${name}=$`, "m"));
   });

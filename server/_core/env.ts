@@ -70,6 +70,44 @@ export const TRANSPORT_FEED_ENV_VARS = {
 } as const;
 
 /**
+ * Variables read where they are used rather than through `ENV` — NAMES AND DECISIONS ONLY.
+ *
+ * README calls this file the authority that declares every variable the server reads, and until this
+ * inventory fifteen were read elsewhere and named nowhere here. Each is read in place on purpose:
+ * `llmConfig()` reads on every call so a test can unset it, `trustProxySetting(env)` and its siblings
+ * take the environment as an argument so a test can pass its own. Moving those reads onto `ENV`, which
+ * snapshots at import, would change behaviour, so this lists them instead of routing them.
+ *
+ * Each carries a decision taken from what its reader does when it is unset, not a default chosen here:
+ *   required — the server or the feature refuses to work without it
+ *   optional — the reader has a stated fallback, described in `whenUnset`
+ *   dev-only — set by development or test tooling, never by a deployment
+ *   undecided — the code does not settle it; a person must
+ *
+ * `server/envDeclarations.test.ts` fails when server code reads a variable this file does not declare,
+ * when an entry's `readBy` file no longer reads it, or when a decision is missing.
+ */
+export type EnvRequirement = "required" | "optional" | "dev-only" | "undecided";
+
+export const DIRECT_READ_ENV_VARS = {
+  LEASEOS_ALLOWED_ORIGINS: { requirement: "optional", readBy: "server/_core/httpHardening.ts", whenUnset: "The cross-site guard still requires JSON on every API write, but does not check the Origin header. Set it to the comma-separated public origin(s) to refuse writes from any other origin." },
+  LEASEOS_FRAME_ANCESTORS: { requirement: "optional", readBy: "server/_core/startup.ts", whenUnset: "No frame-ancestors policy is sent, so ANY site may frame LeaseOS (a clickjacking exposure). Left off by default only because the hosting preview frames the app; set it to the embedding origins, or `'none'`, wherever that preview is not in use." },
+  LEASEOS_ROUTING_PROVIDER: { requirement: "optional", readBy: "server/_core/routingSource.ts", whenUnset: "Routing reports no source loaded. Setting it changes only the status text: no provider adapter is implemented, so a named provider is never a loaded source." },
+  LEASEOS_TRUST_PROXY: { requirement: "optional", readBy: "server/_core/httpHardening.ts", whenUnset: "Express trusts no forwarding headers, so behind a proxy req.ip is the proxy and the rate limit is shared by every client. Set a hop count or subnets; `true` trusts any client that sends the header." },
+  LIVE_ASSIST_ENABLED: { requirement: "optional", readBy: "server/_core/liveAssist/policy.ts", whenUnset: "Live Assist is off. It is the deployment kill switch: only the exact string `true` turns it on." },
+  LLM_API_KEY: { requirement: "optional", readBy: "server/_core/ai/llm/config.ts", whenUnset: "No key is sent; local OpenAI-compatible servers usually want none. The AI modules that read it are unwired." },
+  LLM_BASE_URL: { requirement: "optional", readBy: "server/_core/ai/llm/config.ts", whenUnset: "No model provider can be built; there is no default endpoint. Read only by unwired AI modules and `pnpm eval:secretary`, which refuses to run without it." },
+  LLM_MODEL: { requirement: "optional", readBy: "server/_core/ai/llm/config.ts", whenUnset: "As LLM_BASE_URL: no provider, no default model." },
+  PORT: { requirement: "optional", readBy: "server/_core/startup.ts", whenUnset: "3000. In development a busy port moves to the next free one; in production a busy port refuses to start." },
+  WORKFLOW_BATCH_SIZE: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "25 outbox events per drain." },
+  WORKFLOW_DB_POOL_SIZE: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "4 worker database connections." },
+  WORKFLOW_POLL_MS: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "1000 ms between idle polls." },
+  WORKFLOW_WORKER_DISABLED: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "The worker runs. `true` keeps the server from embedding one, and makes `pnpm worker` refuse to start." },
+  WORKFLOW_WORKER_ID: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "`leaseos-<pid>`, unique per process but not stable across restarts." },
+  VITEST: { requirement: "dev-only", readBy: "server/_core/knowledge/sourceGate.ts", whenUnset: "Set by the test runner; never set it in a deployment." },
+} as const satisfies Record<string, { requirement: EnvRequirement; readBy: string; whenUnset: string }>;
+
+/**
  * DEPLOYMENT PREREQUISITE, from 0193.
  *
  * `LEASEOS_KEY_MFA_V1` must be provisioned before this code reaches an environment where portal

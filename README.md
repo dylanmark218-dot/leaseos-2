@@ -114,8 +114,11 @@ is measured in **bytes**, not characters, because a 32-character hex string carr
 
 `.env.example` lists every variable the code reads — names only, no values — and is
 generated, never hand-written: run `pnpm env:example` after adding one, or
-`server/envExample.test.ts` fails. Copy it to `.env` and fill in what you use. Its sections
-also show which variables are read outside `env.ts` and which reach the browser bundle.
+`server/envExample.test.ts` fails. Copy it to `.env` and fill in what you use. Variables
+read in place rather than through `ENV` are declared in `DIRECT_READ_ENV_VARS` with a
+decision (required, optional, dev-only or undecided) and what happens when each is unset;
+`.env.example` prints both. `server/envDeclarations.test.ts` fails on a new read that is
+not declared. `VITE_*` variables are listed separately: they reach the browser bundle.
 
 ## Contributing
 
