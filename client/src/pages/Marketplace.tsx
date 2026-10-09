@@ -2,7 +2,7 @@
 import { trpc } from "@/lib/trpc";
 import { useState } from "react";
 import { toast } from "sonner";
-import { MarketplaceView, type BidDraft, type ClientBidRow, type ContractRow, type MarketplaceTab, type MyBidRow, type PostingDetail, type PostingRow, type Readiness, type ReadinessProjection } from "./MarketplaceView";
+import { MarketplaceView, type BidDraft, type ClientBidRow, type ContractRow, type ConversationRow, type MarketplaceTab, type MyBidRow, type PostingDetail, type PostingRow, type Readiness, type ReadinessProjection } from "./MarketplaceView";
 
 const money = (c: number | null | undefined, currency: string) => (c == null ? "—" : (c / 100).toLocaleString(undefined, { style: "currency", currency }));
 
@@ -18,9 +18,11 @@ const asProjection = (v: unknown): ReadinessProjection | null => (v && typeof v 
 export default function Marketplace() {
   const [tab, setTab] = useState<MarketplaceTab>("board");
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
+  const [conversationRef, setConversationRef] = useState<string | null>(null);
   const utils = trpc.useUtils();
   const err = (e: { message: string }) => toast.error(e.message);
-  const refresh = () => { void utils.marketplace.invalidate(); };
+  const refresh = () => { void utils.marketplace.invalidate(); void utils.board.invalidate(); };
+  const selectPosting = (ref: string | null) => { setSelectedRef(ref); setConversationRef(null); };
   const m = <T,>(msg: string | ((r: T) => string)) => ({ onSuccess: (r: T) => { toast.success(typeof msg === "string" ? msg : msg(r)); refresh(); }, onError: err });
 
   const postings = trpc.marketplace.postingsList.useQuery({});
@@ -31,6 +33,9 @@ export default function Marketplace() {
   const clientBids = trpc.marketplace.bidsForPosting.useQuery({ postingRef: selectedRef ?? "" }, { enabled: selectedRef !== null && isClient });
   const myBids = trpc.marketplace.bidsMine.useQuery({});
   const contracts = trpc.marketplace.contractsMine.useQuery();
+  // P10.6 — the conversation list is the marketplace's; the messages are the board's.
+  const conversations = trpc.marketplace.conversations.useQuery({ postingRef: selectedRef ?? "" }, { enabled: selectedRef !== null });
+  const thread = trpc.board.read.useQuery({ channelRef: conversationRef ?? "" }, { enabled: conversationRef !== null });
 
   const postingCreate = trpc.marketplace.postingCreate.useMutation(m<{ postingRef: string }>(r => { setSelectedRef(r.postingRef); return "Draft posting created"; }));
   const publish = trpc.marketplace.postingPublish.useMutation(m("Published"));
@@ -48,7 +53,9 @@ export default function Marketplace() {
   const submit = trpc.marketplace.bidSubmit.useMutation(m<{ revisionNumber: number }>(r => `Submitted as revision ${r.revisionNumber}`));
   const withdraw = trpc.marketplace.bidWithdraw.useMutation(m("Withdrawn — the submitted revision stays on record"));
   const dispatch = trpc.marketplace.contractDispatch.useMutation(m<{ roleIds: number[]; alreadyDispatched: boolean }>(r => (r.alreadyDispatched ? "Already dispatched" : `Dispatched — ${r.roleIds.length} slot(s) created`)));
-  const busy = [postingCreate, publish, open, close, cancel, shortlist, award, issue, ask, answer, publishClarification, notice, saveDraft, submit, withdraw, dispatch].some(x => x.isPending);
+  const openConversation = trpc.marketplace.conversationOpen.useMutation(m<{ channelRef: string; created: boolean }>(r => { setConversationRef(r.channelRef); return r.created ? "Conversation opened — the other side has been told" : "Conversation already open"; }));
+  const postMessage = trpc.board.post.useMutation(m("Sent"));
+  const busy = [postingCreate, publish, open, close, cancel, shortlist, award, issue, ask, answer, publishClarification, notice, saveDraft, submit, withdraw, dispatch, openConversation, postMessage].some(x => x.isPending);
 
   const rows: PostingRow[] = (postings.data ?? []).map(x => ({
     postingRef: x.postingRef, title: x.title, workType: x.workType, operatingArea: x.operatingArea, pickupLocation: x.pickupLocation, destination: x.destination, unitsRequired: x.unitsRequired,
@@ -72,6 +79,7 @@ export default function Marketplace() {
     submissionReadiness: asProjection(b.current?.submissionReadiness), currentReadiness: asProjection(b.currentReadiness), readinessChangedSinceSubmission: b.readinessChangedSinceSubmission, unitsOffered: b.current?.unitsOffered ?? null,
   }));
   const contractRows: ContractRow[] = (contracts.data ?? []).map(c => ({ contractRef: c.contractRef, postingTitle: null, clientOrgRef: c.clientOrgRef, contractorOrgRef: c.contractorOrgRef, isClient: c.isClient, isContractor: c.isContractor, state: c.state, jobCode: c.jobCode, chainNumber: c.chainNumber, dispatchPostingNumber: c.dispatchPostingNumber }));
+  const conversationRows: ConversationRow[] = (conversations.data ?? []).map(c => ({ channelRef: c.channelRef, name: c.name, counterpartyOrgRef: c.counterpartyOrgRef, isClient: c.isClient }));
 
   const contentFrom = (draft: BidDraft) => {
     const cents = Number(draft.amountCents);
@@ -84,9 +92,12 @@ export default function Marketplace() {
   return (
     <MarketplaceView
       tab={tab} onTab={setTab} busy={busy}
-      postings={rows} selectedRef={selectedRef} onSelect={setSelectedRef} detail={detailView}
+      postings={rows} selectedRef={selectedRef} onSelect={selectPosting} detail={detailView}
       clarifications={(clarifications.data ?? []).map(c => ({ clarificationRef: c.clarificationRef, kind: c.kind, status: c.status, askerOrgRef: c.askerOrgRef, question: c.question, answer: c.answer, mine: c.mine }))}
       onAsk={(postingRef, question) => ask.mutate({ postingRef, question })} onAnswer={(clarificationRef, a) => answer.mutate({ clarificationRef, answer: a })} onPublishClarification={clarificationRef => publishClarification.mutate({ clarificationRef })} onNotice={(postingRef, n) => notice.mutate({ postingRef, notice: n })}
+      conversations={conversationRows} selectedConversationRef={conversationRef} onSelectConversation={setConversationRef}
+      conversationMessages={(thread.data?.messages ?? []).map(msg => ({ messageRef: msg.messageRef, authorUserId: msg.authorUserId, body: msg.body, serverReceivedAt: msg.serverReceivedAt, deviceCreatedAt: msg.deviceCreatedAt }))}
+      onOpenConversation={(postingRef, bidderOrgRef) => openConversation.mutate({ postingRef, bidderOrgRef })} onPostMessage={(channelRef, body) => postMessage.mutate({ channelRef, body, deviceCreatedAt: new Date() })}
       onPublish={(postingRef, expectedVersion) => publish.mutate({ postingRef, expectedVersion })} onOpenBidding={(postingRef, expectedVersion) => open.mutate({ postingRef, expectedVersion })} onCloseBidding={(postingRef, expectedVersion) => close.mutate({ postingRef, expectedVersion })} onCancel={(postingRef, expectedVersion, reason) => cancel.mutate({ postingRef, expectedVersion, reason })}
       clientBids={clientRows} onShortlist={bidRef => shortlist.mutate({ bidRef })} onAward={(postingRef, bidRef, rationale, expectedVersion) => award.mutate({ postingRef, bidRef, rationale, expectedVersion })} onIssueContract={(postingRef, expectedVersion) => issue.mutate({ postingRef, expectedVersion })}
       onNewPosting={n => postingCreate.mutate({ title: n.title, workType: n.workType, operatingArea: n.operatingArea || null, unitsRequired: /^\d+$/.test(n.unitsRequired) ? Number(n.unitsRequired) : null, biddingClosesAt: n.biddingClosesAt ? new Date(n.biddingClosesAt) : null, visibility: n.visibility, distribution: n.distribution })}

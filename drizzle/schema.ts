@@ -7061,16 +7061,26 @@ export const messageChannels = mysqlTable("messageChannels", {
   id: int("id").autoincrement().primaryKey(),
   channelRef: varchar("channelRef", { length: 64 }).notNull().unique(),
   tenantId: varchar("tenantId", { length: 40 }),
-  type: mysqlEnum("type", ["announcement", "dispatch", "safety", "maintenance", "field_operations", "road_conditions", "training", "general", "job", "client", "private", "emergency"]).notNull(),
+  type: mysqlEnum("type", ["announcement", "dispatch", "safety", "maintenance", "field_operations", "road_conditions", "training", "general", "job", "client", "private", "emergency", "marketplace"]).notNull(),
   name: varchar("name", { length: 220 }).notNull(),
   jobRef: varchar("jobRef", { length: 64 }),
   /** What makes a channel external. Access is decided here, not per message. */
   clientRef: varchar("clientRef", { length: 64 }),
+  /**
+   * 0193 — a `marketplace` channel is owned by the tender's client organization
+   * (tenantId) and opened to exactly one other organization: the bidder.
+   * marketplaceRef is the posting it belongs to. One channel per (posting, bidder).
+   */
+  counterpartyOrgRef: varchar("counterpartyOrgRef", { length: 40 }),
+  marketplaceRef: varchar("marketplaceRef", { length: 64 }),
   crewRef: varchar("crewRef", { length: 64 }),
   archived: boolean("archived").default(false).notNull(),
   createdByUserId: int("createdByUserId").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({
+  marketplaceCounterparty: uniqueIndex("messageChannels_marketplace_counterparty_unique").on(t.marketplaceRef, t.counterpartyOrgRef),
+  counterpartyIdx: index("messageChannels_counterparty_idx").on(t.counterpartyOrgRef, t.archived),
+}));
 export type MessageChannelRow = typeof messageChannels.$inferSelect;
 
 export const boardMessages = mysqlTable("boardMessages", {

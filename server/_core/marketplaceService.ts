@@ -34,6 +34,7 @@ import {
   marketplaceInvitations,
   marketplacePostings,
   marketplaceReadinessEvaluations,
+  messageChannels,
   organizations,
   workflowNotifications,
   type MarketplaceAwardRow,
@@ -157,7 +158,7 @@ const MARKETPLACE_INBOX_ROLES = ["dispatcher", "office", "management"] as const;
  * retried transaction cannot tell a company twice. Same transaction as the
  * domain write: a notification about a state that rolled back never exists.
  */
-async function notifyOrganization(tx: Tx, n: { orgRef: string; key: string; title: string; body: string; deepLink: string }, now: Date): Promise<void> {
+export async function notifyOrganization(tx: Tx, n: { orgRef: string; key: string; title: string; body: string; deepLink: string }, now: Date): Promise<void> {
   for (const role of MARKETPLACE_INBOX_ROLES) {
     const notificationKey = `${n.key}:${role}`.slice(0, 200);
     await tx.insert(workflowNotifications).values({
@@ -1181,4 +1182,83 @@ export async function invitePreferred(db: Db, actor: MarketplaceActor, args: { p
   const results = [];
   for (const p of preferred) results.push({ contractorOrgRef: p.contractorOrgRef, ...(await invite(db, actor, { postingRef: args.postingRef, invitedOrgRef: p.contractorOrgRef }, now)) });
   return { invited: results.filter(r => !r.alreadyInvited).length, alreadyInvited: results.filter(r => r.alreadyInvited).length, results };
+}
+
+/* ===================== private client ↔ bidder conversation (0193) ===================== */
+
+/**
+ * The conversation is a `messageChannels` row of type `marketplace`, owned by
+ * the client organization and open to exactly one bidder organization. The
+ * board router carries the messages, receipts, history and acknowledgements;
+ * nothing here is a second messaging engine. This function only establishes the
+ * channel — one per (posting, bidder) — and tells the other side it exists.
+ *
+ * Who may open one: the client, naming a bidder that has a bid on the posting;
+ * or a bidder, for itself, once it has a bid. A bidder cannot name another
+ * organization: that would let it learn who else is bidding.
+ */
+export async function conversationOpen(db: Db, actor: MarketplaceActor, args: { postingRef: string; bidderOrgRef?: string | null }, now = new Date()) {
+  return db.transaction(async tx => {
+    const posting = await lockPosting(tx, args.postingRef);
+    if (!(await postingVisibleTo(tx, posting, actor.orgRef))) throw notFound("Posting");
+    const isClient = posting.clientOrgRef === actor.orgRef;
+    let bidderOrgRef: string;
+    if (isClient) {
+      if (!args.bidderOrgRef) throw refused("The client names the bidder it wants to talk to.");
+      if (args.bidderOrgRef === actor.orgRef) throw refused("An organization does not converse with itself.");
+      bidderOrgRef = args.bidderOrgRef;
+    } else {
+      if (args.bidderOrgRef && args.bidderOrgRef !== actor.orgRef) throw notFound("Bid");
+      bidderOrgRef = actor.orgRef;
+    }
+    // A conversation hangs off a bid, never off mere visibility of a posting: a
+    // company that has not bid has nothing to discuss privately, and the client
+    // learning "no such bid" for a stranger is the same answer it would get from
+    // the bid list.
+    const [bid] = await tx.select({ id: marketplaceBids.id, bidRef: marketplaceBids.bidRef, state: marketplaceBids.state }).from(marketplaceBids)
+      .where(and(eq(marketplaceBids.postingId, posting.id), eq(marketplaceBids.bidderOrgRef, bidderOrgRef))).limit(1);
+    if (!bid) throw notFound("Bid");
+
+    const [existing] = await tx.select().from(messageChannels)
+      .where(and(eq(messageChannels.marketplaceRef, posting.postingRef), eq(messageChannels.counterpartyOrgRef, bidderOrgRef))).limit(1);
+    if (existing) return { channelRef: existing.channelRef, bidderOrgRef, created: false as const };
+
+    const [org] = await tx.select({ name: organizations.name }).from(organizations).where(eq(organizations.orgRef, bidderOrgRef)).limit(1);
+    const [contract] = await tx.select({ jobCode: marketplaceContracts.jobCode }).from(marketplaceContracts)
+      .where(and(eq(marketplaceContracts.postingId, posting.id), eq(marketplaceContracts.contractorOrgRef, bidderOrgRef))).limit(1);
+    const channelRef = makeRef("CH");
+    const name = `Tender: ${posting.title} — ${org?.name ?? bidderOrgRef}`.slice(0, 220);
+    await tx.insert(messageChannels).values({
+      channelRef, tenantId: posting.clientOrgRef, type: "marketplace", name,
+      jobRef: contract?.jobCode ?? null, clientRef: null, crewRef: null,
+      counterpartyOrgRef: bidderOrgRef, marketplaceRef: posting.postingRef,
+      archived: false, createdByUserId: actor.userId, createdAt: now,
+    });
+    await record(tx, actor, { postingId: posting.id, bidId: bid.id, eventType: "conversation_opened", detail: { channelRef, bidderOrgRef, openedBy: isClient ? "client" : "bidder" } }, now);
+    const other = isClient ? bidderOrgRef : posting.clientOrgRef;
+    await notifyOrganization(tx, {
+      orgRef: other, key: `MKT:${posting.postingRef}:conv:${channelRef}`,
+      title: `Private conversation opened on ${posting.title}`,
+      body: isClient ? "The client has opened a private conversation about your bid." : `${org?.name ?? bidderOrgRef} has opened a private conversation about its bid.`,
+      deepLink: postingLink(posting.postingRef),
+    }, now);
+    return { channelRef, bidderOrgRef, created: true as const };
+  });
+}
+
+/**
+ * The conversations the viewer is a party to on a posting: the client sees one
+ * per bidder it talks to, a bidder sees only its own. Reading the messages is
+ * the board's job (`board.read` on the channelRef).
+ */
+export async function conversations(db: Db, actor: MarketplaceActor, args: { postingRef: string }) {
+  const posting = await visiblePosting(db, args.postingRef, actor.orgRef);
+  const isClient = posting.clientOrgRef === actor.orgRef;
+  const rows = await db.select({ channelRef: messageChannels.channelRef, name: messageChannels.name, counterpartyOrgRef: messageChannels.counterpartyOrgRef, archived: messageChannels.archived, createdAt: messageChannels.createdAt })
+    .from(messageChannels)
+    .where(isClient
+      ? and(eq(messageChannels.marketplaceRef, posting.postingRef), eq(messageChannels.type, "marketplace"))
+      : and(eq(messageChannels.marketplaceRef, posting.postingRef), eq(messageChannels.type, "marketplace"), eq(messageChannels.counterpartyOrgRef, actor.orgRef)))
+    .orderBy(asc(messageChannels.createdAt));
+  return rows.map(r => ({ ...r, clientOrgRef: posting.clientOrgRef, isClient }));
 }

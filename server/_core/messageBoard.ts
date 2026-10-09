@@ -34,7 +34,14 @@ import type { Receipt as LifecycleReceipt } from "./messageLifecycle";
 
 export type ChannelType =
   | "announcement" | "dispatch" | "safety" | "maintenance" | "field_operations"
-  | "road_conditions" | "training" | "general" | "job" | "client" | "private" | "emergency";
+  | "road_conditions" | "training" | "general" | "job" | "client" | "private" | "emergency"
+  /**
+   * 0193 — a marketplace conversation. Owned by the tender's client organization,
+   * opened to exactly one other organization (the bidder). Not external in the
+   * client-portal sense: both sides are internal viewers of their own company,
+   * and the channel is the one place their companies meet.
+   */
+  | "marketplace";
 
 export type Channel = {
   channelRef: string;
@@ -44,6 +51,10 @@ export type Channel = {
   jobRef: string | null;
   clientRef: string | null;
   archived: boolean;
+  /** The organization that owns the channel (its tenant). Only decisive for marketplace channels. */
+  ownerOrgRef?: string | null;
+  /** The one other organization a marketplace channel is open to. */
+  counterpartyOrgRef?: string | null;
 };
 
 /** Channels a person outside the company may ever see. */
@@ -156,7 +167,11 @@ export function acknowledgementStatus(messageRef: string, required: boolean, rec
 /* A client sees a client channel and nothing else                      */
 /* ------------------------------------------------------------------ */
 
-export type Viewer = { userId: number; internal: boolean; clientRef: string | null; roles: readonly string[] };
+export type Viewer = {
+  userId: number; internal: boolean; clientRef: string | null; roles: readonly string[];
+  /** The organization the viewer acts for. Required to open a marketplace channel. */
+  orgRef?: string | null;
+};
 
 export type ChannelAccess = { allowed: boolean; reason: string };
 
@@ -179,6 +194,15 @@ export function mayOpen(channel: Channel, viewer: Viewer): ChannelAccess {
   }
   if (channel.type === "private" && !viewer.roles.includes("management")) {
     return { allowed: false, reason: "Private management channel" };
+  }
+  if (channel.type === "marketplace") {
+    // Two organizations and nobody else. The viewer's organization comes from
+    // membership (the router resolves it), never from the request, and a
+    // channel that names no counterparty is open to its owner alone.
+    const org = viewer.orgRef ?? null;
+    const party = org != null && (org === (channel.ownerOrgRef ?? null) || org === (channel.counterpartyOrgRef ?? null));
+    if (!party) return { allowed: false, reason: "Marketplace channel — open to its two organizations only" };
+    return { allowed: true, reason: `Marketplace conversation party ${org}` };
   }
   return { allowed: true, reason: "Internal viewer" };
 }

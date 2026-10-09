@@ -106,6 +106,31 @@ describe("a client channel is separated, not filtered", () => {
   });
 });
 
+describe("a marketplace channel is open to its two organizations and nobody else (0193)", () => {
+  const conversation = channel({ type: "marketplace", channelRef: "CH-TENDER", ownerOrgRef: "ORG-CLIENT", counterpartyOrgRef: "ORG-BIDDER" });
+  const staffOf = (orgRef: string | null | undefined): Viewer => ({ userId: 7, internal: true, clientRef: null, roles: ["dispatcher"], orgRef });
+
+  it("admits the client's staff and the bidder's staff", () => {
+    expect(mayOpen(conversation, staffOf("ORG-CLIENT")).allowed).toBe(true);
+    expect(mayOpen(conversation, staffOf("ORG-BIDDER")).allowed).toBe(true);
+  });
+
+  it("refuses a third organization, a viewer with no organization, and an outside client viewer", () => {
+    expect(mayOpen(conversation, staffOf("ORG-OTHER"))).toMatchObject({ allowed: false });
+    expect(mayOpen(conversation, staffOf("ORG-OTHER")).reason).toContain("two organizations only");
+    expect(mayOpen(conversation, staffOf(null)).allowed).toBe(false);
+    expect(mayOpen(conversation, staffOf(undefined)).allowed).toBe(false);
+    // Not an external channel type: a client-portal viewer never sees it.
+    expect(mayOpen(conversation, { userId: 50, internal: false, clientRef: "ORG-BIDDER", roles: [] }).allowed).toBe(false);
+  });
+
+  it("is open to its owner alone when no counterparty is named, and management is not a way in", () => {
+    const unpaired = channel({ type: "marketplace", ownerOrgRef: "ORG-CLIENT", counterpartyOrgRef: null });
+    expect(mayOpen(unpaired, staffOf("ORG-CLIENT")).allowed).toBe(true);
+    expect(mayOpen(unpaired, { ...staffOf("ORG-OTHER"), roles: ["management"] }).allowed).toBe(false);
+  });
+});
+
 describe("a message proposes; it does not create a record", () => {
   const hints = [
     { pattern: /wire showing|shaking/i, action: "create_defect" as const, title: "Possible critical vehicle defect — create defect report?" },

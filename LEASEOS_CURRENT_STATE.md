@@ -6,17 +6,17 @@ here can be added rather than read.
 
 | Measure | Value | Read from |
 |---|---|---|
-| Release | **v23.30** | `LEASEOS_RELEASE` (or explicit argument 1) |
+| Release | **v23.31** | `LEASEOS_RELEASE` (or explicit argument 1) |
 | Tables | **422** | `mysqlTable(` declarations in `drizzle/schema.ts` |
-| Migrations | **173** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
-| Role-authorized procedures | **688** | `roleProcedure(` call sites across all routers |
+| Migrations | **174** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
+| Role-authorized procedures | **690** | `roleProcedure(` call sites across all routers |
 | Externally-gated procedures (portal) | **36** | `externalProcedure(` call sites in `server/portalRouter.ts` |
 | Integration-gated procedures (machines) | **2** | `integrationProcedure(` call sites in `server/integrationRouter.ts` |
 | Bare `protectedProcedure` | **0** | must be 0 |
 | Permissions | **359** | the `Permission` union |
 | Sensitive (fail-closed) permissions | **127** | `SENSITIVE_PERMISSIONS` |
 | Universal (self-scoped) permissions | **13** | `UNIVERSAL_PERMISSIONS` |
-| Test files / cases | **325 / 4413** | `it(` occurrences in source — a loop that generates cases counts once here and many at run time, so the runner reports more |
+| Test files / cases | **326 / 4424** | `it(` occurrences in source — a loop that generates cases counts once here and many at run time, so the runner reports more |
 | Native-only runtime bindings | **4 throw `NotOnDeviceError`** | `client/src/runtime/adapters/capacitor.ts` |
 
 ## Implemented on the server (each with schema, authorization, audit, tests)
@@ -172,7 +172,11 @@ carrier documents by the document engine, cover by the insurance engine, owned u
 worker holdings by the Academy's rule — unknown hard requirements failing closed, the
 submission picture frozen on the revision beside the picture now, a lapse refusing the
 award with the bid standing, the client reading a projection without identifiers, and
-the dispatch gate untouched: marketplace bid readiness is not dispatch readiness).
+the dispatch gate untouched: marketplace bid readiness is not dispatch readiness;
+and the private client ↔ bidder conversation carried by the existing message board — a
+channel owned by the client's tenant and opened to exactly one bidder, its audience derived
+from the other organization's membership, a third organization told nothing exists, the
+other side told through the inbox it already reads, and no second messaging engine).
 
 ## Implemented on the client (logic proven in Node; platform bindings named)
 
@@ -184,7 +188,7 @@ match what was stored — proven in Node against the runtime contracts, with the
 native vault still a stub. Internal portal: shell, switcher, My Day, exceptions,
 inbox, timeline, search, sync indicator, quick capture, view-models.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
-Marketplace at `/marketplace`: Job Board, My Bids, Invitations, Awards, Active Contracts, Completed Work over the marketplace procedures only — sealed prices as the server withheld them, the client's eligibility projections, a bidder's own readiness rows, submit enabled only on the server's verdict, the award with its reason.
+Marketplace at `/marketplace`: Job Board, My Bids, Invitations, Awards, Active Contracts, Completed Work over the marketplace procedures only — sealed prices as the server withheld them, the client's eligibility projections, a bidder's own readiness rows, submit enabled only on the server's verdict, the award with its reason. A private conversation card on the selected tender: opened from a bid, one per bidder, messages read and sent through the board's own procedures.
 Customer portal at `/customer`: invitation acceptance, job board,
 pre-clearance, signing screen, chain of custody, adjustments, line disputes,
 approval queue, timeline, alerts and preferences, documents with download,

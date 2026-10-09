@@ -18,6 +18,7 @@ const props = (o: Partial<MarketplaceViewProps> = {}): MarketplaceViewProps => (
   tab: "board", onTab: vi.fn(), busy: false,
   postings: [posting()], selectedRef: "MKT-ABCDEFGHJK", onSelect: vi.fn(), detail: detail(),
   clarifications: [], onAsk: vi.fn(), onAnswer: vi.fn(), onPublishClarification: vi.fn(), onNotice: vi.fn(),
+  conversations: [], selectedConversationRef: null, onSelectConversation: vi.fn(), conversationMessages: [], onOpenConversation: vi.fn(), onPostMessage: vi.fn(),
   onPublish: vi.fn(), onOpenBidding: vi.fn(), onCloseBidding: vi.fn(), onCancel: vi.fn(),
   clientBids: [], onShortlist: vi.fn(), onAward: vi.fn(), onIssueContract: vi.fn(), onNewPosting: vi.fn(),
   readiness: null, myBidOnSelected: null, onSaveDraft: vi.fn(), onSubmit: vi.fn(), onWithdraw: vi.fn(),
@@ -87,6 +88,27 @@ describe("MarketplaceView — the board as a bidder", () => {
     fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "Is the road weight restricted?" } });
     fireEvent.click(screen.getByText("Ask"));
     expect(onAsk).toHaveBeenCalledWith("MKT-ABCDEFGHJK", "Is the road weight restricted?");
+  });
+
+  it("opens a private conversation only once a bid exists, then sends through the board channel it was given", () => {
+    const onOpenConversation = vi.fn();
+    const onPostMessage = vi.fn();
+    const bid = { bidRef: "BID-1", posting: { postingRef: "MKT-ABCDEFGHJK", title: "x", state: "bidding" as const }, state: "draft" as const, version: 2, revisions: [], currentReadiness: null, readinessChangedSinceSubmission: null };
+    const { unmount } = render(<MarketplaceView {...props({ onOpenConversation })} />);
+    expect(screen.getByTestId("conversations").textContent).toContain("Save a bid draft first");
+    expect(screen.queryByTestId("open-conversation")).toBeNull();
+    unmount();
+    render(<MarketplaceView {...props({ onOpenConversation, myBidOnSelected: bid })} />);
+    fireEvent.click(screen.getByTestId("open-conversation"));
+    expect(onOpenConversation).toHaveBeenCalledWith("MKT-ABCDEFGHJK", null);   // a bidder never names an organization
+    cleanup();
+    render(<MarketplaceView {...props({ onPostMessage, myBidOnSelected: bid, conversations: [{ channelRef: "CH-1", name: "Tender: x — Alpha Vac", counterpartyOrgRef: "ORG-ALPHA", isClient: false }], selectedConversationRef: "CH-1", conversationMessages: [{ messageRef: "MSG-1", authorUserId: 9, body: "Can you start Monday?", serverReceivedAt: "2026-10-20T14:00:00Z", deviceCreatedAt: "2026-10-20T13:59:00Z" }] })} />);
+    expect(screen.getByTestId("conversation-thread").textContent).toContain("Can you start Monday?");
+    expect(screen.getByRole("tab", { name: "Client" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("send-message")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "  Yes — two units.  " } });
+    fireEvent.click(screen.getByTestId("send-message"));
+    expect(onPostMessage).toHaveBeenCalledWith("CH-1", "Yes — two units.");
   });
 });
 

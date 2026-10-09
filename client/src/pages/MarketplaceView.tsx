@@ -102,6 +102,10 @@ export type MyBidRow = {
   readinessChangedSinceSubmission: boolean | null;
 };
 
+/** P10.6 — a private conversation is a board channel; the view lists it and hands messages to the board. */
+export type ConversationRow = { channelRef: string; name: string; counterpartyOrgRef: string | null; isClient: boolean };
+export type ConversationMessage = { messageRef: string; authorUserId: number; body: string; serverReceivedAt: string | Date | null; deviceCreatedAt: string | Date };
+
 export type ContractRow = { contractRef: string; postingTitle: string | null; clientOrgRef: string; contractorOrgRef: string; isClient: boolean; isContractor: boolean; state: "issued" | "dispatched" | "cancelled"; jobCode: string; chainNumber: string; dispatchPostingNumber: string | null };
 
 export type MarketplaceViewProps = {
@@ -111,6 +115,10 @@ export type MarketplaceViewProps = {
   postings: PostingRow[]; selectedRef: string | null; onSelect: (postingRef: string | null) => void; detail: PostingDetail | null;
   clarifications: Clarification[];
   onAsk: (postingRef: string, question: string) => void; onAnswer: (clarificationRef: string, answer: string) => void; onPublishClarification: (clarificationRef: string) => void; onNotice: (postingRef: string, notice: string) => void;
+  /* private conversation (P10.6): the board carries it; the view only picks the channel and hands over the text */
+  conversations: ConversationRow[]; selectedConversationRef: string | null; onSelectConversation: (channelRef: string | null) => void;
+  conversationMessages: ConversationMessage[];
+  onOpenConversation: (postingRef: string, bidderOrgRef: string | null) => void; onPostMessage: (channelRef: string, body: string) => void;
   /* client controls */
   onPublish: (postingRef: string, version: number) => void; onOpenBidding: (postingRef: string, version: number) => void; onCloseBidding: (postingRef: string, version: number) => void; onCancel: (postingRef: string, version: number, reason: string) => void;
   clientBids: ClientBidRow[]; onShortlist: (bidRef: string) => void; onAward: (postingRef: string, bidRef: string, rationale: string, version: number) => void; onIssueContract: (postingRef: string, version: number) => void;
@@ -146,6 +154,7 @@ export function MarketplaceView(p: MarketplaceViewProps) {
   const [question, setQuestion] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
+  const [messageBody, setMessageBody] = useState("");
   const [rationale, setRationale] = useState<Record<string, string>>({});
   const [cancelReason, setCancelReason] = useState("");
   const [draft, setDraft] = useState<BidDraft>({ pricingType: "fixed_price", amountCents: "", unitsOffered: "", unit: "LOAD", exclusions: "", notes: "" });
@@ -335,6 +344,44 @@ export function MarketplaceView(p: MarketplaceViewProps) {
                     )}
                     {d.isClient && (d.state === "published" || d.state === "bidding") && (
                       <div className="flex gap-2"><Input aria-label="Notice to all bidders" placeholder="Road ban lifted on the lease road" value={notice} onChange={e => setNotice(e.target.value)} /><Button size="sm" disabled={p.busy || notice.trim().length < 5} onClick={() => { p.onNotice(d.postingRef, notice); setNotice(""); }}>Issue notice</Button></div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* P10.6 — a private conversation is a message-board channel between the client and one bidder.
+                    Nothing here is said to anyone else: the server derives the audience from the other organization. */}
+                <Card data-testid="conversations">
+                  <CardHeader><CardTitle>Private conversation</CardTitle></CardHeader>
+                  <CardContent className="space-y-2 text-sm">
+                    <div className="text-xs text-muted-foreground">{d.isClient ? "One channel per bidder. Only you and that bidder see it; clarifications meant for every bidder go above." : "Between your company and the client only. Other bidders never see it."}</div>
+                    {d.isClient && p.clientBids.filter(b => !p.conversations.some(c => c.counterpartyOrgRef === b.bidderOrgRef)).map(b => (
+                      <Button key={b.bidRef} size="sm" variant="outline" disabled={p.busy} onClick={() => p.onOpenConversation(d.postingRef, b.bidderOrgRef)}>Open conversation with {b.bidderOrgRef}</Button>
+                    ))}
+                    {!d.isClient && p.myBidOnSelected && p.conversations.length === 0 && (
+                      <Button size="sm" variant="outline" data-testid="open-conversation" disabled={p.busy} onClick={() => p.onOpenConversation(d.postingRef, null)}>Open a private conversation with the client</Button>
+                    )}
+                    {!d.isClient && !p.myBidOnSelected && p.conversations.length === 0 && <div className="text-muted-foreground">Save a bid draft first; a conversation hangs off a bid.</div>}
+                    {p.conversations.length > 0 && (
+                      <div className="flex flex-wrap gap-1" role="tablist" aria-label="Conversations">
+                        {p.conversations.map(c => (
+                          <Button key={c.channelRef} role="tab" aria-selected={p.selectedConversationRef === c.channelRef} size="sm" variant={p.selectedConversationRef === c.channelRef ? "default" : "outline"} onClick={() => p.onSelectConversation(c.channelRef)}>{d.isClient ? c.counterpartyOrgRef ?? c.name : "Client"}</Button>
+                        ))}
+                      </div>
+                    )}
+                    {p.selectedConversationRef && (
+                      <div className="space-y-2" data-testid="conversation-thread">
+                        {p.conversationMessages.length === 0 && <div className="text-muted-foreground">Nothing said yet.</div>}
+                        {p.conversationMessages.map(msg => (
+                          <div key={msg.messageRef} className="rounded border p-2">
+                            <div className="text-xs text-muted-foreground">user {msg.authorUserId} · {when(msg.serverReceivedAt ?? msg.deviceCreatedAt)}</div>
+                            <div>{msg.body}</div>
+                          </div>
+                        ))}
+                        <div className="flex gap-2">
+                          <Textarea aria-label="Message" placeholder="Can you start Monday?" value={messageBody} onChange={e => setMessageBody(e.target.value)} />
+                          <Button size="sm" data-testid="send-message" disabled={p.busy || !messageBody.trim()} onClick={() => { p.onPostMessage(p.selectedConversationRef!, messageBody.trim()); setMessageBody(""); }}>Send</Button>
+                        </div>
+                      </div>
                     )}
                   </CardContent>
                 </Card>

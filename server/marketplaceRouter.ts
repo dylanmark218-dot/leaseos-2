@@ -223,6 +223,16 @@ export const marketplaceRouter = router({
     return svc.invitePreferred(db, actor, input);
   }),
 
+  /* ---- private conversation (0193): a board channel between the client and one bidder ---- */
+  conversationOpen: roleProcedure("marketplace.conversationOpen").input(z.object({ postingRef: ref, bidderOrgRef: z.string().min(1).max(40).nullable().optional() })).mutation(async ({ ctx, input }) => {
+    const { db, actor } = await actorFor(ctx.user.id);
+    return svc.conversationOpen(db, actor, input);
+  }),
+  conversations: roleProcedure("marketplace.conversations").input(z.object({ postingRef: ref })).query(async ({ ctx, input }) => {
+    const { db, actor } = await actorFor(ctx.user.id);
+    return svc.conversations(db, actor, input);
+  }),
+
   /* ---- reading ---- */
   postingGet: roleProcedure("marketplace.postingGet").input(z.object({ postingRef: ref })).query(async ({ ctx, input }) => {
     const { db, actor } = await actorFor(ctx.user.id);

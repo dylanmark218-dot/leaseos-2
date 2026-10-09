@@ -22,8 +22,9 @@ import { z } from "zod";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { getDb, listActiveUserRoleNames } from "./db";
-import { boardMessages, crewMembers, crews, messageAttachments, messageChannels, messageReceipts, messageRevisions } from "../drizzle/schema";
+import { boardMessages, crewMembers, crews, messageAttachments, messageChannels, messageReceipts, messageRevisions, organizationMemberships } from "../drizzle/schema";
 import { resolveActingScope } from "./_core/actingScope";
+import { notifyOrganization } from "./_core/marketplaceService";
 import { mayAttach, supportedKinds, viewFor } from "./_core/attachmentAuthorizers";
 import { permissionsFor } from "./_core/recordsAuthorization";
 import { crewPermissions, isCurrentMember, type CrewMember, type CrewRole } from "./_core/crewChannels";
@@ -99,13 +100,44 @@ const MAX_CREW_AUDIENCE = 500;
 /** Bounded so one post cannot become a thousand authorization lookups. */
 const MAX_ATTACHMENTS = 10;
 
+/** `marketplace` is deliberately absent: that channel is opened from a tender (marketplace.conversationOpen), never created by hand. */
 const CHANNEL_TYPE = z.enum(["announcement", "dispatch", "safety", "maintenance", "field_operations", "road_conditions", "training", "general", "job", "client", "private", "emergency"]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const toChannel = (row: any): Channel => ({
   channelRef: row.channelRef, type: row.type, name: row.name,
   jobRef: row.jobRef ?? null, clientRef: row.clientRef ?? null, archived: row.archived,
+  ownerOrgRef: row.tenantId ?? null, counterpartyOrgRef: row.counterpartyOrgRef ?? null,
 });
+
+/**
+ * 0193 — the audience of a marketplace message is the OTHER organization's
+ * current members. Derived, like a crew's, so a sender cannot address a
+ * message past the two parties, and bounded for the same reason a crew is.
+ */
+async function organizationAudience(d: DbOrTx, orgRef: string, at: Date): Promise<number[]> {
+  const rows = await d.select({ userId: organizationMemberships.userId, effectiveFrom: organizationMemberships.effectiveFrom, effectiveTo: organizationMemberships.effectiveTo })
+    .from(organizationMemberships)
+    .where(and(eq(organizationMemberships.orgRef, orgRef), eq(organizationMemberships.status, "active")))
+    .limit(MAX_CREW_AUDIENCE + 1);
+  if (rows.length > MAX_CREW_AUDIENCE) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `That organization exceeds the ${MAX_CREW_AUDIENCE}-member audience this board records.` });
+  }
+  const live = rows.filter(m => m.effectiveFrom.getTime() <= at.getTime() && (!m.effectiveTo || m.effectiveTo.getTime() > at.getTime()));
+  // Membership is not enough. A tender negotiation is marketplace business, and
+  // a driver or mechanic holds board.read without marketplace.read; sending it to
+  // them would put prices in front of people the marketplace itself would refuse.
+  // Resolved through the canonical role reader, one member at a time, so this
+  // rule cannot drift from the authorization map.
+  const audience: number[] = [];
+  for (const userId of Array.from(new Set(live.map(m => m.userId)))) {
+    if (permissionsFor(await listActiveUserRoleNames(userId)).includes(MARKETPLACE_CONVERSATION_PERMISSION)) audience.push(userId);
+  }
+  return audience;
+}
+
+/** Who inside either organization may take part in a tender conversation: whoever may read the marketplace. */
+const MARKETPLACE_CONVERSATION_PERMISSION = "marketplace.read" as const;
 
 /**
  * Resolve a channel and decide access in one place.
@@ -170,10 +202,19 @@ async function crewRelationship(d: DbOrTx, args: { crewRef: string; tenantId: st
 
 async function openChannel(d: DbOrTx, args: { channelRef: string; tenantId: string; viewer: Viewer; at?: Date }) {
   const row = (await d.select().from(messageChannels).where(eq(messageChannels.channelRef, args.channelRef)).limit(1))[0];
-  if (!row || row.tenantId !== args.tenantId) throw new TRPCError({ code: "NOT_FOUND", message: "No such channel" });
+  // A marketplace channel (0193) is the one kind that exists for an organization
+  // other than its owner: the bidder it was opened to. Any third organization
+  // still gets NOT FOUND, so a channel reference reveals nothing.
+  const party = !!row && (row.tenantId === args.tenantId || (row.type === "marketplace" && row.counterpartyOrgRef === args.tenantId));
+  if (!row || !party) throw new TRPCError({ code: "NOT_FOUND", message: "No such channel" });
   const channel = toChannel(row);
-  const access = mayOpen(channel, args.viewer);
+  const access = mayOpen(channel, { ...args.viewer, orgRef: args.viewer.orgRef ?? args.tenantId });
   if (!access.allowed) throw new TRPCError({ code: "FORBIDDEN", message: access.reason });
+  // Being in the right organization is not enough for a tender conversation:
+  // the reader must also be somebody that organization lets read the marketplace.
+  if (row.type === "marketplace" && !permissionsFor(args.viewer.roles).includes(MARKETPLACE_CONVERSATION_PERMISSION)) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Marketplace conversation — open to those who may read the marketplace" });
+  }
 
   // The crew boundary belongs here, not in whichever resolver remembered it.
   // It was enforced in read and post and absent from every messageRef path,
@@ -347,6 +388,25 @@ export const messageBoardRouter = router({
         recipients = current.map(m => m.userId);
       }
 
+      // 0193 — a marketplace conversation goes to the other organization and
+      // nobody else. Recipients are derived from that organization's current
+      // membership, so a sender cannot copy a third party in, and attachments
+      // are refused: the reader's authorization lives in a different tenant and
+      // there is no cross-organization authorizer for internal records.
+      const marketplaceOther = channelRow.type === "marketplace"
+        ? (channelRow.tenantId === acting.tenantId ? channelRow.counterpartyOrgRef : channelRow.tenantId)
+        : null;
+      if (channelRow.type === "marketplace") {
+        if (!marketplaceOther) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This marketplace channel names no counterparty" });
+        if (input.recipients.length) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Marketplace recipients are derived from the other organization's membership" });
+        }
+        if (input.attachments.length) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Attachments are not available on a marketplace channel: the other organization has no authorization path to this company's records" });
+        }
+        recipients = await organizationAudience(d, marketplaceOther, acceptedAt);
+      }
+
       // Every attachment is resolved before a single row is written. Validating
       // as we go would leave a message saved with the attachments that happened
       // to come before the forbidden one.
@@ -396,6 +456,16 @@ export const messageBoardRouter = router({
         }
         for (const userId of recipients) {
           await tx.insert(messageReceipts).values({ messageRef, userId, state: "accepted", acceptedAt });
+        }
+        if (marketplaceOther) {
+          // The other company learns of it through the inbox it already reads.
+          // Same transaction: a notification about a message that rolled back
+          // never exists.
+          await notifyOrganization(tx, {
+            orgRef: marketplaceOther, key: `MKT:conv:${messageRef}`,
+            title: `Message on ${channelRow.name}`.slice(0, 220), body: input.body.slice(0, 500),
+            deepLink: channelRow.marketplaceRef ? `/marketplace/postings/${channelRow.marketplaceRef}` : "/marketplace",
+          }, acceptedAt);
         }
       });
       const lagSeconds = Math.max(0, Math.round((now.getTime() - input.deviceCreatedAt.getTime()) / 1000));

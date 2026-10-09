@@ -2644,6 +2644,9 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "marketplace.preferredRemove": "marketplace.posting.manage",
   "marketplace.preferredList": "marketplace.read",
   "marketplace.postingInvitePreferred": "marketplace.posting.manage",
+  // 0193 — the conversation is a board channel; posting on it is board.post, listing it is board.read.
+  "marketplace.conversationOpen": "board.post",
+  "marketplace.conversations": "board.read",
 
   /* ---- v21.3: IFTA ---- */
   "ifta.distanceRecord": "ifta.distance.record",

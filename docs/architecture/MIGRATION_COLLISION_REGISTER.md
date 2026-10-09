@@ -43,6 +43,7 @@ and `0157` is historically used twice. None of those is reused.
 | 0190 | `0190_marketplace_contracts.sql` | `claude/leaseos-marketplace-bidding-h3stdw` | none yet | `6f52b57` | open branch | none | follows 0189 on the same branch |
 | 0191 | `0191_marketplace_social_layer.sql` | `claude/leaseos-marketplace-bidding-h3stdw` | none yet | `6f52b57` | open branch | none | follows 0190 on the same branch |
 | 0192 | `0192_marketplace_verified_readiness.sql` | `claude/leaseos-marketplace-bidding-h3stdw` | none yet | `6f52b57` | open branch | none (0197 is the next number any other branch holds) | follows 0191 on the same branch |
+| 0193 | `0193_marketplace_conversations.sql` | `claude/leaseos-marketplace-bidding-h3stdw` | none yet | `6f52b57` | open branch | none (0197 is the next number any other branch holds) | follows 0192 on the same branch; alters `messageChannels` only |
 
 ## Change log
 
@@ -53,3 +54,5 @@ and `0157` is historically used twice. None of those is reused.
   foundation after scanning every remote branch; the highest number held anywhere was `0188`. The same branch takes `0190` for checkpoint 2 and `0191` for checkpoint 3.
 * **2026-10-02**: the same branch takes `0192` for checkpoint 4 (verified readiness); a rescan found `0197` held by
   `claude/leaseos-intelligence-engine-cr2fg1` and nothing between.
+* **2026-10-08**: the same branch takes `0193` for checkpoint 6 (the private conversation on the board); it
+  alters `messageChannels` in place rather than adding a table, and `0197` remains the next number held elsewhere.
