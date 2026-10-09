@@ -1,4 +1,4 @@
--- 0255 — Sign & Attest, SA3: signable-field layouts on a template revision.
+-- 0258 — Sign & Attest, SA3: signable-field layouts on a template revision.
 --
 -- Slot: the first number no branch held at the 2026-10-04 scan of every remote branch
 -- (0242–0243 fleet-equipment-portfolio, 0244 document-control-g-disposal; main's head is 0241).
@@ -11,7 +11,7 @@
 -- foreign key: Document Control's template revisions (DC1/DC2) are not on main, and the design keys the
 -- layout this way precisely so this checkpoint does not wait for them.
 --
--- A released layout is immutable (0256); a change is a new version. Documents already opened from an
+-- A released layout is immutable (0259); a change is a new version. Documents already opened from an
 -- older version keep the fields they were opened with — they hold copies, never references to edit.
 
 CREATE TABLE `attestFieldLayouts` (

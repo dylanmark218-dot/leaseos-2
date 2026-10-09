@@ -10590,9 +10590,9 @@ export const attestEvents = mysqlTable("attestEvents", {
 export type AttestEventRow = typeof attestEvents.$inferSelect;
 
 /**
- * 0255 — Sign & Attest SA3: signable-field layouts on a template revision (design §3.8). Copied into
+ * 0258 — Sign & Attest SA3: signable-field layouts on a template revision (design §3.8). Copied into
  * `attestFields` (with `layoutRef`) when a document is opened from a released layout; released layouts
- * are immutable at the database (0256). `templateRevisionRef` is Document Control's reference held as a
+ * are immutable at the database (0259). `templateRevisionRef` is Document Control's reference held as a
  * string with no foreign key — DC's template revisions are not on main, and the design keys it this way.
  */
 export const attestFieldLayouts = mysqlTable("attestFieldLayouts", {

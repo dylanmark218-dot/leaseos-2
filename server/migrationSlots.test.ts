@@ -151,10 +151,10 @@ describe("the real tree", () => {
     expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0253_organization_knowledge_entries.sql"]);
     // Sign & Attest SA3 (layouts and their trigger-only guard) was built as 0245–0246 on 2026-10-04, when 0244 was the
     // highest slot held anywhere. While it was unmerged main took 0245, 0247 and 0250–0253, open branches took 0246,
-    // 0248, 0249 and 0254 (records file manager), so on merging main (8a500c1) SA3 moved, unchanged, to 0255–0256, the
-    // first slots free on main and on every remote ref.
-    expect(files.filter(f => /_sign_attest_layout(s|_guards)\.sql$/.test(f))).toEqual(["0255_sign_attest_layouts.sql", "0256_sign_attest_layout_guards.sql"]);
-    expect(headSlot(files)).toBe("0256");
+    // 0248, 0249 and 0254–0257 (records, analytics, marketplace, work calendar), so on merging main (8a500c1) SA3 moved,
+    // unchanged, to 0258–0259, the first slots free on main and on every remote ref at the pre-push scan.
+    expect(files.filter(f => /_sign_attest_layout(s|_guards)\.sql$/.test(f))).toEqual(["0258_sign_attest_layouts.sql", "0259_sign_attest_layout_guards.sql"]);
+    expect(headSlot(files)).toBe("0259");
   });
 
   it("keeps the reserved slots empty", () => {

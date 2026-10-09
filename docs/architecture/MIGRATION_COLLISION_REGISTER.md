@@ -756,20 +756,22 @@ register text alike: nothing claims `0245`–`0249`.
   released layouts immutable and never deleted; `attestArtifacts` never rewritten or deleted, a filing pointer added once).
 * Superseded by the move below: SA3 never merged under these numbers.
 
-## Sign & Attest SA3 renumbered to `0255`–`0256` (2026-10-08, `main` = `8a500c1`, `claude/leaseos-sign-attest-design-5993ar`)
+## Sign & Attest SA3 renumbered to `0258`–`0259` (2026-10-09, `main` = `8a500c1`, `claude/leaseos-sign-attest-design-5993ar`)
 
 | Number | Migration file | Was | Branch | PR | Status | Collision | Resolution |
 |---|---|---|---|---|---|---|---|
-| 0255 | `0255_sign_attest_layouts.sql` | `0245` (→ `0249`, never pushed) | `claude/leaseos-sign-attest-design-5993ar` | none yet | claimed | `0245` taken by `main` | moved |
-| 0256 | `0256_sign_attest_layout_guards.sql` | `0246` (→ `0250`, never pushed) | `claude/leaseos-sign-attest-design-5993ar` | none yet | claimed | `0246` held by `claude/relaxed-carson-qfcopf` | moved |
+| 0258 | `0258_sign_attest_layouts.sql` | `0245` (→ `0249`, `0255`, never pushed) | `claude/leaseos-sign-attest-design-5993ar` | none yet | claimed | `0245` taken by `main` | moved |
+| 0259 | `0259_sign_attest_layout_guards.sql` | `0246` (→ `0250`, `0256`, never pushed) | `claude/leaseos-sign-attest-design-5993ar` | none yet | claimed | `0246` held by `claude/relaxed-carson-qfcopf` | moved |
 
 Built as `0245`–`0246` on 2026-10-04, when `0244` was the highest slot held anywhere. While SA3 was unmerged, `main` took
 `0245` (Client Services Portal), `0247` (billing) and `0250`–`0253` (source profiles; AIL-1A/1B), and open branches took
-`0246`, `0248`, `0249` and `0254` (`claude/leaseos-records-file-manager-bqgyjk`). A first merge of `main` `a16ff20` picked
-`0249`–`0250` from a scan that was stale before it would have been pushed (`main` had since taken `0250`); the owner
-stopped it, and it was never pushed. The pre-push scan of `main` `8a500c1` and every remote ref, files and register text
-alike, finds nothing at or above `0255`. SQL unchanged; only the headers record the move.
+`0246`, `0248`, `0249`, `0254` (records file manager), `0255` (analytics report runs), `0256` (marketplace conversations)
+and `0257` (work calendar). Two choices never reached the remote: `0249`–`0250`, from a scan that was stale before it
+would have been pushed (the owner stopped it), and `0255`–`0256`, taken by other branches while the gate ran and caught
+by the pre-push rescan. The pre-push rescan of `main` `8a500c1` and all 173 remote refs, files and register text alike,
+finds nothing at or above `0258` (one register names `0258` as its next free, which is not a claim). SQL unchanged; only
+the headers record the moves.
 
-`server/migrationSlots.test.ts` pins the head at `0256` and asserts the two files by name.
+`server/migrationSlots.test.ts` pins the head at `0259` and asserts the two files by name.
 
-**Next free number for new work: `0257`.** Re-check with the scan immediately before pushing.
+**Next free number for new work: `0260`.** Re-check with the scan immediately before pushing.
