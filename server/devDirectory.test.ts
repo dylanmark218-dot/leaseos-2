@@ -256,13 +256,16 @@ describe("C — access is derived from the server, and agrees with it", () => {
 describe("D — configuration is reported as presence, never as a value", () => {
   it("reads names from process.env, import.meta.env and env.ts's names-only inventories, without Vite's own flags", () => {
     expect(envReadsIn("x.ts", `process.env.A_ONE; process.env["B_TWO"]; import.meta.env.VITE_C; import.meta.env.DEV; import.meta.env.MODE;`).sort()).toEqual(["A_ONE", "B_TWO", "VITE_C"]);
+    // A function handed the environment as `env` — how trustProxySetting, llmConfig and installAnalytics read it.
+    expect(envReadsIn("y.ts", `function f(env: Record<string, string | undefined>) { return [env.D_FOUR?.trim(), env["E_FIVE"], env.DEV, other.F_SIX]; }`).sort()).toEqual(["D_FOUR", "E_FIVE"]);
     expect(envReadsIn("server/_core/env.ts", `export const SECRET_KEY_ENV_VARS = { active: { M: "LEASEOS_KEY_M" } };`)).toEqual(["LEASEOS_KEY_M"]);
   });
 
   it("never carries a value: every variable the code reads is planted with a sentinel, and none appears", () => {
     const names = envPresence(ROOT, {}).map(v => v.name);
     expect(names.length).toBeGreaterThan(20);
-    expect(names).toEqual(expect.arrayContaining(["JWT_SECRET", "OAUTH_SERVER_URL", "VITE_APP_ID", "VITE_OAUTH_PORTAL_URL", "DATABASE_URL", "LEASEOS_KEY_MFA_V1", "AB_511_API_KEY"]));
+    expect(names).toEqual(expect.arrayContaining(["JWT_SECRET", "OAUTH_SERVER_URL", "VITE_APP_ID", "VITE_OAUTH_PORTAL_URL", "DATABASE_URL", "LEASEOS_KEY_MFA_V1", "AB_511_API_KEY",
+      "LEASEOS_TRUST_PROXY", "LEASEOS_ALLOWED_ORIGINS", "LEASEOS_ROUTING_PROVIDER", "LIVE_ASSIST_ENABLED", "LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "VITE_ANALYTICS_ENDPOINT", "VITE_ANALYTICS_WEBSITE_ID"]));
     const planted = Object.fromEntries(names.map((n, i) => [n, `sentinel-${i}-q7Zx${"k".repeat(i % 5)}-${n.toLowerCase()}`]));
     const out = envPresence(ROOT, planted);
     expect(out.every(v => v.present)).toBe(true);
