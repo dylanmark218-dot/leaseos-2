@@ -9,6 +9,10 @@
  * The names come from the source, not from a list kept here:
  *   - every `process.env.NAME` read in non-test server code,
  *   - every `import.meta.env.NAME` read in client code (Vite exposes only `VITE_*` to the browser),
+ *   - every `env.NAME` — this codebase's convention for a function that is handed the environment
+ *     (`trustProxySetting(env)`, `llmConfig(env)`, `installAnalytics(doc, env)`) so a test can pass
+ *     its own. Without this the report missed LEASEOS_TRUST_PROXY, LEASEOS_ALLOWED_ORIGINS and the
+ *     LLM_* settings, which are read only that way,
  *   - every UPPER_SNAKE string inside `server/_core/env.ts`'s names-only inventories
  *     (`SECRET_KEY_ENV_VARS`, `TRANSPORT_FEED_ENV_VARS`), which are read indirectly by name.
  *
@@ -34,18 +38,20 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+/** `process.env`, `import.meta.env`, or an identifier named `env` (a function handed the environment). */
+const isEnvOwner = (e: ts.Expression): boolean => {
+  const owner = e.getText().replace(/\s/g, "");
+  return owner === "process.env" || owner === "import.meta.env" || owner === "env";
+};
+
 /** Every environment name one file reads. Pure over its text. */
 export function envReadsIn(file: string, source: string): string[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const names = new Set<string>();
   const visit = (n: ts.Node) => {
-    if (ts.isPropertyAccessExpression(n) && NAME.test(n.name.text)) {
-      const owner = n.expression.getText().replace(/\s/g, "");
-      if (owner === "process.env" || (owner === "import.meta.env" && !VITE_BUILTINS.has(n.name.text))) names.add(n.name.text);
-    }
-    if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) && NAME.test(n.argumentExpression.text)) {
-      const owner = n.expression.getText().replace(/\s/g, "");
-      if (owner === "process.env" || owner === "import.meta.env") names.add(n.argumentExpression.text);
+    if (ts.isPropertyAccessExpression(n) && NAME.test(n.name.text) && isEnvOwner(n.expression) && !VITE_BUILTINS.has(n.name.text)) names.add(n.name.text);
+    if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) && NAME.test(n.argumentExpression.text) && isEnvOwner(n.expression) && !VITE_BUILTINS.has(n.argumentExpression.text)) {
+      names.add(n.argumentExpression.text);
     }
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && INVENTORIES.has(n.name.text) && n.initializer) {
       const strings = (m: ts.Node) => {
