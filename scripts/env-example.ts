@@ -16,6 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { envPresence, type EnvVariable } from "../server/_core/devDirectory/envPresence";
+import { DIRECT_READ_ENV_VARS } from "../server/_core/env";
 
 /** Set by the tooling that runs the code, never by an operator's environment file. */
 export const SET_BY_TOOLING: Record<string, string> = {
@@ -23,8 +24,15 @@ export const SET_BY_TOOLING: Record<string, string> = {
   VITEST: "set by the test runner",
 };
 
+/**
+ * One variable. Where a decision exists (`DIRECT_READ_ENV_VARS`) it is printed with what happens when
+ * the variable is unset. Which files read it is deliberately NOT printed: that list changes whenever
+ * code moves, and every such change would fail the drift test for a reason unrelated to configuration.
+ * `pnpm dev` → `/dev` shows the readers.
+ */
 function block(v: EnvVariable): string {
-  return `# read in: ${v.readIn.join(", ")}\n${v.name}=\n`;
+  const d = (DIRECT_READ_ENV_VARS as Record<string, { requirement: string; whenUnset: string } | undefined>)[v.name];
+  return d ? `# ${d.requirement}. Unset: ${d.whenUnset}\n${v.name}=\n` : `${v.name}=\n`;
 }
 
 /** The file's text for a list of variables. Pure, so the test renders it without touching the disk. */
