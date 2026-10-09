@@ -20,7 +20,7 @@ describe("trips.mine — preconditions", () => {
 
 const d = URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let seq = 199_000_000 + Math.floor(Math.random() * 50_000);
+let seq = 202_000_000 + Math.floor(Math.random() * 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 const caller = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 beforeAll(() => { if (URL) pool = mysql.createPool({ uri: URL, connectionLimit: 3 }); });
@@ -79,5 +79,40 @@ d("trips.mine", () => {
     await operator(A, twice);
     await operator(A, twice);
     await expect(caller(twice).fieldRoute.trips.mine()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+});
+
+d("D7 — trip writes follow ownership, through the real router", () => {
+  it("lets a driver move their own trip, and answers a colleague's or another organization's as not found", async () => {
+    const A = await org(), B = await org();
+    const me = await person(A, ["driver"]);
+    const mine = await operator(A, me);
+    const colleague = await operator(A, null);
+    const foreign = await operator(B, null);
+    const own = await trip(A, mine, "planned");
+    const theirs = await trip(A, colleague, "planned");
+    const elsewhere = await trip(B, foreign, "planned");
+
+    await expect(caller(me).fieldRoute.trips.update({ id: own, status: "loading" })).resolves.toBe(true);
+    for (const id of [theirs, elsewhere]) {
+      await expect(caller(me).fieldRoute.trips.update({ id, status: "loading" })).rejects.toMatchObject({ code: "NOT_FOUND", message: `Trip ${id} not found` });
+      await expect(caller(me).fieldRoute.tripStops.create({ tripId: id, stopType: "load", sequence: 1 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    const statusOf = async (id: number) => (await pool.execute<mysql.RowDataPacket[]>("SELECT status FROM trips WHERE id = ?", [id]))[0][0].status;
+    expect(await statusOf(theirs)).toBe("planned");
+    expect(await statusOf(elsewhere)).toBe("planned");
+  });
+
+  it("refuses a driver creating or cancelling a trip, and lets dispatch do both", async () => {
+    const A = await org();
+    const me = await person(A, ["driver"]);
+    const dispatcher = await person(A, ["dispatcher"]);
+    const mine = await operator(A, me);
+    const own = await trip(A, mine, "planned");
+
+    await expect(caller(me).fieldRoute.trips.create({ tripNumber: `T-${rnd()}` })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(me).fieldRoute.trips.update({ id: own, status: "cancelled" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(Number(await caller(dispatcher).fieldRoute.trips.create({ tripNumber: `T-${rnd()}` }))).toBeGreaterThan(0);
+    await expect(caller(dispatcher).fieldRoute.trips.update({ id: own, status: "cancelled" })).resolves.toBe(true);
   });
 });

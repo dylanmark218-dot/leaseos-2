@@ -19,6 +19,7 @@ import {
   maintenanceDefects,
   proposalFields,
   tripStops,
+  trips,
   units,
   userRoleAssignments,
   expenseRecords,
@@ -40,7 +41,7 @@ import {
   type Fingerprint,
   type PriorCapture,
 } from "./documentFingerprint";
-import { getDb, proposalAnchorRefusal } from "../db";
+import { getDb, operatorForUserInScope, proposalAnchorRefusal } from "../db";
 import { AmbiguousOrganization, resolveActingScope } from "./actingScope";
 import { rowInTenant } from "./learningScope";
 import { FORMS, commitProposal, type CommittedField } from "./aiProposal";
@@ -52,6 +53,7 @@ import {
 } from "./assistantCommitAdapters";
 import {
   authorize,
+  permissionsFor,
   type Permission,
   type RoleGrant,
 } from "./recordsAuthorization";
@@ -266,6 +268,18 @@ export async function executeAssistantCommit(args: {
           `Target write refused: ${decision.detail ?? targetPermission}`,
         ],
       };
+    }
+
+    // D7 — trip.write alone writes only trips assigned to the committer's own operator record, as
+    // `fieldRoute.tripStops.update` enforces. Without trip.write_any, a stop on another operator's
+    // trip is "not found" — worded as for a stop that does not exist.
+    if (plan.intent.kind === "trip_stop_update" && !permissionsFor(decision.effectiveRoles).includes("trip.write_any")) {
+      const stop = (await tx.select({ tripId: tripStops.tripId }).from(tripStops).where(eq(tripStops.id, plan.intent.targetRecordId)).limit(1))[0];
+      const owner = stop ? (await tx.select({ operatorId: trips.operatorId }).from(trips).where(eq(trips.id, stop.tripId)).limit(1))[0]?.operatorId ?? null : null;
+      const me = await operatorForUserInScope(args.actorUserId, { tenantId: actingTenant }, tx);
+      if (me.kind !== "resolved" || owner == null || owner !== me.operatorId) {
+        return { committed: false as const, refusals: ["Target trip stop not found"] };
+      }
     }
 
     // Fingerprint gate. This is a step the service takes, not a check a caller

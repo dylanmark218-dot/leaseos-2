@@ -15,7 +15,7 @@ beforeAll(async () => {
   pool = mysql.createPool({ uri: URL, connectionLimit: 4 });
 });
 
-async function role(userId: number, name: "office" | "management" | "bookkeeper" | "dispatcher") {
+async function role(userId: number, name: "office" | "management" | "bookkeeper" | "dispatcher" | "driver") {
   await grantUserRole({
     userId,
     role: name,
@@ -106,6 +106,42 @@ d("typed Assistant commit service", () => {
     expect(receipts).toHaveLength(1);
     expect(receipts[0].requiredPermission).toBe("trip.write");
     expect(String(receipts[0].fieldManifestHash)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("D7 — a driver commits a stop on their own trip, and not on a colleague's", async () => {
+    const driver = nextUser();
+    await role(driver, "driver");
+    // The historical single tenant: an operator with no ownership row is its.
+    const [mine] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (name, userId) VALUES (?, ?)", [key("DRV"), driver]);
+    const [theirs] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (name, userId) VALUES (?, NULL)", [key("DRV")]);
+
+    const unloadOn = async (operatorId: number) => {
+      const [t] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO trips (tripNumber, tripType, status, operatorId) VALUES (?, 'one_way', 'planned', ?)", [key("TRP").slice(0, 30), operatorId]);
+      const tripId = Number(t.insertId);
+      const [st] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO tripStops (tripId, stopType, sequence, notes) VALUES (?, 'unload', 1, 'untouched')", [tripId]);
+      const stopId = Number(st.insertId);
+      const proposalId = key("PROP-D7");
+      await pool.execute(
+        `INSERT INTO assistantProposals
+         (tenantId, tenantDerivedFrom, proposalId, formKey, formVersion, title, targetRef, targetRecordId,
+          eventDateLocal, utcOffsetMinutes, tripId, createdByUserId, readBack, readBackAcknowledged, commitState)
+         VALUES ('default', 'single_tenant_fallback', ?, 'unload_stop', 1, 'Unload stop', ?, ?, '2026-09-09', -360,
+                 ?, ?, 'confirmed readback', 1, 'awaiting_readback')`,
+        [proposalId, `TRIP-${tripId} unload stop`, stopId, tripId, driver]
+      );
+      await insertFields(proposalId, [["waitMinutes", "Wait", 8], ["quantity", "Quantity", 8000], ["measurementMethod", "Measured by", "Meter"]]);
+      return { proposalId, stopId };
+    };
+
+    const colleague = await unloadOn(Number(theirs.insertId));
+    const refused = await executeAssistantCommit({ proposalId: colleague.proposalId, actorUserId: driver });
+    expect(refused).toMatchObject({ committed: false, refusals: ["Target trip stop not found"] });
+    const [after] = await pool.execute<mysql.RowDataPacket[]>("SELECT notes, waitMinutes FROM tripStops WHERE id = ?", [colleague.stopId]);
+    expect(after[0].notes).toBe("untouched");
+    expect(after[0].waitMinutes).toBeNull();
+
+    const own = await unloadOn(Number(mine.insertId));
+    expect((await executeAssistantCommit({ proposalId: own.proposalId, actorUserId: driver })).committed).toBe(true);
   });
 
   it("creates an advisory defect observation and cross-checks the structured unit id", async () => {

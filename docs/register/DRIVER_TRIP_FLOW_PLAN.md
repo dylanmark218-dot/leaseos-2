@@ -245,6 +245,51 @@ Proposed in review on 2026-10-09 and confirmed by the owner, all four as recomme
   organization-wide `fieldRoute.trips.list` filtered on the phone. `trips.list` itself is unchanged
   and still answers anyone holding `trip.read`, drivers included; narrowing it is a separate change.
 
+### Trip-read authorization — D5 to D8, decided 2026-10-09
+
+The G1.1 audit found that `trip.read` meant three different things: reading a trip a procedure has
+already narrowed to the caller, reading every trip in the organization, and (through `trip.write`)
+changing any trip in it. Drivers held all three.
+
+- **D5 — organization-wide trip reads are their own permission.** `trip.read_all`, granted to every
+  role that held `trip.read` except driver (dispatcher, mechanic, shop lead, safety, office,
+  management, legal, auditor). `fieldRoute.trips.list` moves to it; `fieldRoute.trips.mine` stays on
+  `trip.read`. Rejected: gating the list on `dispatch.read`, which would have taken it from mechanics,
+  shop leads, safety and legal for no stated reason. `trip.read_all` grants a list and nothing else —
+  each procedure keeps its own permission and scoping.
+- **D6 — the Active Trip widget reads by permission.** Offered on `trip.read` (gated on `trips.mine`),
+  so drivers keep it; its reader lists the organization's trips only for a role holding
+  `trip.read_all`, and a driver's tile reads `trips.mine`. Before, a driver's tile could open any
+  organization trip by its number. The called procedure remains the boundary, not the registry.
+- **D7 — a driver writes only their own trip.** `trips.create`, `trips.update`, `tripStops.create`,
+  `tripStops.update` and the assistant's stop commit were scoped to the organization only: a driver
+  could change or cancel another driver's trip. Owner's decisions, 2026-10-09: a new
+  `trip.write_any` (dispatcher, office, management) writes any trip in the organization and alone may
+  create or cancel one; `trip.write` without it (a driver) writes only trips assigned to their own
+  operator record — moving them forward, editing their stops — and another operator's trip answers
+  "not found". No operator record, or two, writes nothing. Mechanic, shop lead, safety, legal and
+  auditor still hold no `trip.write`. The manager override stays deferred.
+- **D8 — every trip's stops is an organization-wide read.** `tripStops.list` without a trip now needs
+  `trip.read_all` in the acting organization; with a trip it stays on `trip.read`, the trip still
+  checked against the organization. The AI tool `read.tripStops` calls the procedure as the driver,
+  so the procedure is its boundary; the tool caller is not wired into production yet.
+
+Still open from the same audit, not changed here: universal search and the timeline list trips under
+`trip.read` (`surfacesService.ts:346, :423`), and two non-self-scoped analytics metrics require only
+`trip.read` (`metricRegistry.ts:74, :87`). Per-trip reads (a named trip's stops) are organization-
+scoped, not owner-scoped; that belongs with D7's matrix.
+
+### Showcase exposure — finding, 2026-10-09
+
+`/showcase/*` routes are mounted in production builds (`App.tsx:107-114`, no `import.meta.env.DEV`
+guard). They read **real** procedures as the signed-in user — `/showcase/trips` lists the
+organization's trips through `fieldRoute.trips.list` — under a banner that says "Demonstration data".
+Writes are refused by a client-side tRPC link (`showcaseGuard`), which is a convenience, not a
+boundary: the server authorizes every call either way, so nothing here exceeds the caller's own
+permissions. The defects are the misleading banner and production exposure. Proposed separately:
+either guard the routes to development builds (as `/dev` is, with the built-output exclusion check),
+or keep them and replace the banner with one that says the data is live. Not changed here.
+
 ### Build order this implies
 
 The server prerequisites come before any driver screen that depends on them. A *Depart* button over

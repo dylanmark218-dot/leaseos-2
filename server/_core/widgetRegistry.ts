@@ -227,7 +227,10 @@ export const WIDGET_DEFINITIONS = {
     optionsSchema: {},
   },
   activeTrip: {
-    key: "activeTrip", title: "Active Trip", procedure: "trips.list", scope: "trip",
+    // D6 — gated on the narrowest read the tile needs (`trips.mine`, trip.read), so a driver is still
+    // offered it. The reader (server/widgetSources.ts) reads the organization's list only for a role
+    // holding trip.read_all; `trips.list` itself refuses anyone else.
+    key: "activeTrip", title: "Active Trip", procedure: "trips.mine", scope: "trip",
     variants: ["status", "timeline", "map", "detail"], defaultVariant: "timeline", refreshSeconds: 30,
     // B25: was `device_local`, which the device cannot honour. A trip is a
     // server record a dispatcher can reassign; the device knows only what it

@@ -21,13 +21,17 @@ const state = vi.hoisted(() => ({
   raceLost: false,
   operator: { kind: "resolved", operatorId: 7 } as { kind: "resolved"; operatorId: number } | { kind: "none" } | { kind: "ambiguous" },
   listedFor: [] as number[],
+  role: "dispatcher",
+  stopsListed: [] as (number | undefined)[],
+  stopWrites: [] as string[],
+  stopTripId: 1 as number | null,
 }));
 
 vi.mock("./db", async importOriginal => ({
   ...(await importOriginal<typeof import("./db")>()),
   getDb: async () => ({}) as never,
   listRoleGrantsInActingOrganization: async () => ({
-    grants: [{ role: "dispatcher", scopeType: "organization", orgRef: "default", scopeRef: null }],
+    grants: [{ role: state.role, scopeType: "organization", orgRef: "default", scopeRef: null }],
     organization: "default",
   }),
   recordAuthorizationDecision: async () => 1,
@@ -42,6 +46,10 @@ vi.mock("./db", async importOriginal => ({
   unitInScope: async () => true,
   createTrip: async (input: Record<string, unknown>) => { state.created.push(input); return 1; },
   actingScopeFor: async () => ({ tenantId: "default" }),
+  listTripStops: async (tripId: number | undefined) => { state.stopsListed.push(tripId); return []; },
+  createTripStop: async () => { state.stopWrites.push("create"); return 1; },
+  updateTripStop: async () => { state.stopWrites.push("update"); return true; },
+  tripStopTripId: async () => state.stopTripId,
   operatorForUserInScope: async () => state.operator,
   listOpenTripsForOperator: async (operatorId: number) => { state.listedFor.push(operatorId); return [{ id: 1, tripNumber: "T-1", status: "planned", jobId: 3, unitId: 9, operatorId, startedAt: null }]; },
 }));
@@ -73,6 +81,10 @@ beforeEach(() => {
   state.raceLost = false;
   state.operator = { kind: "resolved", operatorId: 7 };
   state.listedFor = [];
+  state.role = "dispatcher";
+  state.stopsListed = [];
+  state.stopWrites = [];
+  state.stopTripId = 1;
 });
 
 describe("trips.create starts every trip planned", () => {
@@ -180,5 +192,104 @@ describe("trips.mine answers only for the caller's own operator", () => {
     state.operator = { kind: "ambiguous" };
     await expect(caller().fieldRoute.trips.mine()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(state.listedFor).toEqual([]);
+  });
+});
+
+describe("D8 — tripStops.list: one trip's stops on trip.read, every trip's on trip.read_all", () => {
+  it("refuses a driver every trip's stops, and lists nothing", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.tripStops.list()).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("trip.read_all") });
+    await expect(caller().fieldRoute.tripStops.list({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(state.stopsListed).toEqual([]);
+  });
+
+  it("still gives a driver the stops of a named trip", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.tripStops.list({ tripId: 5 })).resolves.toEqual([]);
+    expect(state.stopsListed).toEqual([5]);
+  });
+
+  it("gives a dispatcher every trip's stops", async () => {
+    await expect(caller().fieldRoute.tripStops.list()).resolves.toEqual([]);
+    expect(state.stopsListed).toEqual([undefined]);
+  });
+});
+
+describe("D5 — trips.list through the real gate", () => {
+  it("refuses a driver and serves a dispatcher", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.trips.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller().fieldRoute.trips.mine()).resolves.toMatchObject({ operatorId: 7 });
+    state.role = "dispatcher";
+    await expect(caller().fieldRoute.trips.list()).resolves.toBeDefined();
+  });
+});
+
+describe("D7 — a driver writes only their own trip; creating and cancelling are dispatch's", () => {
+  const colleagues = () => { state.trip = { ...state.trip!, operatorId: 8 }; };
+
+  it("lets a driver move their own trip forward", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.trips.update({ id: 1, status: "loading" })).resolves.toBe(true);
+    expect(state.writes).toHaveLength(1);
+  });
+
+  it("answers another operator's trip as not found, for a move or a note, writing nothing", async () => {
+    state.role = "driver";
+    colleagues();
+    await expect(caller().fieldRoute.trips.update({ id: 1, status: "loading" })).rejects.toMatchObject({ code: "NOT_FOUND", message: "Trip 1 not found" });
+    await expect(caller().fieldRoute.trips.update({ id: 1, notes: "mine now" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(state.writes).toEqual([]);
+  });
+
+  it("refuses a driver cancelling even their own trip", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.trips.update({ id: 1, status: "cancelled" })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("trip.write_any") });
+    expect(state.writes).toEqual([]);
+  });
+
+  it("refuses a driver creating a trip, before anything is looked up or written", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.trips.create({ tripNumber: "T-9", unitId: 9 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(state.created).toEqual([]);
+  });
+
+  it("fails closed for a driver with no operator record, or two", async () => {
+    state.role = "driver";
+    for (const op of [{ kind: "none" }, { kind: "ambiguous" }] as const) {
+      state.operator = op;
+      await expect(caller().fieldRoute.trips.update({ id: 1, status: "loading" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller().fieldRoute.tripStops.create({ tripId: 1, stopType: "load", sequence: 1 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    expect(state.writes).toEqual([]);
+    expect(state.stopWrites).toEqual([]);
+  });
+
+  it("lets a driver add and edit stops on their own trip only", async () => {
+    state.role = "driver";
+    await expect(caller().fieldRoute.tripStops.create({ tripId: 1, stopType: "load", sequence: 1 })).resolves.toBe(1);
+    await expect(caller().fieldRoute.tripStops.update({ id: 5, notes: "gate 2" })).resolves.toBe(true);
+    colleagues();
+    await expect(caller().fieldRoute.tripStops.create({ tripId: 1, stopType: "load", sequence: 2 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller().fieldRoute.tripStops.update({ id: 5, notes: "x" })).rejects.toMatchObject({ code: "NOT_FOUND", message: "Trip stop 5 not found" });
+    expect(state.stopWrites).toEqual(["create", "update"]);
+  });
+
+  it("refuses a driver a stop that belongs to no trip", async () => {
+    state.role = "driver";
+    state.stopTripId = null;
+    await expect(caller().fieldRoute.tripStops.update({ id: 5, notes: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("leaves dispatch able to create, write, cancel and add stops on any operator's trip", async () => {
+    colleagues();
+    await expect(caller().fieldRoute.trips.create({ tripNumber: "T-9" })).resolves.toBe(1);
+    await expect(caller().fieldRoute.trips.update({ id: 1, status: "cancelled" })).resolves.toBe(true);
+    await expect(caller().fieldRoute.tripStops.create({ tripId: 1, stopType: "load", sequence: 1 })).resolves.toBe(1);
+    for (const role of ["office", "management"]) {
+      state.role = role;
+      state.trip = { status: "planned", operatorId: 8, unitId: 9, jobId: 3 };
+      await expect(caller().fieldRoute.trips.update({ id: 1, status: "loading" }), role).resolves.toBe(true);
+    }
   });
 });

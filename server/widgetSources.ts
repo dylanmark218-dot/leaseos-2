@@ -39,7 +39,7 @@ type Caller = {
   /** The legacy FieldRoute lists live under fieldRoute.*; their procedure names are jobs.list / trips.list / documents.list. */
   fieldRoute: {
     jobs: { list: () => Promise<readonly JobRow[]> };
-    trips: { list: () => Promise<readonly TripRow[]> };
+    trips: { list: () => Promise<readonly TripRow[]>; mine: () => Promise<{ operatorId: number; trips: readonly TripRow[] }> };
     identity: { documents: { list: (input?: { ownerType: "operator"; ownerId: number }) => Promise<readonly DocRow[]> } };
   };
 };
@@ -162,10 +162,20 @@ export function widgetReaderFor(actor: RoleActor, callerFor: (userId: number) =>
       case "activeTrip": {
         if (!task.subjectRef) return { state: "unknown", reason: "no trip selected for this tile" };
         try {
-          const trip = byRef(await caller.fieldRoute.trips.list(), task.subjectRef, t => t.tripNumber);
+          /*
+           * D6 — the trips this person may read, by what the acting role holds. With `trip.read_all`
+           * (dispatch, office, supervision) the organization's list; without it (a driver) only their
+           * own open trips, from `trips.mine`. This used to read `trips.list` for everyone, so a
+           * driver's tile could open any trip in the organization by its number. The procedure called
+           * is still the boundary: `trips.list` refuses a caller without `trip.read_all` whatever this
+           * branch decides.
+           */
+          const orgWide = actor.permissions.includes("trip.read_all");
+          const readable = orgWide ? await caller.fieldRoute.trips.list() : (await caller.fieldRoute.trips.mine()).trips;
+          const trip = byRef(readable, task.subjectRef, t => t.tripNumber);
           return trip
             ? { state: "ok", value: trip, provenance: SYSTEM(), deepLink: { portal: "driver", route: `/portal/driver?trip=${encodeURIComponent(trip.tripNumber)}` } }
-            : { state: "unknown", reason: `no trip matches ${task.subjectRef} among the trips this person may read` };
+            : { state: "unknown", reason: `no trip matches ${task.subjectRef} among the trips this person may read${orgWide ? "" : " (their own open trips)"}` };
         } catch (e) { return failed("Active trip", e); }
       }
       case "documentExpiry": {

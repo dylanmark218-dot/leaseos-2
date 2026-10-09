@@ -440,8 +440,16 @@ d("B20.6 — the acts that create fact, not just report it", () => {
     expect(
       await attempt(() => caller.fieldRoute.identity.jobUnits.create(gateProbe()))
     ).toBe("forbidden");
-    // But their own trip and load work goes through.
-    expect(await attempt(() => caller.fieldRoute.trips.list(gateProbe()))).toBe("passed_gate");
+    // But their own trip work goes through — their own trips, not the organization's list (D5).
+    expect(await attempt(() => caller.fieldRoute.trips.mine())).toBe("passed_gate");
+    expect(await attempt(() => caller.fieldRoute.trips.list(gateProbe()))).toBe("forbidden");
+  });
+
+  it("D5 — lists the organization's trips only for roles holding trip.read_all", async () => {
+    for (const role of ["dispatcher", "office", "management", "auditor", "mechanic", "shop_lead", "safety", "legal"]) {
+      const caller = callerFor(await userWithRoles([role]));
+      expect(await attempt(() => caller.fieldRoute.trips.list(gateProbe())), role).toBe("passed_gate");
+    }
   });
 
   it("refuses an auditor every write on the operational surface", async () => {

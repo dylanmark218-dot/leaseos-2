@@ -135,6 +135,12 @@ export type Permission =
   /* --- B20.6: the remaining operational surface --- */
   | "job.read" | "job.write"
   | "trip.read" | "trip.write"
+  // D5 (DRIVER_TRIP_FLOW_PLAN.md) — every trip in the organization, as a list. `trip.read` alone reads
+  // trips a procedure has already narrowed to the caller (`trips.mine`); a driver does not hold this.
+  | "trip.read_all"
+  // D7 — write any trip in the organization, and create trips. `trip.write` alone writes only trips
+  // assigned to the caller's own operator record (a driver); creating and cancelling are dispatch's.
+  | "trip.write_any"
   | "load.read" | "load.write"
   | "manifest.read" | "manifest.write"
   | "delivery.read" | "delivery.write"
@@ -627,7 +633,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "job.read",
     "job.write",
     "trip.read",
+    "trip.read_all",
     "trip.write",
+    "trip.write_any",
     "load.read",
     "manifest.read",
     "delivery.read",
@@ -743,6 +751,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "reference.read",
     "job.read",
     "trip.read",
+    "trip.read_all",
     "scan.read",
     "assistant.read",
     "assistant.use",
@@ -836,6 +845,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "reference.read",
     "job.read",
     "trip.read",
+    "trip.read_all",
     "scan.read",
     "assistant.read",
     "assistant.use",
@@ -998,6 +1008,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "compliance.review",
     "job.read",
     "trip.read",
+    "trip.read_all",
     "load.read",
     "manifest.read",
     "fleet.read",
@@ -1155,7 +1166,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "job.read",
     "job.write",
     "trip.read",
+    "trip.read_all",
     "trip.write",
+    "trip.write_any",
     "load.read",
     "load.write",
     "manifest.read",
@@ -1454,7 +1467,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "job.read",
     "job.write",
     "trip.read",
+    "trip.read_all",
     "trip.write",
+    "trip.write_any",
     "load.read",
     "load.write",
     "manifest.read",
@@ -1708,6 +1723,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "compliance.read",
     "job.read",
     "trip.read",
+    "trip.read_all",
     "load.read",
     "manifest.read",
     "hos.read",
@@ -1748,6 +1764,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "tax.year_end.read",
     "job.read",
     "trip.read",
+    "trip.read_all",
     "load.read",
     "manifest.read",
     "delivery.read",
@@ -3067,7 +3084,7 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "jobs.list": "job.read",
   "jobs.byCode": "job.read",
   "jobs.create": "job.write",
-  "trips.list": "trip.read",
+  "trips.list": "trip.read_all",
   // S1 — the caller's own open trips, through their own operator record. Same permission as the
   // list; the procedure itself narrows to the caller, so a driver no longer needs the whole list.
   "trips.mine": "trip.read",

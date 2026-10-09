@@ -76,6 +76,22 @@ async function scopeFor(userId: number) {
   return { tenantId: (await resolveActingScope(db, userId)).tenantId };
 }
 
+/**
+ * D7 — whose trips this caller may write, decided on the grants of the acting organization. With
+ * `trip.write_any` (dispatch, office, management) any trip in it; otherwise only trips assigned to
+ * the caller's own operator record. No record, or two, and the answer is "none of them": the
+ * ownership check fails closed, never falls back to the user id.
+ */
+type TripWriteAuthority = { any: true } | { any: false; operatorId: number | null };
+async function tripWriteAuthority(userId: number): Promise<TripWriteAuthority> {
+  const { grants } = await listRoleGrantsInActingOrganization(userId);
+  if (permissionsFor(grants.map(g => g.role)).includes("trip.write_any")) return { any: true };
+  const op = await operatorForUserInScope(userId, await actingScopeFor(userId));
+  return { any: false, operatorId: op.kind === "resolved" ? op.operatorId : null };
+}
+const mayWriteTrip = (a: TripWriteAuthority, tripOperatorId: number | null) =>
+  a.any || (a.operatorId != null && tripOperatorId === a.operatorId);
+
 import { securityIncidentsRouter } from "./securityIncidentsRouter";
 import { sessionRouter } from "./sessionRouter";
 import { clearOrganizationSelectionCookie } from "./_core/organizationSelectionCookie";
@@ -90,9 +106,10 @@ import { restrictedVaultRouter } from "./restrictedVaultRouter";
 import { safetyProgramRouter } from "./safetyProgramRouter";
 import { composeReadiness } from "./readinessComposer";
 import { branchRolesFor } from "./_core/widgetRoleKeys";
-import { isDomainRole, permissionsForDomainRole } from "./_core/recordsAuthorization";
+import { isDomainRole, permissionsFor, permissionsForDomainRole } from "./_core/recordsAuthorization";
 import {
   listActiveUserRoles,
+  listRoleGrantsInActingOrganization,
   recordAuthorizationDecision,
   actingScopeFor,
   evidenceInScope,
@@ -719,6 +736,11 @@ export const appRouter = router({
           })
         )
         .mutation(async ({ ctx, input }) => {
+          /*
+           * D7 — creating a trip is dispatch's. A driver holds trip.write for their own trips, which
+           * used to let them create one for any operator in the organization.
+           */
+          if (!(await tripWriteAuthority(ctx.user.id)).any) throw new TRPCError({ code: "FORBIDDEN", message: "Creating a trip is dispatch's: it needs trip.write_any." });
           const scope = await scopeFor(ctx.user.id);
           /*
            * A trip may not name a unit the caller's organization cannot see. This wrote any unitId it
@@ -772,6 +794,15 @@ export const appRouter = router({
           const trip = await tripForTransition(id);
           if (!trip) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${id} not found` });
           /*
+           * D7 — a driver writes only their own trip; another operator's is "not found", worded as for
+           * a trip that does not exist. They move it forward but do not cancel it: that is dispatch's.
+           */
+          const authority = await tripWriteAuthority(ctx.user.id);
+          if (!mayWriteTrip(authority, trip.operatorId)) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${id} not found` });
+          if (!authority.any && values.status === "cancelled" && trip.status !== "cancelled") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Cancelling a trip is dispatch's: it needs trip.write_any." });
+          }
+          /*
            * G1 — this wrote any status it was given: planned straight to complete, or back out of
            * cancelled. A status change now follows TRIP_TRANSITIONS or is refused, and an update
            * that names no status, or the one the trip already has, changes no state.
@@ -813,7 +844,22 @@ export const appRouter = router({
     tripStops: router({
       list: roleProcedure("tripStops.list")
         .input(z.object({ tripId: z.number().int().optional() }).optional())
-        .query(async ({ ctx, input }) => listTripStops(input?.tripId, await scopeFor(ctx.user.id))),
+        .query(async ({ ctx, input }) => {
+          /*
+           * D8 — with no trip named this returned every stop in the organization, to anyone holding
+           * trip.read: a driver, or an agent tool acting as one. Stops of one trip stay on trip.read
+           * (that trip is still checked against the organization); every trip's stops is the
+           * organization-wide read, and needs trip.read_all in the acting organization — the same
+           * grants the gate decided on. Refused, never silently narrowed.
+           */
+          if (input?.tripId == null) {
+            const { grants } = await listRoleGrantsInActingOrganization(ctx.user.id);
+            if (!permissionsFor(grants.map(g => g.role)).includes("trip.read_all")) {
+              throw new TRPCError({ code: "FORBIDDEN", message: "Listing every trip's stops requires trip.read_all; name a trip to read its stops." });
+            }
+          }
+          return listTripStops(input?.tripId, await scopeFor(ctx.user.id));
+        }),
       create: roleProcedure("tripStops.create")
         .input(
           z.object({
@@ -839,7 +885,10 @@ export const appRouter = router({
         .mutation(async ({ ctx, input }) => {
         // P4.1: scope guard
         if (input?.tripId != null && !(await tripInScope(input.tripId, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${input.tripId} not found` });
-        
+        // D7 — a stop goes on a trip this caller may write: any, or their own operator's.
+        { const authority = await tripWriteAuthority(ctx.user.id);
+          if (!authority.any && !mayWriteTrip(authority, (await tripForTransition(input.tripId))?.operatorId ?? null)) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${input.tripId} not found` }); }
+
           const minutes = (a?: Date, b?: Date) =>
             a && b
               ? Math.max(0, (b.getTime() - a.getTime()) / 60000)
@@ -882,7 +931,10 @@ export const appRouter = router({
         )
         .mutation(async ({ ctx, input }) => {
         // P4.1: scope guard
-        { const tid = await tripStopTripId(input.id); if (tid != null && !(await tripInScope(tid, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Trip stop ${input.id} not found` }); }
+        { const tid = await tripStopTripId(input.id); if (tid != null && !(await tripInScope(tid, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Trip stop ${input.id} not found` });
+          // D7 — and on a trip this caller may write. A stop with no trip is no one's own: refused.
+          const authority = await tripWriteAuthority(ctx.user.id);
+          if (!authority.any && (tid == null || !mayWriteTrip(authority, (await tripForTransition(tid))?.operatorId ?? null))) throw new TRPCError({ code: "NOT_FOUND", message: `Trip stop ${input.id} not found` }); }
         
           const { id, ...values } = input;
           return updateTripStop(id, {

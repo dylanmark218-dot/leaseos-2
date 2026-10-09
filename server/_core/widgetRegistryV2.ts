@@ -251,7 +251,7 @@ export const V2_DESCRIPTORS = {
     contractVersion: 2, key: "activeTrip", title: "Active Trip", category: "Trips",
     authorization: { kind: "unresolved", question: "no trips.* procedure appears in the 0088 evidence." },
     source: {
-      kind: "server", procedure: "trips.list",
+      kind: "server", procedure: "trips.mine", // D6 — trips.list only for a role holding trip.read_all (widgetSources.ts)
       subjectRequirements: ["trip"], refreshSeconds: 30, cacheable: true,
     },
     engine: { engine: "trips (server record)", confidence: "NO_EVIDENCE" },
