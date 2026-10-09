@@ -31,15 +31,20 @@ import { SetupPanel } from "./panels/SetupPanel";
 import { PeopleAccessPanel } from "./panels/PeopleAccessPanel";
 import { FleetPanel } from "./panels/FleetPanel";
 import { BoardPanel } from "./panels/BoardPanel";
+import { MyTripsPanel } from "./panels/MyTripsPanel";
+import { SyncStatusPanel } from "./panels/SyncStatusPanel";
 import { UniversalSearch } from "./UniversalSearch";
 import { SyncIndicator } from "./SyncIndicator";
 import { QuickCapture } from "./QuickCapture";
 import { SessionGate } from "@/session/SessionGate";
 
-export type PanelKey = "myday" | "exceptions" | "inbox" | "board" | "timeline" | "setup" | "people" | "fleet";
+export type PanelKey = "myday" | "exceptions" | "inbox" | "board" | "timeline" | "setup" | "people" | "fleet" | "trips" | "sync";
 
 /** 0242 — the portals that work units. Drawing the panel elsewhere would only draw a screen that refuses. */
 const FLEET_PORTALS = new Set<PortalKey>(["fleet_maintenance", "dispatch_operations", "safety_compliance", "office_administration", "management"]);
+
+/** S1 — the driver's own trips. The procedures behind it answer only for the caller's own operator. */
+const TRIP_PORTALS = new Set<PortalKey>(["field_workforce"]);
 
 const OFFICE_PORTALS = new Set<PortalKey>(["office_administration", "finance_billing", "management", "executive", "hr_workforce", "auditor_regulator"]);
 
@@ -137,7 +142,10 @@ function PortalShellBody({ initialPanel = "myday", displayName = null, workspace
               Attention{indicator.badge && <span className={`ml-2 rounded-full px-2 text-xs text-white ${indicator.tone === "critical" ? "bg-[#b42318]" : indicator.tone === "high" ? "bg-[#c4620a]" : "bg-[#5b6b82]"}`}>{indicator.badge}</span>}
             </button>
             <button onClick={() => setPanel("inbox")} className="rounded-full bg-[#eef2f7] px-3 py-1 text-sm">Inbox{inbox.data?.total ? ` · ${inbox.data.total}` : ""}</button>
-            <SyncIndicator online={online} />
+            {/* S0 — the sync state is one press away from every screen. */}
+            <button onClick={() => setPanel("sync")} aria-label="Sync status" className="rounded-full">
+              <SyncIndicator online={online} />
+            </button>
           </div>
         </div>
         <div className="mx-auto max-w-6xl px-4 pb-2 text-xs text-[#5b6b82]" aria-label="Context">{ribbon.join(" · ")}</div>
@@ -148,11 +156,11 @@ function PortalShellBody({ initialPanel = "myday", displayName = null, workspace
           {/* B23.2 — "People" only in the management workspace. The procedures
               behind it refuse anyone without `roles.grant` regardless, so this
               keeps a door from being drawn rather than being the lock. */}
-          {(["myday", "exceptions", "inbox", "board", "timeline",
+          {(["myday", ...(TRIP_PORTALS.has(portal) ? ["trips" as PanelKey] : []), "exceptions", "inbox", "board", "timeline", "sync",
              ...(FLEET_PORTALS.has(portal) ? ["fleet" as PanelKey] : []),
              ...(OFFICE_PORTALS.has(portal) ? ["setup" as PanelKey] : []),
              ...(portal === "management" ? ["people" as PanelKey] : [])] as PanelKey[]).map(p => (
-            <button key={p} onClick={() => setPanel(p)} className={`rounded-lg px-3 py-1 ${panel === p ? "bg-white shadow" : "text-[#5b6b82]"}`}>{p === "myday" ? "My Day" : p === "people" ? "People" : p[0]!.toUpperCase() + p.slice(1)}</button>
+            <button key={p} onClick={() => setPanel(p)} className={`rounded-lg px-3 py-1 ${panel === p ? "bg-white shadow" : "text-[#5b6b82]"}`}>{p === "myday" ? "My Day" : p === "trips" ? "My trips" : p === "sync" ? "Sync" : p === "people" ? "People" : p[0]!.toUpperCase() + p.slice(1)}</button>
           ))}
         </div>
         {panel === "myday" && view && (OFFICE_PORTALS.has(portal) ? <MyDayPanel view={view} office={officeView} onGo={go} /> : <MyDayPanel view={view} onGo={go} />)}
@@ -161,6 +169,8 @@ function PortalShellBody({ initialPanel = "myday", displayName = null, workspace
         {/* 0205/0206 — conversations and open work; writes go through the device's board queue. */}
         {panel === "board" && <BoardPanel online={online} orgKey={orgKey} />}
         {panel === "timeline" && <TimelinePanel />}
+        {panel === "trips" && TRIP_PORTALS.has(portal) && <MyTripsPanel orgKey={orgKey} onOpenSync={() => setPanel("sync")} />}
+        {panel === "sync" && <SyncStatusPanel online={online} orgKey={orgKey} />}
         {panel === "setup" && OFFICE_PORTALS.has(portal) && <SetupPanel />}
         {panel === "people" && portal === "management" && <PeopleAccessPanel />}
         {panel === "fleet" && FLEET_PORTALS.has(portal) && <FleetPanel onOpen={unitId => navigate(`/fleet/${unitId}`)} />}

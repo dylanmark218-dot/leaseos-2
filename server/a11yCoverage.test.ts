@@ -27,6 +27,8 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/portal/UniversalSearch.tsx": "a live tRPC caller; needs a client harness",
   "client/src/portal/QuickCapture.tsx": "a live tRPC caller; needs a client harness",
   "client/src/portal/SyncIndicator.tsx": "a status chip with no interactive content of its own",
+  "client/src/portal/panels/SyncStatusPanel.tsx": "S0's container: reads the device's Board queue and field runtime and calls auth.me; SyncStatusView is the surface",
+  "client/src/portal/panels/MyTripsPanel.tsx": "S1's container: a live tRPC caller for the driver's units, trips and readiness; MyTripsView is the surface",
   "client/src/session/SessionGate.tsx": "a live tRPC caller; the three screens it renders — SignInView, WorkspaceChooserView, AccessDeniedView — are each surfaces in the suite",
   "client/src/dispatch/DispatchReadiness.tsx": "the readiness panel's container: a live tRPC caller that resolves the job's assignment and queries the gate; the panel it renders, DispatchReadinessView, is a surface in the suite",
   "client/src/dispatch/DispatchJobDetail.tsx": "the detail screen's container: a live tRPC caller that reads the job, its crew slots and the name lists, writes slot assignments, and composes the readiness panel; the screen it renders, DispatchJobDetailView, is a surface in the suite",

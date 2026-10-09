@@ -49,7 +49,8 @@ const delegating: BoardTransport = {
   respond: input => need().respond(input),
 };
 
-function queueFor(): { queue: BoardQueue; durable: boolean } {
+/** The Board's queue on this device — the native one when the shell mounted it. S0 (Sync status) lists and retries through it too. */
+export function boardQueue(): { queue: BoardQueue; durable: boolean } {
   const native = (globalThis as { leaseosRuntime?: Runtime }).leaseosRuntime?.boardQueue;
   if (native) return { queue: native, durable: true };
   if (!browserFallback) {
@@ -83,7 +84,7 @@ export function BoardPanel({ online, orgKey }: { online: boolean; orgKey: string
   const respondToPost = trpc.shifts.respond.useMutation();
   liveTransport.current = { post: postMessage.mutateAsync, acknowledge: acknowledgeMessage.mutateAsync, respond: respondToPost.mutateAsync };
   useEffect(() => () => { liveTransport.current = null; }, []);
-  const { queue, durable } = useMemo(() => queueFor(), []);
+  const { queue, durable } = useMemo(() => boardQueue(), []);
 
   const me = trpc.auth.me.useQuery();
   const mine = trpc.board.mine.useQuery(undefined, { refetchInterval: 60_000 });

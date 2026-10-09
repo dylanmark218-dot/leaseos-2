@@ -22,6 +22,9 @@ import { listOfferable } from "../../../server/_core/widgetService";
 import type { RoleActor } from "../../../server/_core/roleActor";
 import { demonstration, fromQuery } from "../showcase/panelSource";
 import { TrackingView } from "../tracking/TrackingView";
+import { SyncStatusView } from "../portal/panels/SyncStatusView";
+import { MyTripsView } from "../portal/panels/MyTripsView";
+import { checklist, myTripsProps, syncStatusProps, tripRow } from "../portal/fieldFixtures";
 import { fixtureLoaded, fixtureStatus, fixtureTicket } from "../tracking/trackingFixtures";
 import { ClientPortalView } from "../portal/client/ClientPortalView";
 import { fixtureClient } from "../portal/client/clientFixtures";
@@ -369,6 +372,12 @@ const marketplace = (tab: MarketplaceViewProps["tab"], role: "bidder" | "client"
 };
 
 const surfaces = [
+  { name: "sync status — every state, retries and a device conflict", render: () => render(<SyncStatusView {...syncStatusProps()} />) },
+  { name: "sync status — no runtime, board unreadable, offline", render: () => render(<SyncStatusView {...syncStatusProps({ online: false, device: { kind: "absent", reason: "no field runtime on this browser" }, board: { kind: "failed", message: "storage blocked" } })} />) },
+  { name: "my trips — ready to depart", render: () => render(<MyTripsView {...myTripsProps()} />) },
+  { name: "my trips — blocked, with what is missing", render: () => render(<MyTripsView {...myTripsProps({ readiness: { kind: "loaded", value: checklist({ verdict: "blocked", items: [{ code: "defect", label: "Critical defect open", state: "blocking", fixable: "Must be resolved — no override" }] }) } })} />) },
+  { name: "my trips — no trips, nothing to check", render: () => render(<MyTripsView {...myTripsProps({ trips: { kind: "loaded", value: [] }, selectedTripId: null, readiness: { kind: "none" } })} />) },
+  { name: "my trips — trip with no unit", render: () => render(<MyTripsView {...myTripsProps({ trips: { kind: "loaded", value: [tripRow({ unitId: null })] } })} />) },
   { name: "customers — overview", render: () => render(<CustomersView {...customers()} />) },
   { name: "customers — contacts, with the add form", render: () => render(<CustomersView {...customers({ tab: "contacts" })} />) },
   { name: "customers — contracts and rate sheets", render: () => render(<CustomersView {...customers({ tab: "rate_sheets" })} />) },

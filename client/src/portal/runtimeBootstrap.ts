@@ -13,11 +13,16 @@ import { FlagConnectivity, MemoryKeystore, MemoryStore, MemoryVault, memoryProbe
 import { Outbox } from "../runtime/outbox";
 import { SyncEngine } from "../runtime/syncEngine";
 import type { OutboxStatus, QuickCaptureAction } from "./viewModels";
-import type { Transport } from "../runtime/contracts";
+import { isDirectCapture, type LocalCapture, type Transport } from "../runtime/contracts";
 import type { SessionObservation } from "@shared/clientContract";
 import { captureGate } from "../runtime/capabilities";
 
-export type MountedRuntime = { kind: "native" | "browser_fallback"; outboxStatus: () => Promise<OutboxStatus>; capture: (a: QuickCaptureAction, args?: { jobId?: number | null; unitId?: number | null; fields?: Record<string, unknown>; files?: { bytes: Uint8Array; fileName: string; mimeType: string }[] }) => Promise<{ localId: string }>; syncNow: () => Promise<unknown> };
+export type MountedRuntime = { kind: "native" | "browser_fallback"; outboxStatus: () => Promise<OutboxStatus>; capture: (a: QuickCaptureAction, args?: { jobId?: number | null; unitId?: number | null; fields?: Record<string, unknown>; files?: { bytes: Uint8Array; fileName: string; mimeType: string }[] }) => Promise<{ localId: string }>; syncNow: () => Promise<unknown>;
+  /** S0 — every capture this runtime holds, in whatever state. Optional: a runtime that cannot list says so by not offering it. */
+  captures?: () => Promise<LocalCapture[]>;
+  /** S0 — requeue one refused capture and try to send. A capture in conflict is not retried here (plan G9). */
+  retry?: (localId: string) => Promise<void>;
+};
 
 /**
  * `session` is `observeSession` over `session.context`. Given, the engine sends a
@@ -51,6 +56,9 @@ export function mountBrowserFallbackRuntime(transport: Transport, session?: () =
     },
     // A person asked: skip the back-off. A held queue (sign in / update) stays held.
     syncNow: () => engine.syncOnce({ force: true }),
+    // Board captures are the Board queue's to list; this lists the evidence the outbox holds.
+    captures: async () => (await store.listCaptures()).filter(c => !isDirectCapture(c.kind)),
+    retry: async localId => { await outbox.queue(localId); void engine.syncOnce({ force: true }); },
   };
   g.leaseosRuntime = mounted;
   return mounted;

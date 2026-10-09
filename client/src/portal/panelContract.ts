@@ -53,6 +53,17 @@ export const PANEL_CONTRACTS: readonly PanelContract[] = [
     portals: "every_portal",
   },
   { file: "panels/BoardPanelView.tsx", procedures: [], portals: "every_portal" },
+  // S0 (DRIVER_TRIP_FLOW_PLAN.md) — every unsynced record on this device. It reads local stores;
+  // `auth.me` names the person whose Board queue it opens, as the Board does.
+  { file: "panels/SyncStatusPanel.tsx", procedures: ["auth.me"], portals: "every_portal" },
+  { file: "panels/SyncStatusView.tsx", procedures: [], portals: "every_portal" },
+  {
+    file: "panels/MyTripsPanel.tsx",
+    procedures: ["auth.me", "fleet.myAssignedUnits", "fieldRoute.trips.list", "dispatch.whatAmIMissing"],
+    portals: ["field_workforce"],
+    reason: "S1 — a driver's own trips, units and readiness. fleet.myAssignedUnits and dispatch.whatAmIMissing answer only for the caller's own operator; an office portal reads trips through dispatch instead.",
+  },
+  { file: "panels/MyTripsView.tsx", procedures: [], portals: ["field_workforce"], reason: "S1's presentation; mounted only by MyTripsPanel" },
   {
     file: "panels/PeopleAccessPanel.tsx",
     procedures: [
