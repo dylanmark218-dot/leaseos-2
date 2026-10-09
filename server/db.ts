@@ -283,6 +283,24 @@ export async function updateTrip(id: number, input: Partial<InsertTrip>) {
   await db.update(trips).set(input).where(eq(trips.id, id));
   return true;
 }
+/** What a status change needs to know about a trip: where it is, and who and what it would send. */
+export async function tripForTransition(id: number) {
+  const db = await getDb();
+  if (!db) return null;
+  return (await db.select({ status: trips.status, operatorId: trips.operatorId, unitId: trips.unitId, jobId: trips.jobId }).from(trips).where(eq(trips.id, id)).limit(1))[0] ?? null;
+}
+/**
+ * A status change, written only if the trip is still in the status it was checked from. Two
+ * concurrent changes cannot both pass the transition check and then both write: the second matches
+ * no row and returns false.
+ */
+export async function transitionTrip(id: number, from: InsertTrip["status"], input: Partial<InsertTrip>) {
+  const db = await getDb();
+  if (!db) return false;
+  const result = await db.update(trips).set(input).where(and(eq(trips.id, id), eq(trips.status, from!)));
+  const header = (Array.isArray(result) ? result[0] : result) as { affectedRows?: number } | undefined;
+  return (header?.affectedRows ?? 0) === 1;
+}
 export async function listTripStops(tripId: number | undefined, scope: TenantScope) {
   const db = await getDb();
   if (!db) return [];

@@ -323,6 +323,25 @@ export function evaluatePreDeparture(
       message: `ASSIGNMENT AT RISK — ${unknown.map(b => b.label).join("; ")}. Dispatch notified.`,
     };
   }
+  // A verdict that is itself blocked or unknown never releases, even when no blocker carries the
+  // matching severity: the verdict is the composer's summary, and the gate must not be more
+  // permissive than it.
+  if (verdict === "blocked") {
+    return {
+      status: "blocked",
+      blockers,
+      releasedToDepart: false,
+      message: `ASSIGNMENT BLOCKED — ${blockers.map(b => b.label).join("; ") || "readiness verdict is blocked"}. Resolve before departure.`,
+    };
+  }
+  if (verdict === "unknown") {
+    return {
+      status: "at_risk",
+      blockers,
+      releasedToDepart: false,
+      message: `ASSIGNMENT AT RISK — ${blockers.map(b => b.label).join("; ") || "readiness could not be determined"}. Dispatch notified.`,
+    };
+  }
   if (verdict === "eligible_review") {
     return {
       status: "at_risk",
@@ -447,4 +466,53 @@ export function rateVisibilityFor(role: ViewerRole): RateVisibility {
         mayAcceptPostedAmount: false,
       };
   }
+}
+
+/* ============================ trip lifecycle ============================ */
+
+export type TripStatus = "planned" | "loading" | "in_transit" | "unloading" | "complete" | "cancelled";
+
+/** Every trip starts here. `fieldRoute.trips.create` refuses any other starting status. */
+export const TRIP_INITIAL_STATUS: TripStatus = "planned";
+
+/**
+ * The moves a trip may make. `fieldRoute.trips.update` used to write whatever status it was given,
+ * so a trip could go from planned to complete, or come back from cancelled. Anything not listed here
+ * is refused, and `complete` and `cancelled` are terminal. Moving into `in_transit` is departure, and
+ * additionally passes the pre-departure gate (`tripDepartureDecision`).
+ */
+export const TRIP_TRANSITIONS: Record<TripStatus, TripStatus[]> = {
+  planned: ["loading", "in_transit", "cancelled"],
+  loading: ["in_transit", "cancelled"],
+  in_transit: ["unloading", "cancelled"],
+  unloading: ["complete", "cancelled"],
+  complete: [],
+  cancelled: [],
+};
+
+export function canTransitionTrip(from: TripStatus, to: TripStatus): boolean {
+  return TRIP_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+export type TripDepartureDecision =
+  | { released: true; result: PreDepartureResult }
+  | { released: false; reason: string; result: PreDepartureResult | null };
+
+/**
+ * Whether a trip may move to `in_transit`. A trip with no operator or no unit cannot be judged, so
+ * it is not released; otherwise this is `evaluatePreDeparture` as the final, immediate check, and
+ * only `releasedToDepart` lets it go. `at_risk` is refused as well as `blocked`: it is the gate
+ * saying the conditions are not known to hold, and departing is the step that would rely on them.
+ */
+export function tripDepartureDecision(
+  trip: { operatorId: number | null; unitId: number | null },
+  readiness: { verdict: EligibilityVerdict; blockers: DispatchBlocker[] } | null
+): TripDepartureDecision {
+  const missing = [trip.operatorId == null ? "operator" : null, trip.unitId == null ? "unit" : null].filter(Boolean);
+  if (missing.length > 0) {
+    return { released: false, reason: `The trip has no ${missing.join(" and no ")} assigned, so readiness to depart cannot be checked.`, result: null };
+  }
+  if (!readiness) return { released: false, reason: "Readiness to depart could not be evaluated.", result: null };
+  const result = evaluatePreDeparture(readiness.verdict, readiness.blockers, true);
+  return result.releasedToDepart ? { released: true, result } : { released: false, reason: result.message, result };
 }

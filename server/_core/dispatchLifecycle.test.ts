@@ -11,6 +11,9 @@ import {
   evaluatePreDeparture,
   rateVisibilityFor,
   type RoleStaffing,
+  TRIP_TRANSITIONS,
+  canTransitionTrip,
+  tripDepartureDecision,
 } from "./dispatchLifecycle";
 import type { DispatchBlocker } from "./dispatchReadiness";
 
@@ -362,5 +365,44 @@ describe("rateVisibilityFor", () => {
     expect(rateVisibilityFor("dispatcher").internalMargin).toBe(false);
     expect(rateVisibilityFor("manager").internalMargin).toBe(true);
     expect(rateVisibilityFor("administrator").internalMargin).toBe(true);
+  });
+});
+
+describe("evaluatePreDeparture — the verdict alone can hold departure", () => {
+  it("does not release a blocked or unknown verdict that carries no matching blocker", () => {
+    expect(evaluatePreDeparture("blocked", [], true)).toMatchObject({ status: "blocked", releasedToDepart: false });
+    expect(evaluatePreDeparture("unknown", [], true)).toMatchObject({ status: "at_risk", releasedToDepart: false });
+  });
+});
+
+describe("trip lifecycle", () => {
+  it("walks planned → loading → in_transit → unloading → complete", () => {
+    const path = ["planned", "loading", "in_transit", "unloading", "complete"] as const;
+    for (let i = 1; i < path.length; i++) expect(canTransitionTrip(path[i - 1], path[i])).toBe(true);
+  });
+
+  it("refuses skips, reversals and anything out of a terminal state", () => {
+    expect(canTransitionTrip("planned", "complete")).toBe(false);
+    expect(canTransitionTrip("in_transit", "planned")).toBe(false);
+    expect(canTransitionTrip("unloading", "loading")).toBe(false);
+    expect(TRIP_TRANSITIONS.complete).toEqual([]);
+    expect(TRIP_TRANSITIONS.cancelled).toEqual([]);
+  });
+
+  it("lets every non-terminal trip be cancelled", () => {
+    for (const s of ["planned", "loading", "in_transit", "unloading"] as const) expect(canTransitionTrip(s, "cancelled")).toBe(true);
+  });
+});
+
+describe("tripDepartureDecision", () => {
+  const crew = { operatorId: 1, unitId: 2 };
+  it("cannot judge a trip with no operator or no unit", () => {
+    expect(tripDepartureDecision({ operatorId: null, unitId: 2 }, { verdict: "eligible", blockers: [] })).toMatchObject({ released: false, reason: expect.stringContaining("no operator") });
+    expect(tripDepartureDecision({ operatorId: 1, unitId: null }, null)).toMatchObject({ released: false, reason: expect.stringContaining("no unit") });
+  });
+  it("releases only what the final pre-departure check releases", () => {
+    expect(tripDepartureDecision(crew, { verdict: "eligible", blockers: [] }).released).toBe(true);
+    expect(tripDepartureDecision(crew, { verdict: "eligible_review", blockers: [] }).released).toBe(false);
+    expect(tripDepartureDecision(crew, null).released).toBe(false);
   });
 });

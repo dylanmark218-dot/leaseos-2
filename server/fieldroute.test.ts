@@ -418,7 +418,7 @@ describe("trip operations", () => {
     const tripId = await caller.fieldRoute.trips.create({
       tripNumber: `TR-EVENT-${Date.now()}`,
       tripType: "round_trip",
-      status: "loading",
+      status: "planned",
     });
     expect(tripId).toBeDefined();
     if (typeof tripId === "number") {

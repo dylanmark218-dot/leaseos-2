@@ -113,7 +113,8 @@ import {
   getUserByOpenId,
 } from "./db";
 import { dispatchGateRouter } from "./dispatchRouter";
-import { createJobUnitGated } from "./dispatchEnforcementService";
+import { assertReadinessSubjectInScope, createJobUnitGated } from "./dispatchEnforcementService";
+import { canTransitionTrip, TRIP_INITIAL_STATUS, TRIP_TRANSITIONS, tripDepartureDecision } from "./_core/dispatchLifecycle";
 import { iftaRouter } from "./iftaRouter";
 import { fuelOpsRouter } from "./fuelOpsRouter";
 import { periodRouter } from "./periodRouter";
@@ -225,6 +226,8 @@ import {
   listTrips,
   createTrip,
   updateTrip,
+  tripForTransition,
+  transitionTrip,
   listTripStops,
   createTripStop,
   updateTripStop,
@@ -710,6 +713,11 @@ export const appRouter = router({
            * scope is "not found", worded exactly as for a unit that does not exist.
            */
           if (input.unitId != null && !(await unitInScope(input.unitId, scope))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
+          /*
+           * G1 — a trip starts planned. Creating one already loading, in transit or complete skipped
+           * every check its later moves are held to (departure above all); it now has to make them.
+           */
+          if (input.status !== TRIP_INITIAL_STATUS) throw new TRPCError({ code: "BAD_REQUEST", message: `A trip starts ${TRIP_INITIAL_STATUS}, not ${input.status}. Create it, then move it with trips.update.` });
           return createTrip({
             ...input,
             distanceKm:
@@ -743,10 +751,49 @@ export const appRouter = router({
         )
         .mutation(async ({ ctx, input }) => {
         // P4.1: scope guard
-        if (input?.id != null && !(await tripInScope(input.id, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${input.id} not found` });
-        
+        const scope = await scopeFor(ctx.user.id);
+        if (input?.id != null && !(await tripInScope(input.id, scope))) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${input.id} not found` });
+
           const { id, ...values } = input;
-          return updateTrip(id, values);
+          const trip = await tripForTransition(id);
+          if (!trip) throw new TRPCError({ code: "NOT_FOUND", message: `Trip ${id} not found` });
+          /*
+           * G1 — this wrote any status it was given: planned straight to complete, or back out of
+           * cancelled. A status change now follows TRIP_TRANSITIONS or is refused, and an update
+           * that names no status, or the one the trip already has, changes no state.
+           */
+          if (values.status === undefined || values.status === trip.status) {
+            const { status: _same, ...rest } = values;
+            return updateTrip(id, rest);
+          }
+          if (!canTransitionTrip(trip.status, values.status)) {
+            const allowed = TRIP_TRANSITIONS[trip.status];
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: `Trip ${id} is ${trip.status}; it cannot move to ${values.status}. ${allowed.length ? `Allowed next: ${allowed.join(", ")}.` : `${trip.status} is final.`}`,
+            });
+          }
+          /*
+           * G2 — departure is gated. Moving to in_transit runs the same readiness the dispatch board
+           * shows (composeReadiness) through the final pre-departure check, which until now only its
+           * test called. Blocked and at-risk are both refused; neither is overridable here.
+           */
+          if (values.status === "in_transit") {
+            let readiness: Parameters<typeof tripDepartureDecision>[1] = null;
+            if (trip.operatorId != null && trip.unitId != null) {
+              const db = await getDb();
+              if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+              await assertReadinessSubjectInScope(db, scope, { operatorId: trip.operatorId, unitId: trip.unitId, jobId: trip.jobId });
+              const r = await composeReadiness({ operatorId: trip.operatorId, unitId: trip.unitId, trailerId: null, jobId: trip.jobId });
+              readiness = { verdict: r.eligibility.verdict, blockers: r.eligibility.blockers };
+            }
+            const decision = tripDepartureDecision(trip, readiness);
+            if (!decision.released) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Trip ${id} cannot depart. ${decision.reason}` });
+          }
+          if (!(await transitionTrip(id, trip.status, values))) {
+            throw new TRPCError({ code: "CONFLICT", message: `Trip ${id} changed while this update was being made. Reload it and try again.` });
+          }
+          return true;
         }),
     }),
     tripStops: router({
