@@ -45,6 +45,8 @@ import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/h
 import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
 import { SourceProfilesView } from "../pages/SourceProfilesView";
 import { sourceProfileProps } from "../test/sourceProfileFixtures";
+import { DevDirectoryView } from "../devtools/DevDirectoryView";
+import { devDirectoryProps } from "../devtools/devDirectoryFixtures";
 
 /** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
 const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
@@ -499,6 +501,10 @@ const surfaces = [
   { name: "analytics — drill-down open", render: () => render(<AnalyticsDashboardView {...analyticsProps({ drill: { metricId: "maintenance.defects.open", name: "Open defects", unit: "count", state: { kind: "loaded", answer: metricAnswer(), truncated: false, rows: [{ key: "defect:1", record: { table: "maintenanceDefects", id: 1, ref: null }, label: "Brake chamber leak", at: new Date("2026-09-20T14:00:00Z"), fields: { unitId: 7, severity: "critical", status: "open" } }] } } })} />) },
   { name: "analytics — a driver's own numbers, none linked", render: () => render(<AnalyticsDashboardView {...analyticsProps({ mode: "mine", onMode: null, cards: [], hiddenCount: 0, emptyReason: "No operator record is linked to your login" })} />) },
   { name: "analytics — could not be read", render: () => render(<AnalyticsDashboardView {...analyticsProps({ failure: "Database unavailable" })} />) },
+  // Developer Directory (`/dev`, development builds only) — list with a route open, filtered to nothing, and failed to load.
+  { name: "developer directory — route details open", render: () => render(<DevDirectoryView {...devDirectoryProps({ selectedKey: "/billing" })} />) },
+  { name: "developer directory — nothing matches", render: () => render(<DevDirectoryView {...devDirectoryProps({ query: "no such screen" })} />) },
+  { name: "developer directory — could not be read", render: () => render(<DevDirectoryView {...devDirectoryProps({ report: null, env: null, error: "/__dev/api/routes answered 403", envError: "/__dev/api/env answered 403" })} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {

@@ -174,6 +174,11 @@ pnpm build
 gate "7a. Production-only runtime boot: dist/ with production dependencies alone, outside the checkout"
 bash scripts/prod-runtime-smoke.sh
 
+# The Developer Directory (`/dev`, `/__dev/api/*`) is development-only. The source says so twice —
+# `import.meta.env.DEV` in App.tsx, registration from dev.ts — and this checks the build agrees.
+gate "7b. Developer Directory absent from the production build"
+node scripts/check-dev-exclusion.mjs
+
 gate "Summary"
 echo "tables: $(mysqlc -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db';")"
 echo "migrations: $(ls drizzle/*.sql | wc -l)"

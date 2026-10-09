@@ -12,6 +12,9 @@
     "test": "vitest run",
     "eval:secretary": "tsx server/_core/ai/eval/runEval.ts",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
+    "routes:list": "tsx scripts/dev-routes.ts",
+    "test:devtools": "vitest run server/devDirectory.test.ts server/devExclusion.test.ts client/src/devtools",
+    "check:dev-exclusion": "node scripts/check-dev-exclusion.mjs",
     "worker": "NODE_ENV=production node dist/worker.js"
   },
   "dependencies": {
