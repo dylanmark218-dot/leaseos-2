@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import type { DirectoryReport } from "../../../server/_core/devDirectory";
+import type { CoverageReport } from "../../../server/_core/devDirectory/coverage";
 import { DevDirectoryView, type EnvReport } from "./DevDirectoryView";
 
 async function getJson<T>(url: string): Promise<T> {
@@ -23,6 +24,8 @@ export default function DevDirectory() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [envError, setEnvError] = useState<string | null>(null);
+  const [coverage, setCoverage] = useState<CoverageReport | null>(null);
+  const [coverageError, setCoverageError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [module, setModule] = useState("all");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -31,7 +34,9 @@ export default function DevDirectory() {
     setLoading(true);
     setError(null);
     setEnvError(null);
-    Promise.allSettled([getJson<DirectoryReport>("/__dev/api/routes"), getJson<EnvReport>("/__dev/api/env")]).then(([routes, vars]) => {
+    setCoverageError(null);
+    Promise.allSettled([getJson<DirectoryReport>("/__dev/api/routes"), getJson<EnvReport>("/__dev/api/env"), getJson<CoverageReport>("/__dev/api/coverage")]).then(([routes, vars, cov]) => {
+      if (cov.status === "fulfilled") setCoverage(cov.value); else setCoverageError(String(cov.reason instanceof Error ? cov.reason.message : cov.reason));
       if (routes.status === "fulfilled") setReport(routes.value); else setError(String(routes.reason instanceof Error ? routes.reason.message : routes.reason));
       if (vars.status === "fulfilled") setEnv(vars.value); else setEnvError(String(vars.reason instanceof Error ? vars.reason.message : vars.reason));
       setLoading(false);
@@ -55,6 +60,7 @@ export default function DevDirectory() {
       origin={window.location.origin}
       query={query} onQuery={setQuery} module={module} onModule={setModule}
       selectedKey={selectedKey} onSelect={setSelectedKey} onReload={load}
+      coverage={coverage} coverageError={coverageError}
     />
   );
 }

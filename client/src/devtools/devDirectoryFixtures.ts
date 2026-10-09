@@ -5,6 +5,7 @@
  */
 import type { DirectoryReport, DirectoryRoute } from "../../../server/_core/devDirectory";
 import type { DevDirectoryViewProps, EnvReport } from "./DevDirectoryView";
+import type { CoverageReport } from "../../../server/_core/devDirectory/coverage";
 
 const base = (o: Partial<DirectoryRoute> & Pick<DirectoryRoute, "key" | "title" | "module">): DirectoryRoute => ({
   path: o.key === "*" ? null : o.key, line: 1, kind: "page", redirectTo: null, components: [], devOnly: false, note: null, calls: [],
@@ -61,6 +62,19 @@ export const fixtureEnv: EnvReport = {
     { name: "OAUTH_SERVER_URL", present: false, readIn: ["server/_core/env.ts", "server/_core/sdk.ts"], declaredInEnvTs: true },
     { name: "VITE_OAUTH_PORTAL_URL", present: false, readIn: ["client/src/const.ts"], declaredInEnvTs: false },
   ],
+};
+
+/** A coverage report with one router per state, and showcase-only calls kept apart from real screens. */
+export const fixtureCoverage: CoverageReport = {
+  totals: { routers: 4, procedures: 20, screen: 5, showcaseOnly: 3, unrouted: 0, none: 12 },
+  byState: { has_screen: 1, needs_screen: 1, headless_by_design: 1, undecided: 1 },
+  routers: [
+    { router: "billing", total: 6, screen: 5, showcaseOnly: 0, unrouted: 0, none: 1, state: "has_screen", note: null, procedures: [] },
+    { router: "closeout", total: 8, screen: 0, showcaseOnly: 0, unrouted: 0, none: 8, state: "needs_screen", note: "the driver's site sign-off", procedures: [] },
+    { router: "fieldRoute", total: 4, screen: 0, showcaseOnly: 3, unrouted: 0, none: 1, state: "undecided", note: null, procedures: [] },
+    { router: "sync", total: 2, screen: 0, showcaseOnly: 0, unrouted: 0, none: 2, state: "headless_by_design", note: "device-to-server transport", procedures: [] },
+  ],
+  caveats: ["Measured from the syntax tree on every request; nothing here is a stored count."],
 };
 
 export function devDirectoryProps(o: Partial<DevDirectoryViewProps> = {}): DevDirectoryViewProps {

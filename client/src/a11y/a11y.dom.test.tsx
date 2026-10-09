@@ -46,7 +46,8 @@ import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
 import { SourceProfilesView } from "../pages/SourceProfilesView";
 import { sourceProfileProps } from "../test/sourceProfileFixtures";
 import { DevDirectoryView } from "../devtools/DevDirectoryView";
-import { devDirectoryProps } from "../devtools/devDirectoryFixtures";
+import { devDirectoryProps, fixtureCoverage } from "../devtools/devDirectoryFixtures";
+import { BackendCoverageView } from "../devtools/BackendCoverageView";
 
 /** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
 const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
@@ -505,6 +506,7 @@ const surfaces = [
   { name: "developer directory — route details open", render: () => render(<DevDirectoryView {...devDirectoryProps({ selectedKey: "/billing" })} />) },
   { name: "developer directory — nothing matches", render: () => render(<DevDirectoryView {...devDirectoryProps({ query: "no such screen" })} />) },
   { name: "developer directory — could not be read", render: () => render(<DevDirectoryView {...devDirectoryProps({ report: null, env: null, error: "/__dev/api/routes answered 403", envError: "/__dev/api/env answered 403" })} />) },
+  { name: "developer directory — backend coverage", render: () => render(<BackendCoverageView coverage={fixtureCoverage} error={null} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {
