@@ -446,7 +446,7 @@ d("B20.6 — the acts that create fact, not just report it", () => {
   });
 
   it("D5 — lists the organization's trips only for roles holding trip.read_all", async () => {
-    for (const role of ["dispatcher", "office", "management", "auditor", "mechanic", "shop_lead", "safety", "legal"]) {
+    for (const role of ["dispatcher", "office", "management", "auditor", "mechanic", "shop_lead", "safety", "legal"] as const) {
       const caller = callerFor(await userWithRoles([role]));
       expect(await attempt(() => caller.fieldRoute.trips.list(gateProbe())), role).toBe("passed_gate");
     }
