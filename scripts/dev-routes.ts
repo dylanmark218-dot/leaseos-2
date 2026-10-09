@@ -28,6 +28,8 @@ if (args.includes("--json")) {
     const calls = r.kind === "redirect" ? `→ ${r.redirectTo}` : s.total === 0 ? "none found" : `${s.total} (${s.gated}/${s.ungated}/${s.unknown + s.notInRouter})`;
     console.log(`${pad(r.key, 32)} ${pad(r.module, 26)} ${pad(r.preview.label + (r.devOnly ? "*" : r.preview.label === "showcase" ? " (prod)" : ""), 20)} ${pad(calls, 30)} ${r.relatedTests.length}`);
   }
+  const unannotated = routes.filter(r => r.module === "Unannotated");
+  if (unannotated.length) console.log(`\n${unannotated.length} route(s) without an annotation (listed, not failing): ${unannotated.map(r => r.key).join(", ")}. Add each to server/_core/devDirectory/annotations.ts.`);
   const c = report.coverage;
   console.log(`\n${routes.length} routes from ${report.appFile}. Access traced for ${c.resolved}/${c.routerProcedures} router procedures (${c.unresolved} untraced, ${c.notReached} not reached).`);
   console.log("* development build only; (prod) demonstration data that ships in the production build. Not implemented here: " + report.notImplemented.map(n => n.name).join(", ") + ".");

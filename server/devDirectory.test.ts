@@ -25,7 +25,7 @@ import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { censusOf, KIND_CLASS as CENSUS_KIND_CLASS, PIN_PATH, UNGATED_KINDS, type Pin } from "../scripts/procedure-census";
 import { APP_FILE, buildDirectory, coverageOf, registerDevDirectory, type DirectoryReport } from "./_core/devDirectory";
-import { NOT_IMPLEMENTED, ROUTE_ANNOTATIONS } from "./_core/devDirectory/annotations";
+import { annotationFor, NOT_IMPLEMENTED, ROUTE_ANNOTATIONS } from "./_core/devDirectory/annotations";
 import { collectCalls, scanFile } from "./_core/devDirectory/clientCalls";
 import { envPresence, envReadsIn } from "./_core/devDirectory/envPresence";
 import { isLoopbackAddress, isLoopbackHost, loopbackDecision, loopbackOnly } from "./_core/devDirectory/loopbackGuard";
@@ -61,10 +61,18 @@ describe("A — the route list is App.tsx", () => {
     expect(report.routes.filter(r => r.path !== null).map(r => r.path)).toEqual(paths);
   });
 
-  it("annotates every route, and keeps no annotation for a route that no longer exists", () => {
+  it("keeps no annotation for a route App.tsx no longer has", () => {
     const keys = new Set(report.routes.map(r => r.key));
-    expect(report.routes.filter(r => r.module === "Unannotated").map(r => r.key)).toEqual([]);
-    expect(Object.keys(ROUTE_ANNOTATIONS).filter(k => !keys.has(k))).toEqual([]);
+    expect(Object.keys(ROUTE_ANNOTATIONS).filter(k => !keys.has(k)), "annotations for removed routes — delete them from annotations.ts").toEqual([]);
+  });
+
+  it("lists a route nobody has annotated yet as Unannotated, with the line to add — never as a failure or a guess", () => {
+    const a = annotationFor("/a-screen-added-on-another-branch");
+    expect(a.module).toBe("Unannotated");
+    expect(a.title).toBe("(no annotation yet)");
+    expect(a.note).toContain('"/a-screen-added-on-another-branch": { module:');
+    expect(a.note).toContain("server/_core/devDirectory/annotations.ts");
+    for (const r of report.routes.filter(x => x.module === "Unannotated")) expect(r.note).toContain(`"${r.key}"`);
   });
 
   it("resolves every imported screen to a file that exists", () => {

@@ -15,7 +15,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Express } from "express";
-import { ROUTE_ANNOTATIONS, NOT_IMPLEMENTED, MODULES, type Module } from "./annotations";
+import { annotationFor, NOT_IMPLEMENTED, MODULES, UNANNOTATED, type Module } from "./annotations";
 import { collectCalls, type ClientCall } from "./clientCalls";
 import { envPresence } from "./envPresence";
 import { loopbackOnly } from "./loopbackGuard";
@@ -32,7 +32,7 @@ export type Preview = { label: string; reason: string };
 
 export type DirectoryRoute = RouteEntry & {
   key: string;
-  module: Module | "Unannotated";
+  module: Module | typeof UNANNOTATED;
   title: string;
   note: string | null;
   calls: (ClientCall & { access: Access })[];
@@ -97,7 +97,7 @@ export function buildDirectory(root: string, routerPaths: ReadonlySet<string>, e
 
   const routes = entries.map((r): DirectoryRoute => {
     const key = r.path ?? "*";
-    const a = ROUTE_ANNOTATIONS[key];
+    const a = annotationFor(key);
     const files = r.components.map(c => c.file).filter((f): f is string => f !== null);
     const { calls, visited } = r.kind === "redirect" ? { calls: [], visited: [] } : collectCalls(root, files);
     const withAccess = calls.map(c => ({ ...c, access: accessFor(c.path, mounted, routerPaths) }));
@@ -112,9 +112,9 @@ export function buildDirectory(root: string, routerPaths: ReadonlySet<string>, e
     return {
       ...r,
       key,
-      module: a?.module ?? "Unannotated",
-      title: a?.title ?? "(no annotation — add one in server/_core/devDirectory/annotations.ts)",
-      note: a?.note ?? null,
+      module: a.module,
+      title: a.title,
+      note: a.note,
       calls: withAccess,
       summary: {
         total: withAccess.length,
