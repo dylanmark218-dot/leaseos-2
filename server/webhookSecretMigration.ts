@@ -24,7 +24,7 @@
  * legacy, still signing, still delivering — and reported as a failure. `secretEnc` is never cleared
  * in Phase 1: it is the rollback path.
  */
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { webhookSubscriptions } from "../drizzle/schema";
 import { createSecret, disableSecret, resolveSecret } from "./secretStore";
@@ -72,6 +72,11 @@ export async function migrateWebhookSecrets(args: {
 
   const db = await database();
   const result: WebhookMigrationResult = { scanned: 0, migrated: 0, failed: 0, failures: [], complete: false };
+  // Rows that failed in THIS run are not asked for again in it. Failed rows still match the batch
+  // predicate, so without this, batchSize of them at the front of the table fill every later batch
+  // and the run stops before reaching any healthy row behind them — in every run, forever. Nothing
+  // is persisted: the next run asks the database again, so resumability is unchanged.
+  const failedIds: number[] = [];
 
   for (let batch = 0; batch < maxBatches; batch += 1) {
     const rows = await db
@@ -82,15 +87,18 @@ export async function migrateWebhookSecrets(args: {
         secretRef: webhookSubscriptions.secretRef,
       })
       .from(webhookSubscriptions)
-      .where(and(isNotNull(webhookSubscriptions.secretEnc), isNull(webhookSubscriptions.secretRef)))
+      .where(and(
+        isNotNull(webhookSubscriptions.secretEnc),
+        isNull(webhookSubscriptions.secretRef),
+        failedIds.length ? notInArray(webhookSubscriptions.id, failedIds) : undefined,
+      ))
+      .orderBy(webhookSubscriptions.id)
       .limit(batchSize);
 
     if (rows.length === 0) {
       result.complete = result.failed === 0;
       break;
     }
-
-    const migratedBeforeBatch = result.migrated;
 
     for (const row of rows) {
       result.scanned += 1;
@@ -100,17 +108,18 @@ export async function migrateWebhookSecrets(args: {
       } catch (error) {
         result.failed += 1;
         result.failures.push({ subscriptionRef: row.subscriptionRef, reason: (error as Error).message });
+        failedIds.push(row.id);
       }
     }
 
     /*
-     * PER BATCH, not cumulative — and the difference is not academic. S2-D's first version compared
-     * the *running* migrated total against zero, so a batch holding one healthy row and one
-     * permanently-broken one recorded progress, came back for the broken row alone, and spun on it
-     * forever while hammering the database. A test with exactly that mixture found it. Failed rows
-     * still match the batch predicate, so without this the next iteration refetches them.
+     * No progress guard is needed any more. S2-D's first version spun on a permanently broken row
+     * because failed rows still match the batch predicate; the per-batch guard that replaced it
+     * stopped the spin but also stopped the run at the first batch made only of failures — so
+     * batchSize broken rows at the front of the table walled off every healthy row behind them, in
+     * every run. Excluding this run's failures from the predicate removes both: each batch is rows
+     * this run has not seen, and the run ends when there are none.
      */
-    if (result.migrated === migratedBeforeBatch) break;
   }
 
   return result;

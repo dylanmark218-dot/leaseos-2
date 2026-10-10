@@ -151,7 +151,12 @@ d("tracking links — through the gate, across two organizations", () => {
     const r = await trackingCaller(made.token).tracking.resolve();
     expect(r).toMatchObject({ linkRef: made.linkRef, jobReference: jobA.jobCode, issuedTo: { name: "R. Patel", kind: "site_supervisor" }, locationMode: "approximate", live: { available: true } });
     expect(JSON.stringify(r)).not.toContain(jobB.jobCode);
-    expect(JSON.stringify(r)).not.toContain(String(jobA.id));
+    // The internal id is looked for as a value, not as a digit string: on a fresh database the first
+    // job is id 1, and "1" is in every timestamp, so the substring check failed there and proved
+    // nothing where ids were large. A leaf walk finds the id wherever the response carried it.
+    const leaves = (v: unknown, out: unknown[] = []): unknown[] => { if (v && typeof v === "object") { for (const x of Object.values(v as object)) leaves(x, out); } else out.push(v); return out; };
+    expect(leaves(r), "the job's internal id").not.toContain(jobA.id);
+    expect(leaves(r), "the job's internal id as text").not.toContain(String(jobA.id));
     // Each allowed use is counted, stamped and logged with a hashed address, never the address.
     const [after] = await pool.query<mysql.RowDataPacket[]>("SELECT accessCount, lastAccessedAt FROM jobTrackingLinks WHERE linkRef = ?", [made.linkRef]);
     expect(after[0]!.accessCount).toBe(1);

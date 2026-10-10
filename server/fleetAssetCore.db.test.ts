@@ -137,9 +137,14 @@ d("lifecycle", () => {
 
   it("two people changing the lifecycle at once: one wins, the other learns the unit moved", async () => {
     const c = await caller(shopLead).fleet.assetCreate({ unitNumber: `R-${rnd()}`, assetType: "picker" });
+    // Both writers say what they believe the unit is (expectedFrom), as a person who just read the
+    // screen would. Without it the outcome depended on scheduling: when the first call read, wrote
+    // and returned before the second read, the second saw seasonal_storage and retired it, and both
+    // were fulfilled (one loaded full run in five). With it the loser is refused whether it read
+    // before the winner wrote (the row guard) or after (the expectedFrom check).
     const results = await Promise.allSettled([
-      caller(shopLead).fleet.lifecycleSet({ unitId: c.unitId, to: "seasonal_storage", reason: "Parked, first writer" }),
-      caller(management).fleet.lifecycleSet({ unitId: c.unitId, to: "retired", reason: "Retired, second writer" }),
+      caller(shopLead).fleet.lifecycleSet({ unitId: c.unitId, to: "seasonal_storage", reason: "Parked, first writer", expectedFrom: "active" }),
+      caller(management).fleet.lifecycleSet({ unitId: c.unitId, to: "retired", reason: "Retired, second writer", expectedFrom: "active" }),
     ]);
     const ok = results.filter(r => r.status === "fulfilled");
     const bad = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");

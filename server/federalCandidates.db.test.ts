@@ -16,7 +16,16 @@ let pool: mysql.Pool;
 let seq = 150_000_000 + Math.floor(Math.random() * 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 
-beforeAll(async () => { if (!DB_URL) return; pool = mysql.createPool({ uri: DB_URL, connectionLimit: 2 }); });
+beforeAll(async () => {
+  if (!DB_URL) return;
+  pool = mysql.createPool({ uri: DB_URL, connectionLimit: 2 });
+  // The candidates reach the database only through hos.profileSeed, so this suite loads them
+  // itself. It used to read rows another suite had seeded: in the size order the gate uses,
+  // hos.test.ts runs first and it passed; run alone on a clean database, or after a reshuffle,
+  // every figure came back missing (NaN for the 780-minute day). The seed is additive and
+  // idempotent — a profile already present is left exactly as it is.
+  await callerFor(await member("controller")).hos.profileSeed();
+});
 afterAll(async () => { await pool?.end(); });
 
 const callerFor = (userId: number) =>
