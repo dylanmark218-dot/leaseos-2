@@ -1,0 +1,34 @@
+name: Issue 46 MariaDB verification
+on:
+  push:
+    branches: [verify/issue-46-mariadb]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "yes"
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      LEASEOS_TEST_DB_USER: root
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-client
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/test-local-db-gate.sh
+      - name: Targeted fixture and widget suites
+        run: bash scripts/verify-issue46-db.sh targeted
+      - name: Two clean full gates
+        run: bash scripts/verify-issue46-db.sh full
