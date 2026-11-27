@@ -111,15 +111,15 @@ export function planToolCall(args: {
 /**
  * Walk the caller to a nested procedure by path.
  *
- * tRPC's generated caller is a plain nested object of functions, so this is a
- * property walk. It throws rather than returning undefined: a path that does
+ * tRPC resolves path properties through a callable proxy. Read the property
+ * directly so its get trap can resolve the next segment. It throws rather than returning undefined: a path that does
  * not resolve means the registry names a procedure the router does not mount,
  * and that is a wiring failure, not a runtime condition to absorb.
  */
 function resolveOnCaller(caller: unknown, path: readonly string[]): (input: unknown) => Promise<unknown> {
   let node: unknown = caller;
   for (const segment of path) {
-    if (node === null || typeof node !== "object" || !(segment in node)) {
+    if (node === null || (typeof node !== "object" && typeof node !== "function")) {
       throw new Error(`the router does not mount ${path.join(".")}`);
     }
     node = (node as Record<string, unknown>)[segment];
