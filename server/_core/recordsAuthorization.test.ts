@@ -546,6 +546,8 @@ describe("payroll and tax authorization boundaries", () => {
       // 0220 — a device appends its own ELD events: admitted only for a device enrolled to
       // `ctx.user.id`, and the store re-checks that binding before it writes.
       "eld.event.record_own",
+      // 0220 — the driver's own assigned units.
+      "fleet.read_own",
     ]);
   });
 

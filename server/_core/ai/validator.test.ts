@@ -95,6 +95,26 @@ describe("a fabricated quote", () => {
   });
 });
 
+// This block sat inside the callback of an `it` below. Vitest 2 and 3 (main pins 3.2.7) drop a
+// suite registered while a test is running without a word, so this case never ran — the file
+// reported 19 tests, not 20 — and the type check it guards was green by absence. Vitest 5 refuses
+// the nesting outright, which is how it was found. At the top level it runs under all of them.
+describe("type mismatches", () => {
+  it("does not let an enum pass when the value type is wrong", () => {
+    const result = validateExtraction({
+      form,
+      envelope: envelope({
+        measurementMethod: stated(true, "on the meter"),
+      }),
+      transcript: "Reading on the meter.",
+      pack: pack(),
+    });
+    const field = result.fields.find(f => f.key === "measurementMethod");
+    expect(field?.verdict).toBe("REVIEW");
+    expect(field?.reasonCodes).toContain("value_type_mismatch");
+  });
+});
+
 describe("a missing term never rounds up to PASS", () => {
   const transcript = "Twenty two thousand litres on the meter.";
   const quantity = stated(22000, "Twenty two thousand litres on the meter");
@@ -107,21 +127,6 @@ describe("a missing term never rounds up to PASS", () => {
       pack: pack({ unitTankCapacityLitres: null }),
     });
 
-    describe("type mismatches", () => {
-      it("does not let an enum pass when the value type is wrong", () => {
-        const result = validateExtraction({
-          form,
-          envelope: envelope({
-            measurementMethod: stated(true, "on the meter"),
-          }),
-          transcript: "Reading on the meter.",
-          pack: pack(),
-        });
-        const field = result.fields.find(f => f.key === "measurementMethod");
-        expect(field?.verdict).toBe("REVIEW");
-        expect(field?.reasonCodes).toContain("value_type_mismatch");
-      });
-    });
     const field = result.fields.find(f => f.key === "quantity");
     expect(field?.verdict).toBe("NOT_EVALUATED");
     expect(field?.reasonCodes).toContain("capacity_unknown");
@@ -187,6 +192,24 @@ describe("a missing term never rounds up to PASS", () => {
     expect(worst(["PASS", "REVIEW"])).toBe("REVIEW");
     expect(worst(["REVIEW", "BLOCKED"])).toBe("BLOCKED");
     expect(worst(["PASS", "PASS"])).toBe("PASS");
+  });
+});
+
+// Was nested inside an `it` above, where vitest 3 registered it and never ran it; vitest 4+ refuses
+// a suite function inside a test.
+describe("type mismatches", () => {
+  it("does not let an enum pass when the value type is wrong", () => {
+    const result = validateExtraction({
+      form,
+      envelope: envelope({
+        measurementMethod: stated(true, "on the meter"),
+      }),
+      transcript: "Reading on the meter.",
+      pack: pack(),
+    });
+    const field = result.fields.find(f => f.key === "measurementMethod");
+    expect(field?.verdict).toBe("REVIEW");
+    expect(field?.reasonCodes).toContain("value_type_mismatch");
   });
 });
 

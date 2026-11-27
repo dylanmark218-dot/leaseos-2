@@ -168,6 +168,22 @@ export type Permission =
   | "payroll.schedule.manage"
   | "payroll.finalize"
   | "payroll.void"
+  // Payroll P3 (0234) — payroll time and exceptions. Approving and rejecting time need the permission AND the D10
+  // relationship (crew supervisor, else the book's payroll admin); earning approval leaves `payroll.review`.
+  | "payroll.time.read_own"
+  | "payroll.time.read_team"
+  | "payroll.time.approve"
+  | "payroll.time.reject"
+  | "payroll.exception.read"
+  | "payroll.exception.resolve"
+  | "payroll.earning.approve"
+  // Payroll P4 (0235) — employee expense claims. Submitting and reading one's own are the employee's; reading, approving
+  // and rejecting others' are the payroll office's financial decision (never D10's crew supervisor).
+  | "payroll.expense.submit_own"
+  | "payroll.expense.read_own"
+  | "payroll.expense.read"
+  | "payroll.expense.approve"
+  | "payroll.expense.reject"
   // Contractor settlement is its own ledger, never employee payroll.
   | "contractor.read" | "contractor.write" | "contractor.approve"
   // 0237 — the marketplace: a client organization posts work, contractor organizations bid,
@@ -274,6 +290,11 @@ export type Permission =
   | "commercial.job.assign" | "commercial.job.snapshot" | "commercial.job.summary" | "commercial.billing.context"
   // v22.9 — an invoice is drafted by the office from a ticket's decisions and finalized by a second permission into a frozen snapshot.
   | "invoicing.draft" | "invoicing.finalize" | "invoicing.read" | "invoicing.render" | "invoicing.send" | "invoicing.void" | "invoicing.dispute.resolve"
+  // v23.32 — Billing, Invoicing & AR: a job's billing is prepared and submitted by one person and approved by another;
+  // a billing invoice is submitted, approved by someone else, then issued; reversals, adjustments and exports are named acts.
+  | "billing.workspace.read" | "billing.prepare" | "billing.review.submit" | "billing.review.approve" | "billing.charge.override" | "billing.charge.override.approve" | "billing.hold"
+  | "invoicing.submit" | "invoicing.approve" | "invoicing.issue"
+  | "ar.allocation.reverse" | "ar.payment.reverse" | "ar.adjustment.request" | "ar.adjustment.decide" | "ar.dispute.manage" | "ar.export.read" | "ar.export.mark"
   // v22.13 — the mapping foundation: importing open geospatial data, reading it, and verifying a coordinate from the imported grid.
   | "geo.import" | "geo.read" | "geo.locationVerifyFromGrid" | "geo.access.propose" | "geo.access.decide" | "geo.access.passage" | "geo.graph.build"
   // v22.15 — structures on a road, and an approved route that knows when it has gone stale.
@@ -307,6 +328,8 @@ export type Permission =
   | "readiness.read"
   // v22.20 — the read-only assistant. Asking and loading differ.
   | "assistant.ask" | "assistant.curate"
+  // AIL-1B — company intelligence. Proposing what the company means, deciding it, and reading it differ.
+  | "company_knowledge.read" | "company_knowledge.propose" | "company_knowledge.review"
   // v22.20 — the board. Creating a channel is not the same as posting in one.
   | "board.read" | "board.post" | "board.manage"
   // 0205 — publishing company-wide or emergency is not posting; reading a private conversation as
@@ -393,6 +416,10 @@ export type Permission =
   // billing lifecycle. Managing a link, releasing a document and moving a ticket's billing state
   // each change what a customer may see or owe, and each fails closed without its audit row.
   | "client_services.read" | "client_services.link.manage" | "client_services.document.release" | "client_services.ticket.manage"
+  // Integration Checkpoint 2 (0250) — the client → site → tank/source profile. Reading and recording what the client,
+  // a machine or staff said is office work; verifying a fact makes it what dispatch and the driver are told, so it is a
+  // second person's act (never the recorder's), held by the roles that already verify locations and facilities, and sensitive.
+  | "source_profile.read" | "source_profile.write" | "source_profile.verify"
   // 0212 — Driver Portfolio. The `_own` three are universal and self-scoped in the router: they read
   // the operator linked to ctx.user.id and take no operator id. Reading another driver's portfolio is
   // safety/HR/management's; managing requirements is safety's and management's. Verification reuses
@@ -406,6 +433,11 @@ export type Permission =
   // unit may move, and verifying a meter reading makes it count; all three are sensitive. Which hold
   // TYPES a role may place or release is decided in `_core/fleetPortfolio.ts`, below the permission.
   | "fleet.hold.place" | "fleet.hold.release" | "fleet.meter.record" | "fleet.meter.verify"
+  // 0242 — asset core. Identity, lifecycle and components are three recorded acts, each sensitive; a
+  // lifecycle change returns a unit to service or takes it out, so an agent never performs it.
+  // `fleet.read_own` is universal and self-scoped in the router: the driver's own assigned units, from
+  // the slot model, with no unit id taken from the driver.
+  | "fleet.asset.manage" | "fleet.lifecycle.set" | "fleet.component.manage" | "fleet.read_own"
   // 0221 — fleet maintenance, checkpoint 2. Triage decides a defect's severity (lowering a critical frees
   // a safety hold); return to service is the second person's verification that lifts a defect's hold.
   | "maintenance.defect.triage" | "maintenance.defect.send_to_shop" | "maintenance.task.write"
@@ -444,6 +476,9 @@ export const EVIDENCE_READ_CATEGORIES: readonly Permission[] = [
  */
 const GRANTS: Record<DomainRole, readonly Permission[]> = {
   driver: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
     // SA1 — Sign & Attest
     "attest.read",
     "attest.document.open",
@@ -457,6 +492,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "facility.directory.report",
     "facility.directory.read",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "board.read",
     "board.post",
     "readiness.read",
@@ -512,6 +549,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "assistant.use",
     "transfer.acknowledge",
     "payroll.time.submit_own",
+    // P3 (0234) — one's own payroll time and candidates; and, gated again by the D10 crew-supervisor relationship,
+    // the team view, approval and rejection. The role alone approves nothing.
+    "payroll.time.read_own",
+    "payroll.time.read_team",
+    "payroll.time.approve",
+    "payroll.time.reject",
     "payroll.dispute.raise_own",
     "roadside.report",
     "purchasing.request",
@@ -537,6 +580,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   dispatcher: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -565,6 +614,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "facility.directory.read",
     "academy.direct_supervision.manage",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "agent.use",
     "agent.act",
     "agent.read",
@@ -676,12 +727,17 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   mechanic: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
     "live_assist.use",
     "document.read",
     "document.intake",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "board.read",
     "board.post",
     "readiness.read",
@@ -723,6 +779,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "assistant.use",
     "evidence.upload",
     "payroll.time.submit_own",
+    // P3 (0234) — one's own payroll time and candidates; and, gated again by the D10 crew-supervisor relationship,
+    // the team view, approval and rejection. The role alone approves nothing.
+    "payroll.time.read_own",
+    "payroll.time.read_team",
+    "payroll.time.approve",
+    "payroll.time.reject",
     "payroll.dispute.raise_own",
     "roadside.report",
     "purchasing.request",
@@ -756,8 +818,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.task.write",
     "maintenance.return_to_service.record",
     "fleet.meter.verify",
+    "fleet.component.manage",
   ],
   shop_lead: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
     "live_assist.use",
@@ -767,6 +833,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "facility.directory.read",
     "academy.evaluate",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "agent.read",
     "board.read",
     "board.post",
@@ -813,6 +881,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "assistant.use",
     "evidence.upload",
     "payroll.time.submit_own",
+    // P3 (0234) — one's own payroll time and candidates; and, gated again by the D10 crew-supervisor relationship,
+    // the team view, approval and rejection. The role alone approves nothing.
+    "payroll.time.read_own",
+    "payroll.time.read_team",
+    "payroll.time.approve",
+    "payroll.time.reject",
     "payroll.dispute.raise_own",
     "funding.read",
     "roadside.report",
@@ -863,8 +937,22 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.task.write",
     "maintenance.return_to_service.record",
     "fleet.meter.verify",
+    "fleet.asset.manage",
+    "fleet.lifecycle.set",
+    "fleet.component.manage",
   ],
   safety: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    // P3 (0234) — the team view, approval and rejection of payroll time, gated again by the D10 crew-supervisor relationship.
+    "payroll.time.read_team",
+    "payroll.time.approve",
+    "payroll.time.reject",
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
+    "source_profile.verify",
     "portfolio.read",
     "portfolio.requirement.manage",
     // 0233 — safety runs the facility directory's regulator imports: it proposes and configures a source,
@@ -911,7 +999,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "academy.requirement.manage",
     "academy.direct_supervision.manage",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "assistant.curate",
+    "company_knowledge.review",
     "agent.read",
     "agent.approve",
     "board.read",
@@ -1025,6 +1116,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.triage",
   ],
   office: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -1068,6 +1165,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.billing.context",
     "commercial.write",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "agent.use",
     "agent.act",
     "agent.read",
@@ -1193,6 +1292,15 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.rates.read",
     "invoicing.draft",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (the office prepares and submits; approval is someone else's).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.charge.override",
+    "invoicing.submit",
+    "invoicing.issue",
+    "ar.adjustment.request",
+    "ar.dispute.manage",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -1225,10 +1333,22 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
     // 0200 — Fleet & Equipment Portfolio foundation.
     "fleet.meter.record",
+    "fleet.asset.manage",
     // 0221 — opening a work order from a defect.
     "maintenance.defect.send_to_shop",
   ],
   management: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    // P3 (0234) — the team view, approval and rejection of payroll time, gated again by the D10 crew-supervisor relationship.
+    "payroll.time.read_team",
+    "payroll.time.approve",
+    "payroll.time.reject",
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
+    "source_profile.verify",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -1309,7 +1429,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "academy.requirement.manage",
     "academy.direct_supervision.manage",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "assistant.curate",
+    "company_knowledge.review",
     "agent.use",
     "agent.act",
     "agent.read",
@@ -1501,6 +1624,21 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   "invoicing.void",
   "invoicing.dispute.resolve",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (management approves; never its own submission).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.review.approve",
+    "billing.charge.override",
+    "billing.charge.override.approve",
+    "billing.hold",
+    "invoicing.submit",
+    "invoicing.approve",
+    "invoicing.issue",
+    "ar.adjustment.request",
+    "ar.adjustment.decide",
+    "ar.dispute.manage",
+    "ar.export.read",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -1558,8 +1696,17 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     // 0221 — return to service (a safety hold is management's or safety's to lift).
     "maintenance.return_to_service.record",
     "fleet.meter.verify",
+    "fleet.asset.manage",
+    "fleet.lifecycle.set",
+    "fleet.component.manage",
   ],
   hr: [
+    // P4 (0235) — employee expense claims: one's own, and the payroll office's review and decision.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    "payroll.expense.read",
+    "payroll.expense.approve",
+    "payroll.expense.reject",
     "portfolio.read",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
@@ -1578,6 +1725,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "payroll.read_own",
     "payroll.read_employee",
     "payroll.review",
+    // P3 (0234) — reads payroll exceptions; keeps the earning approval it held through payroll.review.
+    "payroll.exception.read",
+    "payroll.earning.approve",
     "payroll.compensation.read",
     "payroll.compensation.propose",
     "payroll.schedule.read",
@@ -1645,6 +1795,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "closeout.terms.approve",
   ],
   auditor: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
     "client_services.read",
     // 0233 — the source registry, read-only: what is approved, by whom, and how it is answering.
     "source.directory.read", "source.health.review",
@@ -1701,6 +1853,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.job.summary",
     "commercial.rates.read",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (read only).
+    "billing.workspace.read",
+    "ar.export.read",
     "closeout.read",
     "shop.read",
     "asset.read",
@@ -1715,6 +1870,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   /* ---- B20.5 finance and payroll functions ---- */
 
   bookkeeper: [
+    // P4 (0235) — one's own employee expense claims.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
     "client_services.read",
     "client_services.ticket.manage",
     "document.read",
@@ -1778,6 +1936,18 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.rates.read",
     "invoicing.draft",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (the bookkeeper prepares, applies, reverses and exports).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.charge.override",
+    "invoicing.submit",
+    "invoicing.issue",
+    "ar.allocation.reverse",
+    "ar.adjustment.request",
+    "ar.dispute.manage",
+    "ar.export.read",
+    "ar.export.mark",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -1796,10 +1966,23 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   payroll_admin: [
+    // P4 (0235) — employee expense claims: one's own, and the payroll office's review and decision.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    "payroll.expense.read",
+    "payroll.expense.approve",
+    "payroll.expense.reject",
     "payroll.read_own",
     "payroll.read_employee",
     "payroll.read_all",
     "payroll.review",
+    // P3 (0234) — payroll time under D10 (the fallback approver), exceptions, and earning approval.
+    "payroll.time.read_team",
+    "payroll.time.approve",
+    "payroll.time.reject",
+    "payroll.exception.read",
+    "payroll.exception.resolve",
+    "payroll.earning.approve",
     "payroll.run",
     "payroll.adjust",
     "payroll.rate.read",
@@ -1855,6 +2038,14 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   controller: [
+    // P4 (0235) — employee expense claims: one's own, and the payroll office's review and decision.
+    "payroll.expense.submit_own",
+    "payroll.expense.read_own",
+    "payroll.expense.read",
+    "payroll.expense.approve",
+    "payroll.expense.reject",
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
     "client_services.read",
@@ -1915,6 +2106,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "payroll.schedule.manage",
     "payroll.finalize",
     "payroll.void",
+    // P3 (0234) — payroll exceptions. Earning approval stays with payroll_admin and hr, the holders P0 gave it.
+    "payroll.exception.read",
+    "payroll.exception.resolve",
     "evidence.read_commercial",
     "evidence.browse",
     "evidence.export",
@@ -1998,6 +2192,24 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "invoicing.void",
     "invoicing.dispute.resolve",
     "invoicing.read",
+    // v23.32 — billing workspace, invoice review/issue and receivables (the controller holds every authority).
+    "billing.workspace.read",
+    "billing.prepare",
+    "billing.review.submit",
+    "billing.review.approve",
+    "billing.charge.override",
+    "billing.charge.override.approve",
+    "billing.hold",
+    "invoicing.submit",
+    "invoicing.approve",
+    "invoicing.issue",
+    "ar.allocation.reverse",
+    "ar.payment.reverse",
+    "ar.adjustment.request",
+    "ar.adjustment.decide",
+    "ar.dispute.manage",
+    "ar.export.read",
+    "ar.export.mark",
     "invoicing.render",
     "invoicing.send",
     "commercial.pricing.decide",
@@ -2140,6 +2352,8 @@ export const UNIVERSAL_PERMISSIONS: readonly Permission[] = [
   "analytics.read_own",
   // 0220 — an ELD batch is admitted only for a device enrolled to `ctx.user.id`; the store re-checks it.
   "eld.event.record_own",
+  // 0242 — the driver's own assigned units, resolved from the slot model; the request names no unit.
+  "fleet.read_own",
 ] as const;
 
 export function isUniversalPermission(p: Permission): boolean {
@@ -2159,19 +2373,39 @@ const COMPENSATION_PERMISSIONS: readonly Permission[] = ["payroll.compensation.r
   // P2 — the payroll calendar and the period machine, denied to the same roles for the same reason.
   "payroll.schedule.read", "payroll.schedule.manage", "payroll.finalize", "payroll.void"];
 
+/**
+ * v23.32 — the billing and receivables authorities this checkpoint adds, denied by name to the field and shop roles:
+ * a driver or a mechanic shares the job, never its invoice, its rate-backed charges or the customer's balance. Deny
+ * beats grant across every role a person holds, so the set is the NEW permissions only (an existing grant is not
+ * silently withdrawn from anyone), and the dispatcher — often also the office in a small company — is not in it.
+ */
+const BILLING_AR_PERMISSIONS: readonly Permission[] = ["billing.workspace.read", "billing.prepare", "billing.review.submit", "billing.review.approve", "billing.charge.override", "billing.charge.override.approve", "billing.hold",
+  "invoicing.submit", "invoicing.approve", "invoicing.issue", "ar.allocation.reverse", "ar.payment.reverse", "ar.adjustment.request", "ar.adjustment.decide", "ar.dispute.manage", "ar.export.read", "ar.export.mark"];
+
+/**
+ * P3 — authority over other people's payroll time and over payroll exceptions. Dispatch sees the operation, never
+ * decides pay: a dispatcher is denied the team view and time approval by name, so neither can ever arrive through a
+ * second role or a broad grant. The bookkeeper and the auditor read books, not timesheets.
+ */
+const TIME_AUTHORITY_PERMISSIONS: readonly Permission[] = ["payroll.time.read_team", "payroll.time.approve", "payroll.time.reject", "payroll.exception.read", "payroll.exception.resolve", "payroll.earning.approve"];
+/** P4 — the payroll office's authority over other people's expense claims. A crew supervisor gains none of it through D10. */
+const EXPENSE_OFFICE_PERMISSIONS: readonly Permission[] = ["payroll.expense.read", "payroll.expense.approve", "payroll.expense.reject"];
+/** Field roles approve their crew's time under D10; they do not read exceptions or approve earnings. */
+const PAYROLL_OFFICE_PERMISSIONS: readonly Permission[] = ["payroll.exception.read", "payroll.exception.resolve", "payroll.earning.approve"];
+
 const DENIALS: Partial<Record<DomainRole, readonly Permission[]>> = {
-  mechanic: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
-  shop_lead: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
-  dispatcher: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS],
-  driver: ["billing.read", "billing.write", "payroll.read", "personnel.read", "personnel.write", "incident.read_investigation", "analytics.read", ...COMPENSATION_PERMISSIONS],
-  auditor: ["payroll.read", "billing.write", "personnel.write", ...COMPENSATION_PERMISSIONS],
+  mechanic: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS, ...PAYROLL_OFFICE_PERMISSIONS, ...EXPENSE_OFFICE_PERMISSIONS],
+  shop_lead: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS, ...PAYROLL_OFFICE_PERMISSIONS, ...EXPENSE_OFFICE_PERMISSIONS],
+  dispatcher: ["billing.read", "billing.write", "payroll.read", "personnel.write", "incident.read_investigation", ...COMPENSATION_PERMISSIONS, ...TIME_AUTHORITY_PERMISSIONS, ...EXPENSE_OFFICE_PERMISSIONS],
+  driver: ["billing.read", "billing.write", "payroll.read", "personnel.read", "personnel.write", "incident.read_investigation", "analytics.read", ...COMPENSATION_PERMISSIONS, ...BILLING_AR_PERMISSIONS, ...PAYROLL_OFFICE_PERMISSIONS, ...EXPENSE_OFFICE_PERMISSIONS],
+  auditor: ["payroll.read", "billing.write", "personnel.write", ...COMPENSATION_PERMISSIONS, ...TIME_AUTHORITY_PERMISSIONS, ...EXPENSE_OFFICE_PERMISSIONS],
 
   // The banking and tax-identifier reads are held by nobody in this model.
   // They exist so the permission has a name to be denied under, and so adding
   // a holder is a deliberate, reviewable act rather than a side effect of a
   // broad grant. Same reason `authority_certified` sits empty in the
   // measurement ladder.
-  bookkeeper: ["payroll.bank.read", "payroll.tax_identifier.read", "payroll.read_all", "payroll.approve", ...COMPENSATION_PERMISSIONS],
+  bookkeeper: ["payroll.bank.read", "payroll.tax_identifier.read", "payroll.read_all", "payroll.approve", ...COMPENSATION_PERMISSIONS, ...TIME_AUTHORITY_PERMISSIONS, ...EXPENSE_OFFICE_PERMISSIONS],
   // P1 — the administrator proposes compensation; approving it is the controller's (D4).
   payroll_admin: ["payroll.bank.read", "payroll.tax_identifier.read", "payroll.approve", "billing.write", "payroll.compensation.approve", "payroll.void"],
   tax_preparer: ["payroll.bank.read", "payroll.tax_identifier.read", "payroll.read_all", "billing.write", "banking.reconcile"],
@@ -2230,6 +2464,15 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // fail-closed set. Each creates or changes operational/commercial truth.
   "invoicing.void",
   "invoicing.dispute.resolve",
+  // v23.32 — each approves, reverses or releases money a second person relies on.
+  "billing.review.approve",
+  "billing.charge.override.approve",
+  "billing.hold",
+  "invoicing.approve",
+  "ar.allocation.reverse",
+  "ar.payment.reverse",
+  "ar.adjustment.decide",
+  "ar.export.mark",
   "geo.import",
   "geo.locationVerifyFromGrid",
   "geo.access.decide",
@@ -2265,6 +2508,7 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "board.moderate",
   // What is loaded decides what every later answer can cite.
   "assistant.curate",
+  "company_knowledge.review",
   // Approving an agent action is authorising a machine to affect the company.
   "agent.approve",
   // Signing a mechanic release is an accountability act attributed to a person.
@@ -2427,6 +2671,12 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "payroll.schedule.manage",
   "payroll.finalize",
   "payroll.void",
+  "payroll.time.approve",
+  "payroll.time.reject",
+  "payroll.exception.resolve",
+  "payroll.earning.approve",
+  "payroll.expense.approve",
+  "payroll.expense.reject",
   "contractor.approve",
   "finance.entity.write",
   // B20.13 — a claim ties an expense to a program on the stacking ledger, and
@@ -2446,12 +2696,17 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "client_services.link.manage",
   "client_services.document.release",
   "client_services.ticket.manage",
+  // Integration Checkpoint 2 — verifying a source-profile fact makes it what dispatch and the driver are told.
+  "source_profile.verify",
   // 0199 — a cancelled work order can leave a defect unrepaired. It may not happen unrecorded.
   "maintenance.workorder.cancel",
   // 0200 — a hold placed or released decides whether a unit may move; a verified meter reading counts.
   "fleet.hold.place",
   "fleet.hold.release",
   "fleet.meter.verify",
+  "fleet.asset.manage",
+  "fleet.lifecycle.set",
+  "fleet.component.manage",
   // 0221 — triage can lower a critical defect, which frees a safety hold; return to service puts a unit back on the road.
   "maintenance.defect.triage",
   "maintenance.return_to_service.record",
@@ -3152,7 +3407,8 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   // the reviewer's act (payroll_admin, hr): the human door between a proposed earning and a payable line.
   "payroll.runCollect": "payroll.run",
   "payroll.runSubmit": "payroll.run",
-  "payroll.earningApprove": "payroll.review",
+  // P3 — earning approval leaves the interim `payroll.review` for its own sensitive permission.
+  "payroll.earningApprove": "payroll.earning.approve",
   "payroll.runApprove": "payroll.approve",
   "payroll.adjustmentRequest": "payroll.adjust",
   "payroll.adjustmentApprove": "payroll.approve",
@@ -3185,6 +3441,37 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "payrollSchedule.periodProcess": "payroll.run",
   "payrollSchedule.periodFinalize": "payroll.finalize",
   "payrollSchedule.periodVoid": "payroll.void",
+  "payrollSchedule.payGroupsList": "payroll.schedule.read",
+  "payrollSchedule.payGroupSave": "payroll.schedule.manage",
+  "payrollSchedule.profileAssignPayGroup": "payroll.schedule.manage",
+  // Payroll P3 (0234) — payroll time. Own procedures resolve the profile from the session; team ones add D10.
+  "payrollTime.myCandidates": "payroll.time.read_own",
+  "payrollTime.myEntries": "payroll.time.read_own",
+  "payrollTime.myEntryCreate": "payroll.time.submit_own",
+  "payrollTime.myEntryUpdate": "payroll.time.submit_own",
+  "payrollTime.myEntrySubmit": "payroll.time.submit_own",
+  "payrollTime.myCandidateSubmit": "payroll.time.submit_own",
+  "payrollTime.myEntryCorrect": "payroll.time.submit_own",
+  "payrollTime.myEntryWithdraw": "payroll.time.submit_own",
+  "payrollTime.teamEntries": "payroll.time.read_team",
+  "payrollTime.entryApprove": "payroll.time.approve",
+  "payrollTime.entryReject": "payroll.time.reject",
+  "payrollTime.earningGenerate": "payroll.run",
+  "payrollTime.exceptionsList": "payroll.exception.read",
+  "payrollTime.exceptionsScan": "payroll.exception.resolve",
+  "payrollTime.exceptionResolve": "payroll.exception.resolve",
+  // Payroll P4 (0235) — employee expense claims. Own procedures resolve the claimant from the session.
+  "payrollExpense.myExpensesList": "payroll.expense.read_own",
+  "payrollExpense.myExpenseGet": "payroll.expense.read_own",
+  "payrollExpense.myExpenseSubmit": "payroll.expense.submit_own",
+  "payrollExpense.myExpenseClaimDraft": "payroll.expense.submit_own",
+  "payrollExpense.myExpenseWithdraw": "payroll.expense.submit_own",
+  "payrollExpense.pendingList": "payroll.expense.read",
+  "payrollExpense.expenseGet": "payroll.expense.read",
+  "payrollExpense.duplicates": "payroll.expense.read",
+  "payrollExpense.approve": "payroll.expense.approve",
+  "payrollExpense.reject": "payroll.expense.reject",
+  "payrollExpense.returnForCorrection": "payroll.expense.approve",
 
   "contractors.settlementsList": "contractor.read",
   "contractors.settlementCreate": "contractor.write",
@@ -3525,6 +3812,45 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "invoicing.send": "invoicing.send",
   "invoicing.void": "invoicing.void",
   "invoicing.disputeResolve": "invoicing.dispute.resolve",
+  /* ---- v23.32: Billing, Invoicing & AR — the billing workspace, billing invoices and receivables ---- */
+  "billing.dashboard": "billing.workspace.read",
+  "billing.workspace": "billing.workspace.read",
+  "billing.readiness": "billing.workspace.read",
+  "billing.readinessRefresh": "billing.prepare",
+  "billing.prepare": "billing.prepare",
+  "billing.recalculate": "billing.prepare",
+  "billing.chargeAddManual": "billing.charge.override",
+  "billing.chargeManualDecide": "billing.charge.override.approve",
+  "billing.chargeOverrideRequest": "billing.charge.override",
+  "billing.chargeOverrideDecide": "billing.charge.override.approve",
+  "billing.reviewSubmit": "billing.review.submit",
+  "billing.reviewDecide": "billing.review.approve",
+  "billing.holdSet": "billing.hold",
+  "billing.invoiceDraft": "invoicing.draft",
+  "billing.invoiceRecalculate": "invoicing.draft",
+  "billing.invoiceSubmit": "invoicing.submit",
+  "billing.invoiceReturn": "invoicing.approve",
+  "billing.invoiceApprove": "invoicing.approve",
+  "billing.invoiceIssue": "invoicing.issue",
+  "billing.invoiceVoid": "invoicing.void",
+  "billing.invoiceGet": "invoicing.read",
+  "billing.invoicesList": "invoicing.read",
+  "billing.receivables": "ar.read",
+  "billing.customerBalance": "ar.read",
+  "billing.unappliedPayments": "ar.read",
+  "billing.paymentRecord": "ar.payment.record",
+  "billing.paymentAllocate": "ar.payment.apply",
+  "billing.allocationReverse": "ar.allocation.reverse",
+  "billing.paymentReverse": "ar.payment.reverse",
+  "billing.creditCreate": "ar.credit.request",
+  "billing.creditDecide": "ar.credit.decide",
+  "billing.adjustmentRequest": "ar.adjustment.request",
+  "billing.adjustmentDecide": "ar.adjustment.decide",
+  "billing.disputeOpen": "ar.dispute.manage",
+  "billing.disputeResolve": "invoicing.dispute.resolve",
+  "billing.overdueSweep": "ar.collect",
+  "billing.exportQueue": "ar.export.read",
+  "billing.exportMark": "ar.export.mark",
   /* ---- v22.13: the mapping foundation ---- */
   "geo.atsImportTownship": "geo.import",
   "geo.accessRoadsImport": "geo.import",
@@ -3637,6 +3963,12 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "assistant.addProbeFromAsk": "assistant.curate",
   "assistant.passageList": "assistant.curate",
   "assistant.measureRetrieval": "assistant.ask",
+  // AIL-1B — company intelligence.
+  "companyKnowledge.propose": "company_knowledge.propose",
+  "companyKnowledge.review": "company_knowledge.review",
+  "companyKnowledge.retire": "company_knowledge.review",
+  "companyKnowledge.list": "company_knowledge.read",
+  "companyKnowledge.lookup": "company_knowledge.read",
   "board.createChannel": "board.manage",
   "board.direct": "board.post",
   // Membership of a channel is changed by `board.manage`, or by a moderator or manager OF THAT
@@ -3974,6 +4306,13 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "clientServices.auditTrail": "client_services.read",
   "clientServices.auditVerify": "client_services.read",
 
+  /* ---- Integration Checkpoint 2 (0250): client → site → tank/source profile ---- */
+  "sourceProfile.list": "source_profile.read",
+  "sourceProfile.get": "source_profile.read",
+  "sourceProfile.create": "source_profile.write",
+  "sourceProfile.factRecord": "source_profile.write",
+  "sourceProfile.factReview": "source_profile.verify",
+
   /* ---- 0212: Driver Portfolio API ---- */
   "driverPortfolio.myWallet": "portfolio.read_own",
   "driverPortfolio.myCredentialHistory": "portfolio.read_own",
@@ -4007,6 +4346,17 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "fleet.meterRecord": "fleet.meter.record",
   "fleet.meterDecide": "fleet.meter.verify",
   "fleet.history": "fleet.read",
+  /* ---- 0242: Fleet & Equipment Portfolio asset core ---- */
+  "fleet.list": "fleet.read",
+  "fleet.get": "fleet.read",
+  "fleet.unitReadiness": "fleet.read",
+  "fleet.components": "fleet.read",
+  "fleet.assetCreate": "fleet.asset.manage",
+  "fleet.assetUpdate": "fleet.asset.manage",
+  "fleet.lifecycleSet": "fleet.lifecycle.set",
+  "fleet.componentAttach": "fleet.component.manage",
+  "fleet.componentDetach": "fleet.component.manage",
+  "fleet.myAssignedUnits": "fleet.read_own",
 
   /* ---- 0221: fleet maintenance, checkpoint 2 — defect to return to service ---- */
   "maintenance.defectReport": "maintenance.write_defect",

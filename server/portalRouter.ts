@@ -11,7 +11,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, ne, or } from "drizzle-orm";
 import { externalProcedure, router, type ExternalContext } from "./_core/trpc";
 import { getDb } from "./db";
 import { CUSTOMER_ALERT_KINDS, changeOrders, clientAdjustments, customerAccounts, customerCredits, customerPurchaseOrders, disposalTickets, disputeCases, externalAccessLog, externalAlertPreferences, externalIdentities, facilities, fieldTicketDocuments, fieldTicketEvents, fieldTicketRevisions, fieldTickets, invoices, jobs, loads, paymentAllocations, portalSubmissions, quoteLines, quotes, rfis, roadHazardObservations, safetyEvents, trips, vendorBills, vendors, weatherObservations, workflowNotifications, invoiceLines } from "../drizzle/schema";
@@ -23,7 +23,7 @@ import { ENV } from "./_core/env";
 import { decideAdjustment } from "./_core/clientAdjustments";
 import { noticeFor, operationalState, projectReadiness } from "./_core/customerProjections";
 import { DEFAULT_ON } from "./_core/customerAlerts";
-import { queueCustomerAlert } from "./customerAlertService";
+import { customerAlertOwner, queueCustomerAlert } from "./customerAlertService";
 import { fromCents } from "./_core/money";
 import { changeOrderAuthority, quoteAcceptanceDecision, type Authority } from "./_core/commercialProjects";
 import { composeReadiness } from "./readinessComposer";
@@ -33,7 +33,7 @@ import { invoiceBalanceCents } from "./_core/accountsReceivable";
 import { decideLine, loadTicket, recordSignature, snapshotFor, unsignedMessage } from "./closeoutRouter";
 import { whyTheseHours, type PostSiteAuthorization, type SiteSnapshot, type Supplement } from "./_core/siteCloseout";
 import { customerDocumentReleases, dispatchPostings, fieldTicketSignatures, jobTrackingLinks, signatoryAuthorities } from "../drizzle/schema";
-import { or, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { customerJobFor, customerLoadsFor, customerOpenTicketsFor, releasedDocumentsFor } from "./customerJobProjection";
 import { readReleasedDocument } from "./customerDocuments";
 import { recordCustomerAction, type CustomerActor } from "./customerActionService";
@@ -65,6 +65,15 @@ async function submit(external: ExternalContext, kind: "vendor_bill" | "disposal
   return { submissionRef, status: "submitted" as const, duplicate: false as const };
 }
 
+/**
+ * TEN-INBOX-1 — an external identity's alerts are read only inside the organization that owns its customer
+ * account (the account's book, `customerAlertOwner`). The `external:<identityRef>` role names the person; it does
+ * not, on its own, establish whose record the alert is. An identity with no resolvable owner sees no alerts.
+ */
+async function alertOwnerCondition(e: ExternalContext) {
+  const owner = e.kind === "customer" ? await customerAlertOwner(e.accountId) : null;
+  return owner ? eq(workflowNotifications.tenantId, owner) : sql`false`;
+}
 const identityOf = (e: ExternalContext): ExternalIdentity => ({ id: e.identityId, kind: e.kind, customerAccountId: e.kind === "customer" ? e.accountId : null, vendorId: e.kind === "vendor" ? e.accountId : null, facilityId: e.kind === "facility" ? e.accountId : null, status: "active" });
 
 
@@ -383,7 +392,7 @@ export const portalRouter = router({
       if (t.completedAt && !x.signature) toSign.push({ ticketNumber: t.ticketNumber, siteWorkCompleteAt: t.completedAt });
       for (const l of x.lines) if (l.disposition === "not_presented") toDecide.push({ ticketNumber: t.ticketNumber, lineId: l.id, description: l.description, operatorStatement: l.operatorStatement });
     }
-    const unread = await db.select({ id: workflowNotifications.id }).from(workflowNotifications).where(and(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`), inArray(workflowNotifications.status, ["queued", "sent", "delivered"])));
+    const unread = await db.select({ id: workflowNotifications.id }).from(workflowNotifications).where(and(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`), await alertOwnerCondition(e), inArray(workflowNotifications.status, ["queued", "sent", "delivered"])));
     await logAccess(e, "view", "approvalQueue", "account", null, `${toSign.length} to sign, ${toDecide.length} to decide`);
     return { toSign, toDecide, unreadAlerts: unread.length };
   }),
@@ -417,7 +426,7 @@ export const portalRouter = router({
     const e = ext(ctx);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-    const rows = await db.select().from(workflowNotifications).where(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`)).orderBy(desc(workflowNotifications.queuedAt)).limit(100);
+    const rows = await db.select().from(workflowNotifications).where(and(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`), await alertOwnerCondition(e))).orderBy(desc(workflowNotifications.queuedAt)).limit(100);
     return { alerts: rows.map(r => ({ id: r.id, title: r.title, body: r.body, deepLink: r.deepLink, status: r.status, queuedAt: r.queuedAt, acknowledgedAt: r.acknowledgedAt })) };
   }),
 
@@ -425,7 +434,7 @@ export const portalRouter = router({
     const e = ext(ctx);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-    const row = (await db.select({ id: workflowNotifications.id, recipientRole: workflowNotifications.recipientRole }).from(workflowNotifications).where(eq(workflowNotifications.id, input.id)).limit(1))[0];
+    const row = (await db.select({ id: workflowNotifications.id, recipientRole: workflowNotifications.recipientRole }).from(workflowNotifications).where(and(eq(workflowNotifications.id, input.id), await alertOwnerCondition(e))).limit(1))[0];
     if (!row || row.recipientRole !== `external:${e.identityRef}`) throw new TRPCError({ code: "NOT_FOUND", message: "No such alert for this identity" });
     await db.update(workflowNotifications).set({ status: "acknowledged", acknowledgedAt: new Date() }).where(eq(workflowNotifications.id, row.id));
     return { id: row.id, status: "acknowledged" as const };
@@ -700,7 +709,8 @@ export const portalRouter = router({
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
     const acct = (await db.select().from(customerAccounts).where(eq(customerAccounts.id, e.accountId)).limit(1))[0];
     if (!acct) throw new TRPCError({ code: "NOT_FOUND", message: "Account not found" });
-    const inv = await db.select().from(invoices).where(and(eq(invoices.customerAccountId, acct.id), inArray(invoices.status, ["sent", "viewed", "approved", "partially_paid", "paid", "disputed"])));
+    // v23.32 — only what was SENT to the customer: an approved invoice not yet issued is the office's, not the customer's.
+    const inv = await db.select().from(invoices).where(and(eq(invoices.customerAccountId, acct.id), inArray(invoices.status, ["sent", "viewed", "approved", "partially_paid", "paid", "disputed"]), or(ne(invoices.status, "approved"), isNotNull(invoices.sentAt))));
     const ids = inv.map(i => i.id);
     const [allocs, creds, pos, disputes] = await Promise.all([
       ids.length ? db.select().from(paymentAllocations).where(inArray(paymentAllocations.invoiceId, ids)) : [],
@@ -762,8 +772,9 @@ export const portalRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       // The invoice must be THIS account's — resolved from the binding, not the request.
-      const inv = (await db.select({ id: invoices.id, customerAccountId: invoices.customerAccountId, totalCents: invoices.totalCents }).from(invoices).where(eq(invoices.invoiceNumber, input.invoiceNumber)).limit(1))[0];
-      if (!inv || inv.customerAccountId !== e.accountId) throw new TRPCError({ code: "NOT_FOUND", message: "No such invoice on this account" });
+      // v23.32 — numbers are per organization: look the number up on THIS account only; and only an invoice sent to the customer is disputed.
+      const inv = (await db.select({ id: invoices.id, customerAccountId: invoices.customerAccountId, totalCents: invoices.totalCents, status: invoices.status, sentAt: invoices.sentAt }).from(invoices).where(and(eq(invoices.invoiceNumber, input.invoiceNumber), eq(invoices.customerAccountId, e.accountId))).limit(1))[0];
+      if (!inv || inv.customerAccountId !== e.accountId || inv.status === "draft" || inv.status === "void" || inv.status === "in_review" || (inv.status === "approved" && inv.sentAt == null)) throw new TRPCError({ code: "NOT_FOUND", message: "No such invoice on this account" });
       if (input.disputedAmountCents > inv.totalCents) throw new TRPCError({ code: "BAD_REQUEST", message: "Disputed amount exceeds the invoice" });
       return submit(e, "invoice_dispute", { invoiceNumber: input.invoiceNumber, disputedAmountCents: input.disputedAmountCents, reason: input.reason });
     }),

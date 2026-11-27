@@ -82,8 +82,26 @@ The guard remains the final boundary. 0233 changes it in two ways, both narrowin
 
 The registry's `effectiveLimits` takes the caller's defaults, narrows the timeout and size to the endpoint's
 values where set, replaces the content types with the endpoint's declared types, and adds the endpoint as
-the destination policy. The guard still sends exactly three fixed headers. No registry value becomes a
-header, a cookie or a credential.
+the destination policy. The guard sends three fixed headers for every registry request. No registry value
+becomes a header, a cookie or a credential.
+
+**Later: the knowledge crawler (2026-10-08).** The Intelligence Engine's collectors
+(`server/_core/knowledge/`, run by an operator from `scripts/knowledge-ingest.ts`) were a second path to
+external publishers on the global `fetch`. They now go through the guard too
+(`knowledge/guardedFetch.ts`), which needed three additions to `guardedGet`. None of them lets a caller
+reach anything new:
+
+- `requestHeaders`: a closed list, `GET_CALLER_HEADERS`, of `user-agent` (the crawler names itself and a
+  contact), `if-none-match` and `if-modified-since`. Any other name, such as a cookie, an authorization or a
+  host, is refused before any lookup. So is a value with a line break or NUL, or one longer than 512
+  characters.
+- `redirects: "report"`: a redirect is returned with its `location`, unfollowed, and its target is never
+  looked up. The default is still `follow`, each hop checked.
+- `etag`, `lastModified` and `location` join `retryAfter` as the response headers a caller may read.
+
+The crawler is guarded but is **not** governed by this registry. It keeps its own catalogue, licence gate,
+robots.txt rules and per-source domain allowlist. Whether its sources should also need a registry approval
+is listed below as an extension point.
 
 ## The data model
 
@@ -283,6 +301,7 @@ row records:
 | A POST path through the registry (webhook endpoints are modelled; `registryGet` is GET only, and webhook delivery keeps its own guarded path) | Design extension point only |
 | Purposes beyond `facility_directory.arcgis_import` (a purpose is added only with the runtime path that checks it, and names the endpoint kinds it reads in `PURPOSE_SERVICE_TYPES`) | Design extension point only |
 | The 511 collector consulting the registry (its endpoints are seeded disabled; it keeps its own licence and owner gates) | Design extension point only |
+| The knowledge crawler consulting the registry (it reaches the network only through the egress guard since 2026-10-08, but its sources are approved by its own catalogue and licence gate, not here) | Design extension point only |
 
 ## Seeds (only what the repository already reads)
 

@@ -65,7 +65,7 @@ The existing `geographyAgreement.test.ts` (plan, readiness and package agree on 
 
 ## Census
 
-`jurisdiction` leaves `DECLARED_UNWIRED`; the pinned unwired count goes from 78 to 77.
+`main` already counts `jurisdiction` as reached. The merged tree retains its pinned count of 78 unwired engines.
 
 ## Next
 

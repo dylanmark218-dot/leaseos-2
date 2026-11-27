@@ -38,7 +38,7 @@ const procs = (appRouter as unknown as { _def: { procedures: Record<string, Proc
  * plus payroll and contractor settlement (payroll P0, D2) compensation agreements (payroll P1) and pay schedules (payroll P2): every procedure in those two namespaces carries
  * `ctx.money` and proves each named record with the 0146 helpers. `finance` keeps the in-handler convention.
  */
-const MONEY_NAMESPACES = ["bank", "ar", "period", "gst", "roadside", "purchasing", "vendor", "recovery", "invoicing", "asset", "fuel", "ifta", "commercial", "portalAdmin", "audit", "insurance", "project", "payroll", "contractors", "payrollCompensation", "payrollSchedule"];
+const MONEY_NAMESPACES = ["bank", "ar", "period", "gst", "roadside", "purchasing", "vendor", "recovery", "invoicing", "asset", "fuel", "ifta", "commercial", "portalAdmin", "audit", "insurance", "project", "payroll", "contractors", "payrollCompensation", "payrollSchedule", "payrollTime", "payrollExpense", "billing"];
 /**
  * Keys that name a money record wherever they appear. Generic names that other domains reuse for
  * something else (`deviceRef` is also a field device, `policyRef` a comms policy, `claimRef` a funding
@@ -124,14 +124,17 @@ const source = (p: Proc) => String(p._def.resolver)
 describe("F1 / F1.1 — every money procedure is money-scoped, structurally", () => {
   const money = Object.entries(procs).filter(([k]) => MONEY_NAMESPACES.includes(k.split(".")[0]!));
 
-  it("finds the procedures it is guarding: 72 in the ten F1 routers, 12 in insurance, 9 in projects, 25 in payroll, 3 in contractors, 11 in compensation and 12 in schedules", () => {
+  it("finds the procedures it is guarding: 72 in the ten F1 routers, 12 in insurance, 9 in projects, 25 in payroll, 3 in contractors, 11 in compensation, 15 in schedules, 15 in payroll time, 11 in payroll expenses and 38 in billing", () => {
     expect(money.filter(([k]) => k.startsWith("insurance.")).length).toBe(12);
     expect(money.filter(([k]) => k.startsWith("project.")).length).toBe(9);
     expect(money.filter(([k]) => k.startsWith("payroll.")).length).toBe(25);   // payroll P0: 22 + runCollect, runSubmit, earningApprove
     expect(money.filter(([k]) => k.startsWith("contractors.")).length).toBe(3);
     expect(money.filter(([k]) => k.startsWith("payrollCompensation.")).length).toBe(11);   // payroll P1 (0226)
-    expect(money.filter(([k]) => k.startsWith("payrollSchedule.")).length).toBe(12);   // payroll P2 (0227)
-    expect(money.length).toBe(144);
+    expect(money.filter(([k]) => k.startsWith("payrollSchedule.")).length).toBe(15);   // payroll P2 (0227) 12 + P3 (0234) 3 pay-group procedures
+    expect(money.filter(([k]) => k.startsWith("payrollTime.")).length).toBe(15);   // payroll P3 (0234)
+    expect(money.filter(([k]) => k.startsWith("payrollExpense.")).length).toBe(11);   // payroll P4 (0235)
+    expect(money.filter(([k]) => k.startsWith("billing.")).length).toBe(38);   // v23.32 billing, invoicing & AR (0247)
+    expect(money.length).toBe(211);
   });
 
   it("marks every one of them moneyScoped", () => {
@@ -232,11 +235,20 @@ describe("F1.1 — every shop procedure is classified, and the unowned ones fail
 const PLATFORM_GOVERNED: Record<string, "global_target"> = {
   "dispatch.enforcementSet": "global_target",
   "dispatch.enforcementGet": "global_target",
+  // The safety program library every organization reads: modules, LeaseOS templates, regulatory references.
+  "safetyProgram.syncCatalog": "global_target",
+  "safetyProgram.syncContent": "global_target",
+  "safetyProgram.referenceUpsert": "global_target",
+  "safetyProgram.referenceVerify": "global_target",
 };
 /** BOOTSTRAP: the only exception to platform governance, and what ends it. Nothing else may carry one. */
 const BOOTSTRAP: Record<string, "zero_organizations"> = {
   "dispatch.enforcementSet": "zero_organizations",
   "dispatch.enforcementGet": "zero_organizations",
+  "safetyProgram.syncCatalog": "zero_organizations",
+  "safetyProgram.syncContent": "zero_organizations",
+  "safetyProgram.referenceUpsert": "zero_organizations",
+  "safetyProgram.referenceVerify": "zero_organizations",
 };
 /**
  * SCHEMA_BLOCKED: rows with no owner; refused (OWNERSHIP_UNRESOLVED) once organizations exist. A procedure
@@ -250,6 +262,10 @@ const SCHEMA_BLOCKED = [
 /** The global tables and the only procedures that may write them. */
 const GLOBAL_TABLES: Record<string, string[]> = {
   dispatchEnforcementSettings: ["dispatch.enforcementSet"],
+  // policyRegulatoryLinks is not here: policyCreate links an organization's own policy to its references.
+  safetyProgramModules: ["safetyProgram.syncCatalog"],
+  policyTemplates: ["safetyProgram.syncCatalog", "safetyProgram.syncContent"],
+  regulatoryReferences: ["safetyProgram.referenceUpsert", "safetyProgram.referenceVerify", "safetyProgram.syncCatalog"],
 };
 
 function serverSources(dir = "server"): string[] {

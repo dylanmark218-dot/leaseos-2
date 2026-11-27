@@ -17,7 +17,9 @@
  *   - redirects are followed by hand, and each hop is checked again from the start;
  *   - one deadline for the whole exchange, a byte ceiling, an allowed content type;
  *   - no cookies and no credentials: the request's headers are fixed here, and the
- *     caller passes a URL as data, never a fetch configuration.
+ *     caller passes a URL as data, never a fetch configuration. The one exception is
+ *     a short, closed list a crawler needs — who is asking (`user-agent`) and a
+ *     conditional request (`if-none-match`, `if-modified-since`) — validated here.
  *
  * Everything in this file is pure or takes its I/O as an argument: the resolver
  * and the transport are injected, so every rule above is tested against fakes.
@@ -67,7 +69,24 @@ export type EgressLimits = {
    * pass every rule above, so no policy can admit a private address, plain http or a credential.
    */
   destinationPolicy?: (url: URL) => string | null;
+  /**
+   * Request headers a caller may add, from `GET_CALLER_HEADERS` only: who is asking, and a
+   * conditional request. Anything else — a cookie, an authorization, a host — is refused before
+   * any lookup, as is a value carrying a line break or longer than `MAX_CALLER_HEADER`.
+   */
+  requestHeaders?: Readonly<Partial<Record<GetCallerHeader, string>>>;
+  /**
+   * `follow` (the default): a redirect is followed, each hop checked again from the start.
+   * `report`: a redirect is returned as it is, not followed and its target not looked up, with
+   * its `location` — for a crawler whose rule is that leaving its source is a person's decision.
+   */
+  redirects?: "follow" | "report";
 };
+
+/** The request headers a GET caller may set. Everything else the guard sets, or nobody does. */
+export const GET_CALLER_HEADERS = ["user-agent", "if-none-match", "if-modified-since"] as const;
+export type GetCallerHeader = (typeof GET_CALLER_HEADERS)[number];
+const MAX_CALLER_HEADER = 512;
 
 /**
  * The most any caller may ask for, whoever configured it. A limit is a safety property, so a
@@ -95,10 +114,15 @@ export type EgressResponse = {
   hops: string[];
   contentType: string | null;
   /**
-   * The publisher's `Retry-After`, verbatim, when it sent one — the single response header a caller
-   * may read. A feed collector needs it to wait as long as it was asked to; nothing else crosses.
+   * The response headers a caller may read, verbatim when sent, and nothing else crosses:
+   * `Retry-After`, so a feed collector waits as long as it was asked to; `ETag` and
+   * `Last-Modified`, so a crawler can ask next time whether anything changed; and, only for a
+   * redirect returned under `redirects: "report"`, its `Location`.
    */
   retryAfter: string | null;
+  etag: string | null;
+  lastModified: string | null;
+  location: string | null;
   /** The body of a 2xx answer. A non-2xx body is not read. */
   bytes: Uint8Array;
   text(): string;
@@ -290,9 +314,23 @@ export function checkEgressUrl(target: string | URL): URL {
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 const USER_AGENT = "LeaseOS";
 
-/** The whole request, by construction: nothing a caller passes becomes a header, and there is no cookie or credential to attach. */
-const requestHeaders = (limits: EgressLimits): Record<string, string> =>
-  ({ accept: limits.accept, "accept-encoding": "identity", "user-agent": USER_AGENT });
+/**
+ * The whole request, by construction: the guard's three headers, and from the caller only a name on
+ * `GET_CALLER_HEADERS` with a short, single-line value. There is no cookie or credential to attach.
+ */
+function requestHeaders(limits: EgressLimits): Record<string, string> {
+  const out: Record<string, string> = { accept: limits.accept, "accept-encoding": "identity", "user-agent": USER_AGENT };
+  for (const [rawName, value] of Object.entries(limits.requestHeaders ?? {})) {
+    if (value === undefined) continue;
+    const name = rawName.toLowerCase();
+    if ((GET_CALLER_HEADERS as readonly string[]).indexOf(name) < 0) throw new EgressRefused("transport", `refused before any request: header ${name} is not one a caller may set (${GET_CALLER_HEADERS.join(", ")})`);
+    // A line break splits one request into two at the socket; a NUL ends it early.
+    if (typeof value !== "string" || /[\r\n\0]/.test(value)) throw new EgressRefused("transport", `refused before any request: header ${name} carries a line break`);
+    if (value.length === 0 || value.length > MAX_CALLER_HEADER) throw new EgressRefused("transport", `refused before any request: header ${name} is empty or longer than ${MAX_CALLER_HEADER} characters`);
+    out[name] = value;
+  }
+  return out;
+}
 
 /** `work`, or a timeout refusal once `signal` aborts — whether or not the work itself honours the signal. */
 function untilDeadline<T>(work: Promise<T>, signal: AbortSignal, timeoutMs: number): Promise<T> {
@@ -350,9 +388,13 @@ async function readBody(body: AsyncIterable<Uint8Array>, url: URL, limits: Egres
   return out;
 }
 
-function answer(status: number, url: URL, hops: string[], contentType: string | null, bytes: Uint8Array, retryAfter: string | null = null): EgressResponse {
+function answer(status: number, url: URL, hops: string[], headers: TransportResponse["headers"], bytes: Uint8Array, location: string | null = null): EgressResponse {
   const text = () => new TextDecoder("utf-8").decode(bytes);
-  return { ok: status >= 200 && status <= 299, status, url: url.href, hops, contentType, retryAfter, bytes, text, json: () => JSON.parse(text()) as unknown };
+  return {
+    ok: status >= 200 && status <= 299, status, url: url.href, hops, contentType: headers["content-type"] ?? null,
+    retryAfter: headers["retry-after"] ?? null, etag: headers["etag"] ?? null, lastModified: headers["last-modified"] ?? null, location,
+    bytes, text, json: () => JSON.parse(text()) as unknown,
+  };
 }
 
 /**
@@ -369,6 +411,7 @@ export async function guardedGet(target: string | URL, edges: EgressEdges, limit
     return u;
   };
   let url = permitted(checkEgressUrl(target));
+  const headers = requestHeaders(limits);
   const hops: string[] = [];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), limits.timeoutMs);
@@ -378,9 +421,12 @@ export async function guardedGet(target: string | URL, edges: EgressEdges, limit
       hops.push(url.href);
       const addresses = await connectableAddresses(url, edges.resolve, within);
       const from = url;
-      const res = await within(edges.transport.get({ url, addresses, headers: requestHeaders(limits), signal: controller.signal }).catch((e: unknown) => { throw transportFailure(e, from); }));
+      const res = await within(edges.transport.get({ url, addresses, headers, signal: controller.signal }).catch((e: unknown) => { throw transportFailure(e, from); }));
       try {
         const location = REDIRECT_STATUSES.indexOf(res.status) >= 0 ? res.headers["location"] : undefined;
+        // Reported, not followed: the target is not parsed, checked or looked up here; a caller that
+        // decides to go there makes a new request, which is checked from the start like any other.
+        if (location !== undefined && limits.redirects === "report") return answer(res.status, url, hops, res.headers, new Uint8Array(0), location);
         if (location !== undefined) {
           if (hops.length > limits.maxRedirects) throw new EgressRefused("too_many_redirects", `more than ${limits.maxRedirects} redirects from ${hops[0]}`);
           let next: URL;
@@ -389,13 +435,13 @@ export async function guardedGet(target: string | URL, edges: EgressEdges, limit
           continue;
         }
         const contentType = res.headers["content-type"] ?? null;
-        if (res.status < 200 || res.status > 299) return answer(res.status, url, hops, contentType, new Uint8Array(0), res.headers["retry-after"] ?? null);
+        if (res.status < 200 || res.status > 299) return answer(res.status, url, hops, res.headers, new Uint8Array(0));
         const media = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
         if (limits.contentTypes.indexOf(media) < 0) throw new EgressRefused("content_type", `${url.host} answered ${media || "with no content type"}; expected ${limits.contentTypes.join(" or ")}`);
         const encoding = (res.headers["content-encoding"] ?? "identity").trim().toLowerCase();
         if (encoding !== "identity") throw new EgressRefused("content_encoding", `${url.host} answered ${encoding}-encoded when asked for identity`);
         if (Number(res.headers["content-length"]) > limits.maxBytes) throw new EgressRefused("too_large", `${url.host} declared more than ${limits.maxBytes} bytes`);
-        return answer(res.status, url, hops, contentType, await readBody(res.body, url, limits, within));
+        return answer(res.status, url, hops, res.headers, await readBody(res.body, url, limits, within));
       } finally {
         res.close();
       }

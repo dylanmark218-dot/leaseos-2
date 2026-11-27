@@ -1296,3 +1296,423 @@ Ad-hoc periods move through the same `payrollSchedule.period*` procedures (they 
   new router in the wiring sources), `operationalApiAuthorization` (803), `crossLayerIntegrity` (880 server paths),
   `migrationSlots` (head `0227`), `PROCEDURE_AUTHORIZATION_INVENTORY.md` (new row, 519 total),
   `LEASEOS_CURRENT_STATE.md`.
+
+## 26. P3 — Payroll Time, Operational Candidates, Earning Approval & Exceptions (implemented 2026-10-03)
+
+**Base:** `main` = `b36f43a` (P2 merged as #131); `main` moved to `48a64e1` (driver portfolio, #16) during the work
+and was merged into the branch before the full suite, combining the shared procedure and path pins. **Checkpoints in its history:** P0 `2552380`; P1 `84f2554`,
+`67dbbfc` (#130); P2 `459543e` (#131). **Branch:** `claude/payroll-p3-time-candidates`.
+**Migration:** **`0228_payroll_time_candidates_exceptions.sql`** — one migration, allocated immediately before it was
+written (scan of `origin/main` and all 131 remote refs: open claims `0220`–`0225`, nothing at or above `0228`) and
+re-scanned before the commit. Claim recorded in `docs/architecture/MIGRATION_COLLISION_REGISTER.md`; next free `0229`.
+
+### D11, as built
+
+```
+operational record ─► read-only candidate ─► worker submits ─► payroll time entry ─► D10 approver approves
+   ─► approved earning (approved P1 version × its rule) ─► runCollect (P0/P2 — still the only way into a run)
+```
+
+Candidates are never stored. `payrollTime.myCandidates` reads operational records scoped to the caller's
+organization and writes nothing (tested: entry, earning and exception counts are unchanged, and two reads are equal).
+No background process and no read path creates, submits or approves time. An approved earning is never placed on a
+run; `runCollect` collects it later like any other approved earning.
+
+### Schema changes (0228)
+
+| Change | Purpose |
+|---|---|
+| `payGroups.payScheduleId` | The P2 deviation resolved: profile → its one pay group → that group's schedule → the period containing the work date. No profile-level override (none was needed), so a profile has exactly one schedule path. |
+| `payrollTimeEntries` + `entryRef` (unique), `workDate` (`date`, in the schedule's zone), `earningCode` | Identity, the calendar date that decides the period and the compensation version, and the code it pays under. |
+| … + `sourceRecordType`, `sourceRecordRef`, `sourceSegment`, `candidateKey`, `sourceVersion`, `sourceFingerprint` | Provenance of a candidate-based entry (identity, version, material-fact hash). |
+| … + `notes`, `locationText`, `clientCaptureRef`, `capturedAt`, `deviceRef` | Worker context and offline capture identity (the device's claims, stored as claims). |
+| … + `createdByUserId`, `submittedBy/At`, `approvedBy/At`, `approvalRoute`, `approvalCrewRef`, `rejectedBy/At/Reason`, `withdrawnBy/At/Reason`, `supersedesEntryId`, `payrollEarningEventId` | Who did what. A rejection or withdrawal is `status = void` with its own provenance; **no status value was added**. |
+| `payrollTimeEntries.effectiveSourceKey` | PERSISTENT generated: `candidateKey` while the row is effective (not void, not superseded), else NULL; **unique** — one effective entry per source segment, across every profile. |
+| UNIQUE `(employeePayrollProfileId, clientCaptureRef)` | One capture is one entry, however often a device replays it. |
+| `payrollEarningEvents` + `earningCode`, `compensationAgreementVersionId`, `agreementVersionRef`, `rulesHash`, `compensationRuleId`, `payrollTimeEntryId` (unique), `workDate`, `workedMinutes`, `approvedByUserId`, `approvedAt` | The P1 compensation an earning was priced from, the entry it came from (one earning per entry), integer minutes, and its approver (earningApprove now records it too). |
+| `payrollExceptions` (new) | `exceptionRef`, book, period, profile, `kind` (17), `severity`, subject, deterministic `conditionKey`, `detail`, `state` open/resolved/dismissed, raiser, resolver, resolution time and note. PERSISTENT `openConditionKey` (unique) = one open exception per condition. |
+
+No floating-point money was added (the only new number is `workedMinutes`); no foreign keys; the key columns are
+`varchar(64)` because MariaDB refuses a generated expression over `CHAR` (its value depends on
+`PAD_CHAR_TO_FULL_LENGTH`) — found when 0228 first failed on a fresh database.
+
+### Candidate sources and the authority matrix
+
+| Source | Read from | Authority | What it can show | P3 time-eligible | Version used for change detection |
+|---|---|---|---|---|---|
+| `hos_duty` | `dutyRecords` (driving / on_duty only), the worker's operator, `coreRecordOwnership` | regulatory duty | a regulatory duty window — **not paid time** | yes, if the interval is closed | none (insert-only table); material facts |
+| `dispatch_booking` | `resourceBookings` of the operator that hold them over the window — read through SPINE item 2's one rule (`conflictingBookingsWhere`), never a second window/state query — and whose job is in the organization | planned assignment | the **planned** window — not proof of work | yes, if `confirmed` (a `tentative` one is shown, not submittable) | none (insert-only); material facts |
+| `field_ticket` | `fieldTickets` (operator, job in the organization), latest `fieldTicketRevisions` | actual operational | an actual window | yes, if closed or sealed | the latest sealed revision (`revN:snapshotHash`) + material facts |
+| `trip` | `trips` (operator, `orgRef`) | actual operational | distance, completion | **no** — quantity evidence | `updatedAt` + material facts |
+| `load` | `loads` (operator, job in the organization) | measured quantity | a measured quantity | **no** — quantity evidence | material facts (no version column) |
+
+Not sources, on purpose: **work orders** carry only a free-text technician and a single labour total
+(`workOrders.technician`, `laborMinutes`), which cannot be attributed to a person, so no person-level candidate is made
+from them; **training** records carry no duration and tailgate attendance is free text. Every candidate carries
+source type and ref, profile, work date, window or quantity, job/unit/trip when known, measurement authority,
+version and fingerprint, warnings (the source's authority statement first), `eligible` and the reason when not.
+
+### Identity, duplicates and idempotency
+
+- **Candidate identity** `candidateKey = sha256(canonicalJson({sourceType, sourceRef, segment}))` — the source
+  record's authoritative identity (its unique ref, or its table and primary key when it has none: `dutyRecords:41`,
+  `resourceBookings:9`). It survives edits to the source, so an edited source can never become a second payable entry.
+- **Provenance** `sourceFingerprint = sha256(canonicalJson({identity, sourceVersion, window, quantity, material facts}))`.
+- **Duplicate source:** the effective-source unique index, with the submission locking the profile row first and
+  checking the key; a second submission of the same segment is `CONFLICT` and leaves a `duplicate_entry` exception
+  (concurrent submissions: exactly one succeeds, tested with three at once).
+- **Duplicate capture:** a replay of a `clientCaptureRef` returns the first entry (`replayed: true`), sequentially and
+  concurrently (tested); the unique index stands behind the profile lock.
+- **Supersession:** a correction inserts the new row without the key, marks the old row superseded, then gives the new
+  row the key — inside one transaction. A superseded row is never payable and never counts toward overlap.
+
+### Overlap
+
+Half-open `[startedAt, endedAt)` per profile, over effective, closed, non-draft entries. Adjacent entries do not
+overlap; nested and crossing ones do. An overlap raises `overlapping_entries` on **both** entries and changes neither;
+it blocks approval until a person resolves it (tested).
+
+### Source-change contract
+
+At approval, inside the approval transaction, the source is re-read by identity **`FOR UPDATE`**, scoped to the
+organization and to the worker's operator, and its fingerprint recomputed. Different, or gone → refused with
+`source_changed_after_preparation` (blocking). A concurrent edit that holds the source row makes the approval wait and
+then see the change (tested with a second connection). The worker re-reads the source with
+`myEntryCorrect({ refreshSource: true })`, which supersedes the entry with the current version. Limitation, recorded:
+HOS duty records and dispatch bookings keep no version column, so their material facts are the comparison; loads have
+neither a version nor timestamps beyond `createdAt`.
+
+### D10 — approver resolution
+
+`resolvePayrollTimeApprovers` (pure) over the organization's **active** crews (`crews.tenantId`, `state = active`):
+the supervisors (`crewMembers.crewRole = supervisor`) of every crew the worker was a member of **at the time worked**
+whose supervisor membership is current **now**, excluding the worker. If there is none, the book's payroll
+administrators (a live `payroll_admin` grant reaching the organization, and an active membership in it). Nothing else:
+no dispatcher role, management role, job, dispatch or branch implies supervision, and `crews.supervisorUserId` is not
+read (one source of truth). With a crew supervisor in place the payroll administrator is **not** an approver (strict
+D10). The claimant, the submitter and the entry's creator are always refused (`self_approval_blocked`, recorded); with
+no approver at all the entry stays pending with `no_valid_approver`.
+
+`payroll.time.approve` / `.reject` / `.read_team` are gates held by roles that can sit on a crew (driver, mechanic,
+shop_lead, safety, management) and by payroll_admin; the handler then requires the relationship, so the role alone
+approves nothing. Dispatcher, bookkeeper and auditor are denied them by name. The team view shows worker identity,
+date, window, job, source, status and open exceptions — no rate, agreement, salary or gross (tested by key).
+
+### Period-lock interaction (D6)
+
+| Period | New time | Approving submitted time | Earning from approved time |
+|---|---|---|---|
+| OPEN (`collecting`) | yes | yes | yes |
+| REVIEWING (`review`) | **no** (refused, `locked_pay_period` recorded) | yes | yes |
+| APPROVED and later, VOIDED | no | no | no |
+
+Every one of these writes re-reads the period `FOR UPDATE` in its own transaction (a lock that lands first wins:
+tested with a second connection). This refines P2 in one respect: an earning **derived from time already approved**
+may be added while the period is REVIEWING (that is when time is approved); ad-hoc `payroll.earningPropose` stays
+OPEN-only. P2's `periodVoid` now also refuses while effective time entries reference the period. Time with no
+schedule, or no generated period for its date, is recorded with `no_pay_schedule` / `no_matching_pay_period` and
+cannot be approved until the period resolves; approval re-resolves it and closes those exceptions.
+
+### Offline semantics
+
+There is no server-side registry of typed capture kinds (sync packages become evidence records only), and D1 forbids a
+second sync engine, so P3 implements the **server contract** and defers client transport wiring:
+`myEntryCreate` accepts `clientCaptureRef` (idempotent), `capturedAt` and `deviceRef` (stored as the device's claims)
+and `captureState` (`open` or `submitted` only — `serverStateForCapture`); inputs are strict, so a payload carrying
+`status` is refused. Approval, rejection, compensation decisions, collection and finalization are online and
+server-side only. Wiring a `payroll_time_entry` capture kind into `client/src/runtime` (`CaptureKind`,
+`DIRECT_CAPTURE_KINDS`, `BoardQueue`) is a client change for P9.
+
+### Exception catalogue
+
+| Kind | Severity | Blocks | Cleared by |
+|---|---|---|---|
+| `cross_tenant_reference`, `duplicate_entry`, `locked_pay_period` | blocking | submission (refused; the exception records it) | a person |
+| `overlapping_entries`, `outside_employment`, `source_changed_after_preparation` | blocking | approval | a person (approval refuses while open) |
+| `no_pay_schedule`, `no_matching_pay_period`, `self_approval_blocked`, `no_valid_approver` | blocking | approval | the condition (approval re-checks and closes them) |
+| `no_active_agreement`, `missing_earning_code`, `earning_rule_mismatch`, `job_reference_missing` | blocking | the earning (time is still approved) | the condition (a successful `earningGenerate` closes them) |
+| `clock_variance` (submitted vs source window > 15 min), `long_shift` (> 16 h, a diagnostic), `missing_approval` (`exceptionsScan`) | review | nothing | a person |
+
+HOS disagreeing with payroll is never blocking: they are different clocks. `earning_rule_mismatch` was added to the
+September list (a code or rule that is not hourly-per-hour, or has no rate). Exception details carry no amounts.
+
+### Time → earning contract
+
+Approval of time, in the same transaction, resolves: the earning code active for the book on the work date
+(`resolveEarningCode`); the profile's agreement covering the work date (two is an integrity error); the approved or
+superseded P1 version in force on that date (`versionInForce`); that version's rule for the code. The code and rule
+must be `hourly` per `hour` with a rate; a code or rule that requires a job (or unit) needs one on the entry. Then
+`amountCents = minutes × rateMillis / 600`, on integers, rounded half-up at the cent (`hourlyAmountCents`, tested at
+1, 15, 30, 457 minutes and the half-cent boundary). The earning is written `approved`, `source = approved_timesheet`,
+with the version ref, `rulesHash`, rule id, code, minutes and approver. A legacy `payRates` key is never consulted on
+this path; legacy profiles without an agreement get `no_active_agreement` and continue to price through the documented
+P1 legacy path (`payroll.earningPropose`). `overtimeRuleJson` stays configuration: overtime is paid by submitting the
+overtime code, whose own rule carries its rate. No jurisdictional rule is assumed. `payrollTime.earningGenerate`
+(payroll_admin) retries a blocked earning once the cause is cured and may fill a missing code; it never changes hours.
+
+### Authorization changes
+
+| Permission | Holders | Sensitive |
+|---|---|---|
+| `payroll.time.read_own` | driver, mechanic, shop_lead (the holders of `payroll.time.submit_own`) | no |
+| `payroll.time.read_team`, `payroll.time.approve`, `payroll.time.reject` | driver, mechanic, shop_lead, safety, management, payroll_admin — **plus the D10 relationship in the handler** | approve, reject: yes |
+| `payroll.exception.read` | payroll_admin, hr, controller | no |
+| `payroll.exception.resolve` | payroll_admin, controller | yes |
+| `payroll.earning.approve` | payroll_admin, hr (the holders P0 gave earning approval through `payroll.review`) | yes |
+
+`payroll.earningApprove` moves from the interim `payroll.review` to `payroll.earning.approve`. The P0 note said earning
+approval would move onto `payroll.time.approve`; it does not, because that gate is held by field roles under D10 and
+must never approve money. Denied by name: dispatcher, auditor and bookkeeper the team/approval/exception/earning
+permissions; driver, mechanic and shop_lead the exception and earning permissions. Eighteen procedures: fifteen in
+`server/payrollTimeRouter.ts` (`payrollTime.*`: `myCandidates`, `myEntries`, `myEntryCreate`, `myEntryUpdate`,
+`myEntrySubmit`, `myCandidateSubmit`, `myEntryCorrect`, `myEntryWithdraw`, `teamEntries`, `entryApprove`,
+`entryReject`, `earningGenerate`, `exceptionsList`, `exceptionsScan`, `exceptionResolve`) and three in
+`payrollSchedule.*` (`payGroupsList`, `payGroupSave`, `profileAssignPayGroup`), all `moneyScoped`.
+
+### Hardening of existing paths
+
+- Unit ids on every new mutation are checked by the canonical `requireCallerUnits` (the unit-scope guard), and a
+  refusal is recorded as `cross_tenant_reference`; job and trip ids by `jobInScope` / `tripInScope`.
+- `payroll.submitTime` now goes through the same submission path (period lock, overlap, work date, ref) and proves
+  `jobId`/`tripId` in the organization — it accepted any id before (T13). One P0 test passed `jobId: 1`, a job of no
+  organization; it now creates a job in its own organization.
+- `payroll.profileUpsert` accepted a `payGroupId` from any book; it is now refused (not found) unless it is the
+  profile's book's, since pay groups decide schedules.
+- `payroll.earningApprove` records `approvedByUserId`/`approvedAt` on the earning.
+
+### Deviations from the September design, and why
+
+- **Migration `0228`**, not `0222` (taken long ago).
+- **No new time-entry status**: rejection and withdrawal are `void` with provenance, preferring existing states.
+- **Candidates are not persisted**; the design's T7 "the second is `held`" became a refusal with a `duplicate_entry`
+  exception — nothing payable is written twice.
+- **Work orders and training are not candidate sources** (no person-level time exists in them).
+- **Earning approval** moved to its own permission, not onto `payroll.time.approve` (see above).
+- **Exceptions** gained `earning_rule_mismatch`, `no_valid_approver`, `no_pay_schedule`, `no_matching_pay_period`,
+  `locked_pay_period`; `duplicate_expense`/`receipt_required` wait for P4; `status` is `open/resolved/dismissed`.
+- **`payRunId` on earnings** was not added: `payRunLines.payrollEarningEventId` already records collection.
+- **Offline client wiring deferred** (server contract only), per D1.
+
+### Tests
+
+- `server/_core/payrollTime.test.ts` (23, pure): candidate identity and determinism, version/fingerprint sensitivity,
+  candidates never other than `candidate`, zone-correct work dates, the authority matrix, overlap (adjacent, nested,
+  crossing), effectiveness and payability, the entry machine, profile → schedule → period (none, two), D10 (crew
+  supervisor, dispatcher and peers are not supervisors, payroll_admin fallback, nobody), exception policy, integer
+  pay, time → earning (every blocking path), the offline state guard.
+- `server/payrollTime.db.test.ts` (31, through `appRouter`): own submission; no profile/user/status from input;
+  coworker isolation; owner-operator refusal; cross-tenant entries and job ids; pay groups kept to their book; D10
+  (crew supervisor approves; other crew's supervisor, dispatcher, payroll_admin-while-a-supervisor-exists, hr,
+  controller, bookkeeper and management refused; payroll_admin fallback; claimant refused; nobody → pending);
+  rejection and withdrawal history; correction supersedes; draft edit/submit; capture replay (sequential and
+  concurrent); overlap; HOS/dispatch/field-ticket candidates write nothing; candidate submitted once; same source at
+  most once under concurrency; source change blocks approval (revision, and a concurrent edit); foreign sources;
+  period lock (reviewing refuses, in-transaction re-check under a held lock, void refused while time exists); no
+  schedule → pending until a period exists; approved time → approved earning priced from the P1 version (P1 hash
+  and rules unchanged) and collected only by `runCollect`; no agreement and no code → no earning until cured;
+  REVIEWING approves and APPROVED refuses; offline claims; role refusals for exceptions and earnings.
+- Updated: `payrollP0.db.test.ts` (the `jobId: 1` fixture), `_core/payrollSchedule.test.ts` (void readiness),
+  `financeScopeCoverage` (+ `payrollTime`, 162 money procedures), `procedureAuthorization` (821 mapped, new router in
+  the wiring sources), `operationalApiAuthorization` (821), `crossLayerIntegrity` (898), `migrationSlots` (head
+  `0228`), `PROCEDURE_AUTHORIZATION_INVENTORY.md` (537), `LEASEOS_CURRENT_STATE.md`.
+
+## 27. P4 — Employee Expenses & Payroll Reimbursements (implemented 2026-10-03)
+
+**Synchronized base:** branch `claude/payroll-p4-expenses-reimbursements`, created from the final P3 head `507ec9a`;
+`main` = `9ec123a` (Safety & Compliance Program Builder, #99) merged in at `a95bab4`, then `9895188` (a test-only fix,
+#132) merged before the full suite. **Earlier checkpoints:** P0 `2552380`; P1 `84f2554`, `67dbbfc`; P2 `459543e`;
+P3 `9ddc48e`, `68fa514`, `507ec9a`.
+
+**P3's migration moved (0228 → 0234).** P3 was gated on `0228`, but before it merged, main took `0228` for the safety
+program builder, the integration hub renumbered to `0229`–`0232` and three open branches claimed `0233`. On the P4
+synchronization P3's file became `0234_payroll_time_candidates_exceptions.sql` (DDL unchanged; no environment had
+applied it). The P3 branch itself still says `0228` and must not be merged alone — P4 carries P3 with the right number.
+**P4 migration:** **`0235_payroll_expense_reimbursements.sql`** (one migration; claim in the collision register; next
+free `0236`).
+
+### Expense ≠ reimbursement ≠ payment
+
+| | Where | Lifecycle |
+|---|---|---|
+| Expense | `expenseRecords.status` (unchanged) | draft → submitted → review → approved / rejected → posted |
+| Reimbursement | `expenseRecords.reimbursementState` (new) | not_applicable → pending_approval → approved → scheduled → reimbursed (P5); pending → rejected / withdrawn; approved → pending (returned for correction, before scheduling) |
+| Payment | P5 | a finalized, paid payroll — nothing in P4 |
+
+How the two columns move together, enforced by `stateContradiction` on every write:
+- a company-paid expense is `not_applicable` forever (it is an expense, never a claim);
+- submitting a personally paid claim: `submitted` + `pending_approval`;
+- approving: `approved` + `approved` (approving the claim accepts the expense);
+- rejecting: `rejected` + `rejected`; withdrawing: `rejected` + `withdrawn` (the employee retracted it);
+- scheduling: the expense stays `approved`; the reimbursement becomes `scheduled` with its run and line.
+Refused combinations: any live state without a claimant; a claim on an expense not paid personally for
+reimbursement; approved/scheduled/reimbursed on a rejected expense; scheduled/reimbursed without a line; a line on
+anything else. **Nothing in P4 produces `reimbursed`**; `isPaid` is true only for it, and every view returns
+`paid: false` until P5 decides payment.
+
+### Schema changes (0235)
+
+| Change | Purpose |
+|---|---|
+| `expenseRecords` + `employeePayrollProfileId`, `reimbursementState`, `reimbursementCents` (int), `claimNotes`, `createdByUserId` | The claim, on the expense it is about; the amount payroll owes in integer cents. |
+| … + `clientCaptureRef`, `capturedAt`, `deviceRef`, `submittedByUserId`, `submittedAt` | Offline capture identity (device claims, stored as claims) and who submitted. |
+| … + `evidenceFingerprint`, `evidenceContentHash` | The receipt as it was at submission. |
+| … + approved/rejected/returned/withdrawn `…ByUserId`, `…At`, reason | Every decision's actor, time and reason. |
+| … + `reimbursementPayRunId`, `reimbursementLineId` (unique), `supersedesExpenseId` | Scheduling linkage; a corrected claim names the one it replaces. No statement column (P5). |
+| `expenseRecords.liveClaimEvidenceId` | PERSISTENT generated: the evidence id while the claim is live, else NULL; **unique** — one receipt, one live claim. Accounting rows that are not claims never enter it. |
+| UNIQUE `(employeePayrollProfileId, clientCaptureRef)` | One capture, one claim. |
+| `payRunLines.expenseRecordId` (unique) | A reimbursement line names its expense; the database refuses a second line for it. |
+| `payrollExceptions.kind` + `duplicate_expense`, `receipt_required`, `reimbursement_currency_mismatch`, `evidence_changed_after_submission` | Expense review signals. |
+
+No second expense table, no wallet, no floating point (the legacy `total` double is derived from the integer cents,
+as the 0062 shadows already do), no foreign keys.
+
+### Claimant resolution
+
+The claimant is the caller's own payroll profile (`resolveOwnPayrollProfile`) in a book of the caller's organization;
+the expense's book is that profile's book. Own procedures take no user, employee or profile id, and their inputs are
+strict (`employeePayrollProfileId`, `userId`, `status`, `reimbursementState` are refused). An owner-operator is refused
+(contractor settlement), by `organizationWorkers` or the profile's D9 classification.
+
+### Receipt / evidence contract
+
+- A receipt is evidence, never authorization: OCR or an assistant may propose facts, the employee states the amount,
+  a person in the payroll office decides.
+- The receipt must be one the organization can open (`requireEvidence`, the canonical helper) **and** the claimant's
+  own capture (`evidenceRecords.capturedBy`); anything else is "not found" and leaves a `cross_tenant_reference` exception.
+- **Receipt rule (narrow):** every claim needs a receipt; there is no category policy in the schema
+  (`expenseCategories` has no receipt flag), so a claim without one raises `receipt_required` (blocking approval until
+  a person accepts it, e.g. a declared lost receipt). It is never deleted or rejected automatically.
+- **Provenance:** at submission `evidenceFingerprint = sha256({id, currentVersion, sealState, storageKey, contentHash})`
+  is stored. Approval re-reads the receipt `FOR UPDATE`; a different fingerprint refuses approval with
+  `evidence_changed_after_submission` (tested, including an amendment holding the row while approval waits).
+
+### Duplicate and idempotency contract
+
+`duplicateSignals` (pure) over the book's claims and fuel:
+- `same_capture` — the same device capture: **a replay returns the first claim** (sequentially and concurrently);
+- `same_evidence` — the same receipt on a live claim: **refused (CONFLICT)**, and the unique `liveClaimEvidenceId`
+  stands behind it; a rejected or withdrawn claim releases the receipt for a corrected claim;
+- `same_content` — an identical receipt image under another evidence record: `duplicate_expense` review;
+- `similar_claim` — the existing `findDuplicateCandidates` heuristic (vendor, amount, within 3 days) over the
+  claimant's live claims: `duplicate_expense` review;
+- `fuel_receipt` — the same receipt on a fuel transaction, or a personally paid fuel purchase of the same amount within
+  3 days by the claimant: `duplicate_expense` review.
+`duplicate_expense` blocks approval until a person resolves it; it is never an accusation or an automatic rejection.
+The assistant's own commit idempotency (`assistantCommitReceipts.proposalId`) is untouched and remains authoritative
+for proposals.
+
+### Fuel / expense boundary
+
+The assistant's fuel commit writes an `EXP-FUEL-…` expense row and flags the fuel row `reimbursementStatus = pending`;
+nothing in the repository pays fuel. P4 makes the **expense row the single reimbursement path**: a worker may claim
+their own fuel expense draft (`myExpenseClaimDraft`), and a separate claim for the same fuel purchase is flagged
+`fuel_receipt`. `fuelTransactions.reimbursementStatus` stays informational; unifying it is deferred, and P4 never
+writes it.
+
+### Approval authority and separation of duties
+
+Approving or rejecting a reimbursement is a financial decision for the payroll office: `payroll.expense.approve` /
+`.reject` are held by payroll_admin, hr and controller. A crew supervisor gains nothing through D10; dispatcher,
+driver, mechanic, shop_lead, bookkeeper and auditor are denied the office permissions by name. The claimant and the
+submitter are always refused, and a claim whose submitter is not on record is refused (fail closed); the attempt is
+recorded as `self_approval_blocked`. No solo-administrator bypass (P7). Approval also refuses: a non-pending claim, an
+expense not submitted, a currency mismatch, open blocking exceptions, a changed receipt, an invalid amount.
+`returnForCorrection` takes an approved, unscheduled claim back to pending with a reason; a scheduled one is corrected
+by adjustment (P5). Rejected, withdrawn and returned claims stay visible with actor, time and reason; a corrected
+claim is a new submission naming the old (`supersedesExpenseRef`).
+
+### Pay-period selection and approved → scheduled
+
+The rule: **an approved reimbursement goes on the first collecting run of the claimant's own schedule whose period
+ends after the approval date** (in the schedule's zone). The expense date never picks the period; a period that ended
+before approval never takes it (a late 2025 receipt approved today goes on today's payroll, not 2025's); a locked
+period takes nothing (P2's run and period checks are the ones used). A claimant with no schedule stays approved and
+owed, and the claim says so.
+
+`runCollect` collects reimbursements by their own deterministic selection (`selectReimbursements`) inside the same
+transaction as earnings, after the run and period are locked: it locks the book's approved, unlined claims
+`FOR UPDATE`, takes those in the run's book, in the payroll currency, with a positive integer amount, no open blocking
+exception, on the claimant's schedule and due by the rule; for each it writes exactly one `payRunLines` row
+(`lineType = reimbursement`, `amountCents` = the approved cents, `expenseRecordId`), and marks the claim `scheduled`
+with the run and line. It never marks anything reimbursed, creates no statement, exports nothing. Earnings and
+reimbursements stay separate record types; `collected`/`amountCents` still report earnings and `reimbursements`
+reports the rest.
+
+### Concurrency
+
+- Collection: the expense rows are locked inside the collecting transaction and `payRunLines.expenseRecordId` is
+  unique — three runs collecting at once produce exactly one line (tested).
+- Submission: the claimant's profile row is locked, then the capture ref and the receipt are checked; the unique
+  indexes stand behind both (concurrent replays tested).
+- Approval: the expense row and the receipt row are locked; an amendment racing the approval is seen (tested).
+
+### Currency
+
+No conversion anywhere (the repository has no exchange-rate architecture). Payroll pays a claimant in the currency of
+their compensation version in force, else the repository default `CAD`. A claim in another currency is recorded in its
+own currency, flagged `reimbursement_currency_mismatch`, refused at approval and skipped at collection.
+
+### Offline
+
+The server contract only (no typed capture registry exists server-side, and D1 forbids a second sync engine):
+`clientCaptureRef` makes a capture idempotent, `capturedAt`/`deviceRef` are stored as the device's claims, and
+`captureState` may be only `draft` or `submitted` — a capture claiming approved/scheduled/reimbursed is refused.
+
+### Exceptions
+
+| Kind | Severity | Blocks | Cleared by |
+|---|---|---|---|
+| `duplicate_expense`, `receipt_required`, `evidence_changed_after_submission` | blocking | approval (and collection) | a person |
+| `reimbursement_currency_mismatch` | blocking | approval (and collection) | the condition (a corrected claim) |
+| `cross_tenant_reference`, `self_approval_blocked` (reused from P3) | blocking | the act (refused) | as in P3 |
+
+Exceptions on a claim are closed when the claim is withdrawn. Subject type `expense`, subject ref the expense ref.
+
+### Permissions
+
+| Permission | Holders | Sensitive |
+|---|---|---|
+| `payroll.expense.submit_own`, `payroll.expense.read_own` | driver, dispatcher, mechanic, shop_lead, safety, office, management, bookkeeper, hr, payroll_admin, controller | no |
+| `payroll.expense.read` | payroll_admin, hr, controller | no |
+| `payroll.expense.approve`, `payroll.expense.reject` | payroll_admin, hr, controller | yes |
+
+Scheduling uses the existing `payroll.run` (`runCollect`). Eleven procedures in `server/payrollExpenseRouter.ts`
+(`payrollExpense.*`): `myExpensesList`, `myExpenseGet`, `myExpenseSubmit`, `myExpenseClaimDraft`, `myExpenseWithdraw`,
+`pendingList`, `expenseGet`, `duplicates`, `approve`, `reject`, `returnForCorrection`; all `moneyScoped` with point checks.
+
+### Defects found and repaired
+
+- `finance.expenseCreate` wrote `evidenceRecordId` and `jobId` without checking either belonged to the caller's
+  organization; it now uses `requireEvidence` and `requireJob`.
+- The P3 migration's slot collided with main once main took `0228`; moved to `0234` (above).
+
+### Deviations from the architecture, and why
+
+- **`withdrawn` is an explicit reimbursement state** (the brief's list had no withdrawal state); a withdrawal keeps
+  history without pretending to be a rejection by the office.
+- **Receipt policy is a fixed rule**, not per category: the schema has no category policy and P4 adds no policy engine.
+- **No `schedule` procedure**: `runCollect` is the one collection mechanism, now with a reimbursement selection.
+- **Fuel unification deferred**: the expense row is the reimbursement path; fuel's flag is not written.
+- **No statement linkage** (`payStatementId`) until P5 creates statements.
+
+### Tests
+
+- `server/_core/payrollExpense.test.ts` (16, pure): the machine and every refused move; approved/scheduled are not
+  paid and P4 never reaches reimbursed; contradictory combinations; amounts (≤ total, positive, integer); currency;
+  the receipt rule; evidence fingerprint sensitivity; duplicate classification (replay, same receipt, same image,
+  similar, fuel by receipt and by amount/date) and non-duplicates; separation of duties; the contractor boundary;
+  run selection (deterministic; rejected, pending, scheduled, foreign, mismatched, blocked skipped by name); the
+  approval-date period rule; offline claims.
+- `server/payrollExpense.db.test.ts` (18, through `appRouter`): own submission with server-side claimant and book;
+  company-paid is not a claim; no profile/user/state from input; coworker isolation, including a coworker's receipt;
+  owner-operator refused; cross-tenant claims, receipts, jobs and units (and the repaired `finance.expenseCreate`);
+  missing receipt; capture replay (sequential and concurrent), one receipt one claim, probable duplicates, same image,
+  withdrawal releasing a receipt for a correction; fuel double-reimbursement refused; changed receipt (and a racing
+  amendment); payroll office approves with actor and time, claimant/supervisor/dispatch/bookkeeper/management refused;
+  an hr claimant refused their own claim; rejection, withdrawal and return-for-correction history; scheduling as one
+  reimbursement line beside earnings, run and line recorded, not reimbursed, never twice; three racing collectors →
+  one line; past, locked and schedule-less periods take nothing; foreign currency never converted; assistant drafts
+  need the employee's submission and someone's approval; offline claims.
+- Updated: `financeScopeCoverage` (+ `payrollExpense`, 173), `procedureAuthorization` (887, new router in the wiring
+  sources), `operationalApiAuthorization` (887), `crossLayerIntegrity` (965), `migrationSlots` (head `0235`; P3 at
+  `0234`), `PROCEDURE_AUTHORIZATION_INVENTORY.md` (565), `LEASEOS_CURRENT_STATE.md`.

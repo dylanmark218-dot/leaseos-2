@@ -132,6 +132,8 @@ export const workforceRouter = router({
       const r = hireReadiness(all, all.filter(s => s.required).map(s => s.kind));
       if (!r.ready) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Cannot hire: ${r.blockers.join("; ")}` });
       if (!input.userId || !input.startDate) throw new TRPCError({ code: "BAD_REQUEST", message: "A hire needs the user account and the start date" });
+      // The person hired must be the hiring organization's (an active member, or unaffiliated for the single tenant) — the same rule as every other workforce procedure, checked before anything about them is read.
+      if (!(await userInScope(input.userId, await actingScopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `User ${input.userId} not found` });
       const existing = (await db.select({ id: onboardingPlans.id }).from(onboardingPlans).where(eq(onboardingPlans.userId, input.userId)).limit(1))[0];
       if (existing) throw new TRPCError({ code: "CONFLICT", message: "This user already has an onboarding plan" });
       const isDriver = /driver|operator/i.test(a.roleApplied);

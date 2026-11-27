@@ -16,6 +16,11 @@
  * dispatch.read to read). Platform authority works throughout. The first organization row ends bootstrap for
  * every ordinary user; no application path deletes an organization row, so it does not come back.
  *
+ * The safety program library (modules, LeaseOS templates, regulatory references) is platform-governed by the
+ * same wrapper and walks the same path: at zero organizations the domain permission (safety_program.manage,
+ * .verify) suffices; the first organization ends that; a platform admin works throughout. No exception of
+ * its own.
+ *
  * The compliance requirement registry has no bootstrap because it is not platform-governed: it is read per
  * organization (C1b-2), and every proposal is stamped with the proposer's organization — "default" for the
  * single tenant — so no proposal, before or after the first organization, is a row everyone reads.
@@ -91,6 +96,15 @@ d("F1.3 — bootstrap: zero organizations, then the first organization ends it",
     expect(await globalRows()).toBe(1);
   });
 
+  it("the safety program library follows the same BOOTSTRAP: the domain permission syncs it and records and verifies a reference; no permission, no write", async () => {
+    expect((await caller(manager).safetyProgram.syncCatalog()).templateCount).toBeGreaterThan(0);
+    await caller(manager).safetyProgram.referenceUpsert({ referenceKey: "boot.reference", jurisdiction: "CA-AB", authority: "FIXTURE AUTHORITY", instrument: "FIXTURE INSTRUMENT — not a real regulation", title: "Bootstrap reference" });
+    expect((await caller(member).safetyProgram.referenceVerify({ referenceKey: "boot.reference", verificationNote: "checked at bootstrap" })).verificationStatus).toBe("verified");
+    await expect(caller(noRole).safetyProgram.syncCatalog()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(reader).safetyProgram.referenceUpsert({ referenceKey: "boot.reader", jurisdiction: "CA-AB", authority: "X", instrument: "FIXTURE", title: "No permission" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await count("SELECT COUNT(*) AS n FROM regulatoryReferences WHERE referenceKey = 'boot.reader'")).toBe(0);
+  });
+
   it("the requirement registry is not platform-governed and needs no bootstrap: at zero organizations a proposal belongs to the single tenant ('default'), never to everyone", async () => {
     await propose(caller(controller), "boot.req.zero");
     expect(await orgOf("boot.req.zero")).toBe("default");
@@ -109,6 +123,16 @@ d("F1.3 — bootstrap: zero organizations, then the first organization ends it",
     expect((await caller(platformAdmin, "admin").dispatch.enforcementSet({ mode: "enforced", reason: "platform: enforce by default" })).scope).toBe("global");
     expect((await caller(platformAdmin, "admin").dispatch.enforcementGet()).mode).toBe("enforced");
     expect(await globalRows()).toBe(2);
+  });
+
+  it("the first organization ends the safety library's bootstrap too; a platform admin with no domain role still writes it", async () => {
+    await expect(caller(manager).safetyProgram.syncCatalog()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(manager).safetyProgram.referenceUpsert({ referenceKey: "boot.reference", jurisdiction: "CA-AB", authority: "X", instrument: "FIXTURE", title: "Rewritten after bootstrap" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(member).safetyProgram.referenceVerify({ referenceKey: "boot.reference", verificationNote: "after the first organization", status: "superseded" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller(manager, "admin").safetyProgram.syncContent()).rejects.toMatchObject({ code: "FORBIDDEN" });   // a session claim is not authority
+    expect((await caller(platformAdmin, "admin").safetyProgram.syncCatalog()).templateCount).toBeGreaterThan(0);
+    await caller(platformAdmin, "admin").safetyProgram.referenceUpsert({ referenceKey: "boot.reference", jurisdiction: "CA-AB", authority: "FIXTURE AUTHORITY", instrument: "FIXTURE INSTRUMENT (amended)", title: "Bootstrap reference" });
+    expect(((await iso.query<mysql.RowDataPacket[]>("SELECT verificationStatus AS s, title FROM regulatoryReferences WHERE referenceKey = 'boot.reference'"))[0][0] as { s: string; title: string })).toEqual({ s: "unverified", title: "Bootstrap reference" });
   });
 
   it("nothing brings bootstrap back: an ended membership, a suspended or closed organization, null or made-up ids, a claimed session", async () => {

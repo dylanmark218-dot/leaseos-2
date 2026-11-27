@@ -9,7 +9,7 @@ import mysql from "mysql2/promise";
 import { destinationAcceptanceForJob } from "./_core/destinationAcceptance";
 import { evaluateDispatchReadiness, type ReadinessInput } from "./_core/dispatchReadiness";
 import { deriveExceptions } from "./_core/exceptionCentre";
-import { getDb } from "./db";
+import { actingScopeFor, getDb } from "./db";
 import { loadExceptionSources } from "./surfacesService";
 import { appRouter } from "./routers";
 
@@ -72,11 +72,17 @@ d("destination acceptance from the loads' latest assessments", () => {
     expect(ok.verified).toBe(true);
     expect(ok.assessments.every(a => !a.blocking)).toBe(true);
     // Exception Centre: the Virden conflict and the regulator-evidence and duplicate rows surface with their permissions.
+    // Both directory loads, because the duplicate named below is West Edson: R360's record in the brief and the
+    // Tervita-era record in the hydrovac import share one LSD, so the pair exists only once both are in. This
+    // suite used to load the brief alone and lean on facilityDirectory.db.test having run the import first —
+    // true in the gate's size order, false on a clean database or after a reshuffle. Both loads are idempotent.
     await callerFor(safety).facilityDirectory.seedBrief();
+    await callerFor(safety).facilityDirectory.hydrovac.import();
     const sources = await loadExceptionSources(await scopeOf(safety));
     expect(sources.facilityDirectory?.conflicting.some(c => c.facilityKey === "virden-facility-conflicting")).toBe(true);
     const xs = deriveExceptions(sources);
     expect(xs.find(x => x.key === "facility-conflict:virden-facility-conflicting")).toMatchObject({ category: "dispatch", severity: "high", requiredPermission: "facility.directory.review" });
-    expect(xs.some(x => x.key.startsWith("facility-duplicate:"))).toBe(true);
+    expect(xs.find(x => x.key.startsWith("facility-duplicate:") && x.reason.includes("r360-west-edson-trd")))
+      .toMatchObject({ category: "compliance", requiredPermission: "facility.directory.review" });
   }, 60_000);
 });

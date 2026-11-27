@@ -219,7 +219,7 @@ d("P7.4 — receivables through the approval ladder, and by organization", () =>
     const first = await callerFor(mgr1).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" });
     expect(first).toMatchObject({ status: "requested", ledger: { outcome: "awaiting", approvals: 1, required: 2, awaiting: expect.stringContaining("second person") } });
     await expect(callerFor(mgr1).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" })).rejects.toThrow(/already approved/);
-    const [still] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM customerCredits WHERE creditRef = ?", [req.creditRef]);
+    const [still] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM customerCredits WHERE creditRef = ? AND financialEntityId = ?", [req.creditRef, entityId]);
     expect(still[0]!.status).toBe("requested");
     const second = await callerFor(mgr2).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" });
     expect(second).toMatchObject({ status: "approved", ledger: { outcome: "satisfied", approvals: 2, required: 2 } });
@@ -357,9 +357,15 @@ d("P7.7 — the commercial document registry over the vault", () => {
     const book = await org(), client = await org();
     const office = await member(book, ["office"]), mgr = await member(book, ["management"]);
     const c = callerFor(office);
-    // A generated field-ticket document in the vault's neighbour table, with its own hash.
+    // A generated field-ticket document in the vault's neighbour table, with its own hash. It hangs off a
+    // ticket this test creates: it used to name fieldTicketId 1, which is whichever suite's ticket the
+    // auto-increment hands out first, and auditPackage.test.ts then found this invoice in its job package.
+    const ticketJob = `JOB-${rnd()}`;
+    await c.fieldRoute.jobs.create({ jobCode: ticketJob, type: "Hydrovac", customer: "Fixture Energy", location: "LSD 04-12-045-08W4" } as never);
+    const [tj] = await pool.query<mysql.RowDataPacket[]>("SELECT id FROM jobs WHERE jobCode = ?", [ticketJob]);
+    const [ft] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTickets (ticketNumber, jobId) VALUES (?, ?)", [`FT-${rnd()}`, tj[0].id]);
     const genHash = sha("field ticket pdf bytes");
-    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, 1, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, genHash, sha("snapshot")]);
+    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, ?, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, ft.insertId, genHash, sha("snapshot")]);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: genHash })).rejects.toThrow(/needs a pointer to its bytes/);
     await expect(c.commercialOffice.documents.register({ documentType: "not_a_type", title: "x", contentHash: genHash, storageKey: "k" })).rejects.toThrow(/not an active document type/);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: sha("something else"), fieldTicketDocumentId: ftd.insertId })).rejects.toThrow(/is not the generated document's hash/);
@@ -435,6 +441,57 @@ d("P7.8 — the vendor audit package, from the ledger, the statements and the re
     await expect(callerFor(controller).audit.packageRelease({ packageRef: pkg.packageRef, note: "releasing to the accountant" })).rejects.toThrow(/preparer may not release/);
     const rel = await callerFor(mgr1).audit.packageRelease({ packageRef: pkg.packageRef, note: "Released to the external accountant for AP substantiation" });
     expect(rel.status).toBe("released");
+  }, 60_000);
+
+  /**
+   * "Byte-reproducible" must not depend on how the database chooses to read the rows.
+   *
+   * The test above failed in full-suite runs — "expected '<hash>' to be '<hash>'" between two prepares
+   * a few milliseconds apart — and passed every time on its own. The vendor bills were read with no
+   * ORDER BY, and vendorBills has two indexes that answer the query: (vendorId, vendorInvoiceNumber),
+   * which returns the bills in invoice-number order, and (financialEntityId, status), which returns
+   * them in status order. Which one the planner takes follows its row estimates, and background
+   * InnoDB work — purging the index entry a status change superseded, recalculating statistics —
+   * moves those at moments nobody controls. In one recorded full run the two prepares, 48 ms apart,
+   * listed the bills in invoice order and then in id order, and every item after them took a new
+   * sequence number. The invoice numbers are random, so it showed in about half the runs where the
+   * plan moved.
+   *
+   * This takes the luck out: it prepares the package once under each plan, and first proves the
+   * database really does answer the same query in two different orders under them.
+   */
+  it("names the same manifest whichever index the database reads the bills through", async () => {
+    const book = await org();
+    const bookkeeper = await member(book, ["bookkeeper"]), controller = await member(book, ["controller"]), mgr1 = await member(book, ["management"]), mgr2 = await member(book, ["management"]);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Plan Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);
+    const vendorRef = `VEN-${rnd()}`;
+    const [v] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (vendorRef, bookOrgRef, name, category, status) VALUES (?,?,?,'parts','active')", [vendorRef, book, `Plan Iron ${rnd()}`]);
+    // Three orders that disagree: by id the paid bill is first; by status (ready_to_pay sorts before
+    // paid in the enum) the approved bill is first; by invoice number the paid bill is first again.
+    const paidRef = `BILL-${rnd()}`, approvedRef = `BILL-${rnd()}`;
+    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, recordedByUserId, vendorInvoiceNumber, invoiceDate, receivedAt, dueAt, currency, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?,?,?,?,?, '2026-08-10', '2026-08-11 00:00:00', '2026-09-10 00:00:00', 'CAD', 50000, 0, 50000, 'match', 'paid')", [paidRef, entityId, v.insertId, bookkeeper, `VI-A-${rnd()}`]);
+    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, recordedByUserId, vendorInvoiceNumber, invoiceDate, receivedAt, dueAt, currency, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?,?,?,?,?, '2026-08-01', '2026-08-02 00:00:00', '2026-08-31 00:00:00', 'CAD', 4000000, 0, 4000000, 'match', 'needs_approval')", [approvedRef, entityId, v.insertId, bookkeeper, `VI-Z-${rnd()}`]);
+    await callerFor(mgr1).vendor.billApprove({ billRef: approvedRef, codingCategory: "fleet_capital" });
+    await callerFor(mgr2).vendor.billApprove({ billRef: approvedRef, codingCategory: "fleet_capital" });
+
+    const ignoring = async <T>(index: string, run: () => Promise<T>): Promise<T> => {
+      await pool.query(`ALTER TABLE vendorBills ALTER INDEX \`${index}\` IGNORED`);
+      try { return await run(); } finally { await pool.query(`ALTER TABLE vendorBills ALTER INDEX \`${index}\` NOT IGNORED`); }
+    };
+    // The query the package reads the bills with, as the database sees it — no ORDER BY.
+    const asRead = async () => ((await pool.query<mysql.RowDataPacket[]>("SELECT billRef FROM vendorBills WHERE vendorId = ? AND financialEntityId IN (?)", [v.insertId, entityId]))[0]).map(r => r.billRef as string);
+    const prepared = async () => {
+      const p = await callerFor(controller).audit.packagePrepare({ kind: "vendor", subjectRef: vendorRef, periodFrom: new Date("2026-08-01T00:00:00Z"), periodTo: new Date("2026-08-31T23:59:59Z"), recipient: "External accountant — year-end", purpose: "AP substantiation" });
+      return (await callerFor(controller).audit.packageGet({ packageRef: p.packageRef })).manifestHash;
+    };
+
+    const byInvoice = await ignoring("vendorBills_status_idx", async () => ({ order: await asRead(), hash: await prepared() }));
+    const byStatus = await ignoring("vendorBills_vendor_invoice_unique", async () => ({ order: await asRead(), hash: await prepared() }));
+    // The perturbation is real: the same unordered query comes back in two different orders...
+    expect(byInvoice.order).toEqual([paidRef, approvedRef]);
+    expect(byStatus.order).toEqual([approvedRef, paidRef]);
+    // ...and the package does not care.
+    expect(byStatus.hash).toBe(byInvoice.hash);
   }, 60_000);
 });
 

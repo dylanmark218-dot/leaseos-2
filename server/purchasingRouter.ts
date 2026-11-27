@@ -320,13 +320,17 @@ export const vendorRouter = router({
       await assertPeriodOpen(bill.financialEntityId, bill.invoiceDate, "Bill approval");
       if (bill.status === "ready_to_pay" || bill.status === "paid") throw new TRPCError({ code: "CONFLICT", message: `Bill is already ${bill.status}` });
       // P7.5 — the approval ladder (0133/0136): tier by amount, the recorder never approves, a second person above the top tier.
-      const ledger = await ledgerDecide(db, { actorUserId: ctx.user.id, category: "vendor_bill", subjectType: "vendor_bill", subjectRef: bill.billRef, amountCents: bill.totalCents, preparedByUserId: bill.recordedByUserId ?? null, decision: "approved", note: `coded ${input.codingCategory}` });
+      // F2 (moratorium-safe) — the signature and the bill's status change commit together, under the bill's lock.
+      const ledger = await db.transaction(async tx => {
+        const cur = (await tx.select().from(vendorBills).where(eq(vendorBills.id, bill.id)).for("update").limit(1))[0]!;
+        if (cur.status === "ready_to_pay" || cur.status === "paid") throw new TRPCError({ code: "CONFLICT", message: `Bill is already ${cur.status}` });
+        const decided = await ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "vendor_bill", subjectType: "vendor_bill", subjectRef: bill.billRef, amountCents: bill.totalCents, preparedByUserId: bill.recordedByUserId ?? null, decision: "approved", note: `coded ${input.codingCategory}` });
+        if (decided.outcome === "awaiting") await tx.update(vendorBills).set({ codingCategory: input.codingCategory, codedByUserId: ctx.user.id, status: "needs_approval" }).where(eq(vendorBills.id, bill.id));
+        if (decided.outcome === "satisfied") await tx.update(vendorBills).set({ codingCategory: input.codingCategory, codedByUserId: cur.codedByUserId ?? ctx.user.id, approvedByUserId: ctx.user.id, approvedAt: new Date(), status: "ready_to_pay" }).where(eq(vendorBills.id, bill.id));
+        return decided;
+      });
       if (ledger.outcome === "blocked") throw new TRPCError({ code: ledger.reason.startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason });
-      if (ledger.outcome === "awaiting") {
-        await db.update(vendorBills).set({ codingCategory: input.codingCategory, codedByUserId: ctx.user.id, status: "needs_approval" }).where(eq(vendorBills.id, bill.id));
-        return { billRef: bill.billRef, status: "needs_approval" as const, unitReleased: false as const, ledger };
-      }
-      await db.update(vendorBills).set({ codingCategory: input.codingCategory, codedByUserId: bill.codedByUserId ?? ctx.user.id, approvedByUserId: ctx.user.id, approvedAt: new Date(), status: "ready_to_pay" }).where(eq(vendorBills.id, bill.id));
+      if (ledger.outcome === "awaiting") return { billRef: bill.billRef, status: "needs_approval" as const, unitReleased: false as const, ledger };
       // Explicit, because someone will one day ask: this does NOT release the unit.
       return { billRef: bill.billRef, status: "ready_to_pay" as const, unitReleased: false as const, ledger };
     }),
@@ -341,10 +345,16 @@ export const vendorRouter = router({
       // The person who approved coding does not release payment.
       if (bill.approvedByUserId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "The person who approved the bill does not release its payment" });
       // P7.5 — a payment is its own decision on the ladder (category `payment`); the approver prepared it.
-      const ledger = await ledgerDecide(db, { actorUserId: ctx.user.id, category: "payment", subjectType: "vendor_bill_payment", subjectRef: bill.billRef, amountCents: bill.totalCents, preparedByUserId: bill.approvedByUserId ?? null, decision: "approved" });
+      // F2 (moratorium-safe) — signature and release commit together, under the bill's lock: a bill is paid once.
+      const ledger = await db.transaction(async tx => {
+        const cur = (await tx.select().from(vendorBills).where(eq(vendorBills.id, bill.id)).for("update").limit(1))[0]!;
+        if (cur.status !== "ready_to_pay") throw new TRPCError({ code: "CONFLICT", message: `Bill is ${cur.status}, not ready to pay` });
+        const decided = await ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "payment", subjectType: "vendor_bill_payment", subjectRef: bill.billRef, amountCents: bill.totalCents, preparedByUserId: cur.approvedByUserId ?? null, decision: "approved" });
+        if (decided.outcome === "satisfied") await tx.update(vendorBills).set({ paymentReleasedByUserId: ctx.user.id, paymentReleasedAt: new Date(), status: "paid" }).where(eq(vendorBills.id, bill.id));
+        return decided;
+      });
       if (ledger.outcome === "blocked") throw new TRPCError({ code: ledger.reason.startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason });
       if (ledger.outcome === "awaiting") return { billRef: bill.billRef, status: "ready_to_pay" as const, ledger };
-      await db.update(vendorBills).set({ paymentReleasedByUserId: ctx.user.id, paymentReleasedAt: new Date(), status: "paid" }).where(eq(vendorBills.id, bill.id));
       return { billRef: bill.billRef, status: "paid" as const, ledger };
     }),
 });

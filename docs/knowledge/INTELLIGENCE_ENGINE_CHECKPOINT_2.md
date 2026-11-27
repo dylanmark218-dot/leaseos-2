@@ -8,6 +8,22 @@ All six seed sources are still unassessed. Running the pipeline today refuses ev
 
 Builds on [Checkpoint 1](INTELLIGENCE_ENGINE_CHECKPOINT_1.md).
 
+> **Update 2026-10-08: the six seeds are assessed** (`server/_core/knowledge/sourceGate.ts`).
+>
+> - **Federal HOS regulation** (`CA_SOR_2005_313`): authorized under the Reproduction of Federal Law
+>   Order, SI/97-5, for linking, metadata, storing text, and commercial redisplay. Model training is
+>   explicitly excluded. The Order's two conditions are enforced as obligations:
+>   - Every passage the assistant quotes from it carries an unofficial-version notice, and the page
+>     renders that notice with the quote.
+>   - Accuracy is held by the person-verification rule in `promotionLedger`.
+> - **The two Alberta pages and three AER items**: linking and metadata only, pending written
+>   permission. They are fetched and fingerprinted for change detection, but no text or bytes are
+>   kept.
+>
+> The permission requests are drafted (not sent) in `docs/P6_DATA_PERMISSION_REQUESTS.md`, letters
+> 2 and 8. Some statements below that say every seed is refused describe the state before this
+> update.
+
 ---
 
 ## 1. What a run does
@@ -109,6 +125,23 @@ pins that.
 - **Network failures become results**, recorded as `unavailable` snapshots, not exceptions.
 - **robots.txt paths are compared as octets** (RFC 9309 §2.2.2). Escapes are normalised, which
   closes Checkpoint 1 risk 6.
+
+**Addendum, 2026-10-08: the network is now the egress guard.** `scripts/knowledge-ingest.ts` used to hand
+the collectors the global `fetch`. It now hands them `guardedCollectorFetch`
+(`server/_core/knowledge/guardedFetch.ts`), so every request is a `guardedGet`. The rules above are
+unchanged; four things are added underneath them:
+- every address a catalogued domain resolves to is checked, and the connection is pinned to those
+  addresses, so a domain answering a private or metadata address is refused;
+- each request has a 30-second deadline;
+- the byte ceiling is enforced while the body is read (the source's ceiling, at most the guard's 32 MiB)
+  rather than after reading it whole;
+- the content type must be one the request's Accept named, so the soft-paywall case is refused before its
+  body is read.
+
+There are two visible differences. A guard refusal is recorded as an `unavailable` snapshot whose note
+begins "refused by the egress guard", not "network failure". A robots.txt that is not served as
+`text/plain`, or is over 1 MiB, now reads as unreachable, which means nothing is crawled. Tests:
+`server/knowledgeGuardedFetch.test.ts`.
 
 ## 4. Changes to Checkpoint 1's work
 

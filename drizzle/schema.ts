@@ -159,9 +159,37 @@ export const units = mysqlTable("units", {
     .default("clear")
     .notNull(),
   qrTag: varchar("qrTag", { length: 120 }),
+  /* 0242 — Fleet & Equipment Portfolio, asset core: identity and lifecycle (docs/fleet). `assetClass` is the
+   * structural discriminator the dispatch gate reads; NULL = not classified, never guessed from vehicleType.
+   * Lifecycle is stored; operational state is derived and stored nowhere. */
+  assetClass: mysqlEnum("assetClass", ["power_unit", "trailer", "mounted_system", "portable_equipment", "component"]),
+  assetType: varchar("assetType", { length: 60 }),
+  assetSubtype: varchar("assetSubtype", { length: 60 }),
+  companyAssetNumber: varchar("companyAssetNumber", { length: 60 }),
+  serialNumber: varchar("serialNumber", { length: 120 }),
+  plateJurisdiction: varchar("plateJurisdiction", { length: 8 }),
+  make: varchar("make", { length: 80 }),
+  model: varchar("model", { length: 80 }),
+  modelYear: int("modelYear"),
+  manufacturer: varchar("manufacturer", { length: 120 }),
+  ownershipType: mysqlEnum("ownershipType", ["owned", "leased", "rented", "customer_supplied", "contractor_supplied"]),
+  acquiredAt: timestamp("acquiredAt"),
+  homeTerminal: varchar("homeTerminal", { length: 120 }),
+  assignedBranchRef: varchar("assignedBranchRef", { length: 64 }),
+  assignedDivision: varchar("assignedDivision", { length: 120 }),
+  defaultOperatorId: int("defaultOperatorId"),
+  regulatoryClass: varchar("regulatoryClass", { length: 60 }),
+  lifecycleStatus: mysqlEnum("lifecycleStatus", ["active", "seasonal_storage", "retired", "sold", "transferred"]).default("active").notNull(),
+  lifecycleChangedAt: timestamp("lifecycleChangedAt"),
+  lifecycleChangedByUserId: int("lifecycleChangedByUserId"),
+  lifecycleReason: varchar("lifecycleReason", { length: 400 }),
+  retiredAt: timestamp("retiredAt"),
+  notes: text("notes"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, (t) => ({
+  lifecycleIdx: index("units_lifecycle_idx").on(t.lifecycleStatus, t.assetClass),
+}));
 
 export const jobUnits = mysqlTable("jobUnits", {
   id: int("id").autoincrement().primaryKey(),
@@ -1381,7 +1409,23 @@ export const fieldTicketEvents = mysqlTable("fieldTicketEvents", {
 
 export const invoices = mysqlTable("invoices", {
   id: int("id").autoincrement().primaryKey(),
-  invoiceNumber: varchar("invoiceNumber", { length: 64 }).notNull().unique(),
+  // 0247 — unique per number scope (the organization's INV series; 'default' = the shared pre-0247 series).
+  invoiceNumber: varchar("invoiceNumber", { length: 64 }).notNull(),
+  numberScope: varchar("numberScope", { length: 64 }).default("default").notNull(),
+  numberAllocationRef: varchar("numberAllocationRef", { length: 40 }),
+  origin: mysqlEnum("origin", ["field_ticket", "billing_charges"]).default("field_ticket").notNull(),
+  taxCode: varchar("taxCode", { length: 24 }),
+  taxRateBps: int("taxRateBps"),
+  taxJurisdiction: varchar("taxJurisdiction", { length: 20 }),
+  paymentTermsDays: int("paymentTermsDays"),
+  draftedByUserId: int("draftedByUserId"),
+  submittedByUserId: int("submittedByUserId"),
+  submittedAt: timestamp("submittedAt"),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  issuedByUserId: int("issuedByUserId"),
+  overdueNotifiedAt: timestamp("overdueNotifiedAt"),
+  rowVersion: int("rowVersion").default(0).notNull(),
   // v21.8 — which entity issued it, when, and whether the sale is taxable.
   financialEntityId: int("financialEntityId"),
   issuedAt: timestamp("issuedAt"),
@@ -1410,6 +1454,7 @@ export const invoices = mysqlTable("invoices", {
     "partially_paid",
     "paid",
     "void",
+    "in_review",
   ])
     .default("draft")
     .notNull(),
@@ -1431,7 +1476,7 @@ export const invoices = mysqlTable("invoices", {
   externalPortalRef: varchar("externalPortalRef", { length: 120 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, (t) => ({ scopeNumber: uniqueIndex("invoices_scope_number_unique").on(t.numberScope, t.invoiceNumber), number: index("invoices_number").on(t.invoiceNumber), entityStatus: index("invoices_entity_status").on(t.financialEntityId, t.status), job: index("invoices_job").on(t.jobId) }));
 
 // Append-only. Never update a row here — corrections create new rows.
 export const recordAmendments = mysqlTable("recordAmendments", {
@@ -2291,6 +2336,22 @@ export const assistantProposals = mysqlTable("assistantProposals", {
   duplicateOverrideReason: varchar("duplicateOverrideReason", { length: 400 }),
   operatorId: int("operatorId"),
   createdByUserId: int("createdByUserId"),
+  /**
+   * AIL-1A (0252) — the organization this proposal belongs to, stamped at draft time from the
+   * server's acting scope and never from input. NULL only together with `legacy_unresolved` (a CHECK
+   * enforces it): a legacy row nobody could prove the owner of, visible to nobody. NULL never means
+   * global; there is no global proposal.
+   */
+  tenantId: varchar("tenantId", { length: 40 }),
+  /** How `tenantId` was established. The default is the fail-closed marker, not a tenant. */
+  tenantDerivedFrom: mysqlEnum("tenantDerivedFrom", [
+    "membership",
+    "single_tenant_fallback",
+    "backfill_single_tenant_deployment",
+    "legacy_unresolved",
+  ])
+    .default("legacy_unresolved")
+    .notNull(),
   transcript: text("transcript"),
   notes: text("notes"),
   readBack: text("readBack"),
@@ -2678,8 +2739,20 @@ export const disputeCases = mysqlTable("disputeCases", {
   assignedUserId: int("assignedUserId"),
   raisedAt: timestamp("raisedAt").notNull(),
   resolvedAt: timestamp("resolvedAt"),
+  // 0247 — the invoice (and line) by id, its book, who opened and resolved it, and the outcome's amount.
+  invoiceId: int("invoiceId"),
+  invoiceLineId: int("invoiceLineId"),
+  financialEntityId: int("financialEntityId"),
+  openedByUserId: int("openedByUserId"),
+  notes: text("notes"),
+  documentRefsJson: text("documentRefsJson"),
+  resolvedByUserId: int("resolvedByUserId"),
+  resolutionAmountCents: int("resolutionAmountCents"),
+  creditId: int("creditId"),
+  /** Generated (PERSISTENT), never written: one open dispute per invoice (line 0) or per invoice line. */
+  openKey: varchar("openKey", { length: 40 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({ open: uniqueIndex("disputeCases_open_uq").on(t.openKey), invoice: index("disputeCases_invoice").on(t.invoiceId) }));
 
 export const subcontractors = mysqlTable("subcontractors", {
   id: int("id").autoincrement().primaryKey(),
@@ -3335,6 +3408,35 @@ export const expenseRecords = mysqlTable("expenseRecords", {
   evidenceRecordId: int("evidenceRecordId"),
   status: mysqlEnum("status", ["draft", "submitted", "review", "approved", "rejected", "posted"]).default("draft").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0235 (P4) — the employee reimbursement claim on this expense. `status` stays the accounting lifecycle. */
+  employeePayrollProfileId: int("employeePayrollProfileId"),
+  reimbursementState: mysqlEnum("reimbursementState", ["not_applicable", "pending_approval", "approved", "scheduled", "reimbursed", "rejected", "withdrawn"]).default("not_applicable").notNull(),
+  reimbursementCents: int("reimbursementCents"),
+  claimNotes: varchar("claimNotes", { length: 1000 }),
+  createdByUserId: int("createdByUserId"),
+  clientCaptureRef: varchar("clientCaptureRef", { length: 80 }),
+  capturedAt: timestamp("capturedAt"),
+  deviceRef: varchar("deviceRef", { length: 120 }),
+  submittedByUserId: int("submittedByUserId"),
+  submittedAt: timestamp("submittedAt"),
+  evidenceFingerprint: varchar("evidenceFingerprint", { length: 64 }),
+  evidenceContentHash: varchar("evidenceContentHash", { length: 64 }),
+  reimbursementApprovedByUserId: int("reimbursementApprovedByUserId"),
+  reimbursementApprovedAt: timestamp("reimbursementApprovedAt"),
+  reimbursementRejectedByUserId: int("reimbursementRejectedByUserId"),
+  reimbursementRejectedAt: timestamp("reimbursementRejectedAt"),
+  reimbursementRejectedReason: varchar("reimbursementRejectedReason", { length: 400 }),
+  reimbursementReturnedByUserId: int("reimbursementReturnedByUserId"),
+  reimbursementReturnedAt: timestamp("reimbursementReturnedAt"),
+  reimbursementReturnReason: varchar("reimbursementReturnReason", { length: 400 }),
+  withdrawnByUserId: int("withdrawnByUserId"),
+  withdrawnAt: timestamp("withdrawnAt"),
+  withdrawReason: varchar("withdrawReason", { length: 400 }),
+  reimbursementPayRunId: int("reimbursementPayRunId"),
+  reimbursementLineId: int("reimbursementLineId").unique(),
+  supersedesExpenseId: int("supersedesExpenseId"),
+  /** PERSISTENT generated (0235): `evidenceRecordId` while the claim is live, else NULL; unique. Never written. */
+  liveClaimEvidenceId: int("liveClaimEvidenceId"),
 });
 
 export const expenseAllocations = mysqlTable("expenseAllocations", {
@@ -3358,6 +3460,8 @@ export const payGroups = mysqlTable("payGroups", {
   financialEntityId: int("financialEntityId"),
   active: boolean("active").default(true).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0234 (P3) — the schedule this group's people are paid on: profile → pay group → schedule → period. */
+  payScheduleId: int("payScheduleId"),
 });
 
 /** 0226 (D9) — `organizationWorkers.workerType`, the one classification vocabulary payroll snapshots. */
@@ -3450,6 +3554,38 @@ export const payrollTimeEntries = mysqlTable("payrollTimeEntries", {
   supersededByEntryId: int("supersededByEntryId"),
   status: mysqlEnum("status", ["open", "submitted", "verified", "disputed", "approved", "void"]).default("open").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0234 (P3) — identity, work date (in the schedule's zone), earning code, source provenance, offline capture, actors. */
+  entryRef: varchar("entryRef", { length: 64 }).unique(),
+  workDate: date("workDate", { mode: "string" }),
+  earningCode: varchar("earningCode", { length: 40 }),
+  sourceRecordType: mysqlEnum("sourceRecordType", ["hos_duty", "dispatch_booking", "trip", "load", "field_ticket"]),
+  sourceRecordRef: varchar("sourceRecordRef", { length: 120 }),
+  sourceSegment: varchar("sourceSegment", { length: 120 }),
+  candidateKey: varchar("candidateKey", { length: 64 }),
+  sourceVersion: varchar("sourceVersion", { length: 160 }),
+  sourceFingerprint: varchar("sourceFingerprint", { length: 64 }),
+  notes: varchar("notes", { length: 1000 }),
+  locationText: varchar("locationText", { length: 200 }),
+  clientCaptureRef: varchar("clientCaptureRef", { length: 80 }),
+  capturedAt: timestamp("capturedAt"),
+  deviceRef: varchar("deviceRef", { length: 120 }),
+  createdByUserId: int("createdByUserId"),
+  submittedByUserId: int("submittedByUserId"),
+  submittedAt: timestamp("submittedAt"),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  approvalRoute: mysqlEnum("approvalRoute", ["crew_supervisor", "payroll_admin"]),
+  approvalCrewRef: varchar("approvalCrewRef", { length: 64 }),
+  rejectedByUserId: int("rejectedByUserId"),
+  rejectedAt: timestamp("rejectedAt"),
+  rejectionReason: varchar("rejectionReason", { length: 400 }),
+  withdrawnByUserId: int("withdrawnByUserId"),
+  withdrawnAt: timestamp("withdrawnAt"),
+  withdrawReason: varchar("withdrawReason", { length: 400 }),
+  supersedesEntryId: int("supersedesEntryId"),
+  payrollEarningEventId: int("payrollEarningEventId"),
+  /** PERSISTENT generated (0234): `candidateKey` while the row is effective (not void, not superseded), else NULL; unique. Never written. */
+  effectiveSourceKey: varchar("effectiveSourceKey", { length: 64 }),
 });
 
 export const payrollTimeReconciliations = mysqlTable("payrollTimeReconciliations", {
@@ -3488,6 +3624,17 @@ export const payrollEarningEvents = mysqlTable("payrollEarningEvents", {
   blockedReason: varchar("blockedReason", { length: 300 }),
   status: mysqlEnum("status", ["pending", "verified", "approved", "held", "paid", "void"]).default("pending").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0234 (P3) — the P1 compensation it was priced from, the time entry it came from (unique), integer minutes, approver. */
+  earningCode: varchar("earningCode", { length: 40 }),
+  compensationAgreementVersionId: int("compensationAgreementVersionId"),
+  agreementVersionRef: varchar("agreementVersionRef", { length: 64 }),
+  rulesHash: varchar("rulesHash", { length: 64 }),
+  compensationRuleId: int("compensationRuleId"),
+  payrollTimeEntryId: int("payrollTimeEntryId").unique(),
+  workDate: date("workDate", { mode: "string" }),
+  workedMinutes: int("workedMinutes"),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
 });
 
 export const payrollEarningEvidence = mysqlTable("payrollEarningEvidence", {
@@ -3527,6 +3674,8 @@ export const payRunLines = mysqlTable("payRunLines", {
   taxRuleId: int("taxRuleId"),
   ruleStatus: mysqlEnum("ruleStatus", ["verified", "unverified", "not_applicable"]).default("unverified").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** 0235 (P4) — the expense a reimbursement line pays back; unique, so one expense is never on two lines. */
+  expenseRecordId: int("expenseRecordId").unique(),
 });
 
 export const payrollAdjustments = mysqlTable("payrollAdjustments", {
@@ -4932,14 +5081,23 @@ export const customerPayments = mysqlTable("customerPayments", {
   customerAccountId: int("customerAccountId"),
   receivedAt: timestamp("receivedAt").notNull(),
   amountCents: int("amountCents").notNull(),
-  method: mysqlEnum("method", ["eft", "cheque", "card", "cash", "other"]).notNull(),
+  // 0247 — `card` is a card REFERENCE only (an authorization number in `reference`); no card data is stored.
+  method: mysqlEnum("method", ["eft", "cheque", "card", "cash", "other", "wire", "import"]).notNull(),
   reference: varchar("reference", { length: 120 }),
   bankStatementLineId: int("bankStatementLineId"),
   status: mysqlEnum("status", ["unapplied", "partially_applied", "applied", "reversed"]).default("unapplied").notNull(),
   recordedByUserId: int("recordedByUserId").notNull(),
   evidenceRecordId: int("evidenceRecordId"),
+  currency: varchar("currency", { length: 3 }).default("CAD").notNull(),
+  payerName: varchar("payerName", { length: 220 }),
+  source: mysqlEnum("source", ["manual", "import", "bank_match", "portal"]).default("manual").notNull(),
+  notes: varchar("notes", { length: 600 }),
+  idempotencyKey: varchar("idempotencyKey", { length: 120 }),
+  reversedAt: timestamp("reversedAt"),
+  reversedByUserId: int("reversedByUserId"),
+  reversalReason: varchar("reversalReason", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({ idempotency: uniqueIndex("customerPayments_idempotency_unique").on(t.financialEntityId, t.idempotencyKey), account: index("customerPayments_account").on(t.customerAccountId) }));
 
 export const paymentAllocations = mysqlTable("paymentAllocations", {
   id: int("id").autoincrement().primaryKey(),
@@ -4948,12 +5106,23 @@ export const paymentAllocations = mysqlTable("paymentAllocations", {
   amountCents: int("amountCents").notNull(),
   allocatedByUserId: int("allocatedByUserId").notNull(),
   allocatedAt: timestamp("allocatedAt").notNull(),
+  // 0247 — a reversal is a NEGATIVE row naming the allocation it reverses (one per allocation), never an UPDATE.
+  allocationRef: varchar("allocationRef", { length: 40 }).unique(),
+  reversesAllocationId: int("reversesAllocationId").unique(),
+  reason: varchar("reason", { length: 400 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({ payment: index("paymentAllocations_payment").on(t.customerPaymentId), invoice: index("paymentAllocations_invoice").on(t.invoiceId) }));
 
 export const customerCredits = mysqlTable("customerCredits", {
   id: int("id").autoincrement().primaryKey(),
-  creditRef: varchar("creditRef", { length: 64 }).notNull().unique(),
+  // 0247 — unique per number scope, as invoices.
+  creditRef: varchar("creditRef", { length: 64 }).notNull(),
+  numberScope: varchar("numberScope", { length: 64 }).default("default").notNull(),
+  numberAllocationRef: varchar("numberAllocationRef", { length: 40 }),
+  currency: varchar("currency", { length: 3 }).default("CAD").notNull(),
+  source: mysqlEnum("source", ["manual", "dispute", "write_off", "billing"]).default("manual").notNull(),
+  disputeCaseId: int("disputeCaseId"),
+  decisionNote: varchar("decisionNote", { length: 400 }),
   financialEntityId: int("financialEntityId").notNull(),
   customer: varchar("customer", { length: 220 }).notNull(),
   // v21.9.1 — identity, not a name.
@@ -4967,7 +5136,7 @@ export const customerCredits = mysqlTable("customerCredits", {
   status: mysqlEnum("status", ["requested", "approved", "refused"]).default("requested").notNull(),
   evidenceRecordId: int("evidenceRecordId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({ scopeRef: uniqueIndex("customerCredits_scope_ref_unique").on(t.numberScope, t.creditRef), ref: index("customerCredits_ref").on(t.creditRef), invoice: index("customerCredits_invoice").on(t.invoiceId) }));
 
 export const collectionEvents = mysqlTable("collectionEvents", {
   id: int("id").autoincrement().primaryKey(),
@@ -6341,8 +6510,18 @@ export const invoiceLines = mysqlTable("invoiceLines", {
   rateMillis: int("rateMillis"),
   amountCents: int("amountCents").notNull(),
   basis: varchar("basis", { length: 160 }).notNull(),
+  // 0247 — the charge this line consumes, its job, its explicit tax, and the internal provenance (never printed).
+  billableChargeId: int("billableChargeId"),
+  jobId: int("jobId"),
+  taxCode: varchar("taxCode", { length: 24 }),
+  taxRateBps: int("taxRateBps"),
+  taxCents: int("taxCents"),
+  provenanceJson: text("provenanceJson"),
+  releasedAt: timestamp("releasedAt"),
+  /** Generated (PERSISTENT), never written: the field-ticket line while this line is live on a field-ticket invoice. */
+  liveTicketLineKey: int("liveTicketLineKey"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
+}, (t) => ({ liveTicketLine: uniqueIndex("invoiceLines_live_ticket_line_uq").on(t.liveTicketLineKey), invoiceCharge: uniqueIndex("invoiceLines_invoice_charge_uq").on(t.invoiceId, t.billableChargeId), charge: index("invoiceLines_charge").on(t.billableChargeId) }));
 export type InvoiceLineRow = typeof invoiceLines.$inferSelect;
 export type InsertInvoiceLine = typeof invoiceLines.$inferInsert;
 
@@ -7746,6 +7925,43 @@ export const retrievalMeasurements = mysqlTable("retrievalMeasurements", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 export type RetrievalMeasurementRow = typeof retrievalMeasurements.$inferSelect;
+
+/**
+ * 0253 — AIL-1B: company intelligence as governed organization records (R-1, R-2). One organization
+ * per row (never NULL, never GLOBAL); proposed by a person, effective only once a different person
+ * approves; provenance from a person's statement, a correction made on a committed record, or the
+ * organization's own company document — never a raw assistant conversation. Superseded or retired,
+ * never deleted. The CHECKs are in the migration.
+ */
+export const organizationKnowledgeEntries = mysqlTable("organizationKnowledgeEntries", {
+  id: int("id").autoincrement().primaryKey(),
+  entryRef: varchar("entryRef", { length: 64 }).notNull().unique(),
+  tenantId: varchar("tenantId", { length: 40 }).notNull(),
+  tenantDerivedFrom: mysqlEnum("tenantDerivedFrom", ["membership", "single_tenant_fallback"]).notNull(),
+  kind: mysqlEnum("kind", ["terminology", "alias", "sop", "facility_convention", "customer_convention", "preference", "knowledge_gap", "verified_correction"]).notNull(),
+  term: varchar("term", { length: 220 }).notNull(),
+  termKey: varchar("termKey", { length: 220 }).notNull(),
+  meaning: text("meaning").notNull(),
+  subjectType: mysqlEnum("subjectType", ["none", "facility", "customer", "form_field"]).default("none").notNull(),
+  subjectRef: varchar("subjectRef", { length: 160 }),
+  sourceKind: mysqlEnum("sourceKind", ["person_statement", "verified_correction", "company_document"]).notNull(),
+  sourceRef: varchar("sourceRef", { length: 120 }),
+  state: mysqlEnum("state", ["proposed", "approved", "rejected", "superseded", "retired"]).default("proposed").notNull(),
+  proposedByUserId: int("proposedByUserId").notNull(),
+  proposedAt: timestamp("proposedAt").notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  reviewedAt: timestamp("reviewedAt"),
+  reviewNote: varchar("reviewNote", { length: 500 }),
+  supersededByEntryRef: varchar("supersededByEntryRef", { length: 64 }),
+  retiredByUserId: int("retiredByUserId"),
+  retiredAt: timestamp("retiredAt"),
+  retireReason: varchar("retireReason", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  lookupIdx: index("organizationKnowledgeEntries_lookup_idx").on(t.tenantId, t.termKey, t.state),
+  reviewIdx: index("organizationKnowledgeEntries_review_idx").on(t.tenantId, t.state, t.proposedAt),
+}));
+export type OrganizationKnowledgeEntryRow = typeof organizationKnowledgeEntries.$inferSelect;
 
 /* ==================================================================
  * v22.21 — Training Academy
@@ -10495,7 +10711,9 @@ export const commercialAuditEvents = mysqlTable("commercialAuditEvents", {
   id: int("id").autoincrement().primaryKey(),
   eventRef: varchar("eventRef", { length: 64 }).notNull().unique(),
   financialEntityId: int("financialEntityId").notNull(),
-  subjectType: mysqlEnum("subjectType", ["customer_account", "customer_contact", "customer_contract", "rate_sheet", "rate_sheet_version", "rate_line", "job_commercial_context", "job_commercial_snapshot", "customer_purchase_order"]).notNull(),
+  subjectType: mysqlEnum("subjectType", ["customer_account", "customer_contact", "customer_contract", "rate_sheet", "rate_sheet_version", "rate_line", "job_commercial_context", "job_commercial_snapshot", "customer_purchase_order",
+    // 0247 — billing, invoicing and receivables write to the same ledger.
+    "billing_workspace", "billable_charge", "invoice", "customer_payment", "payment_allocation", "customer_credit", "invoice_adjustment", "dispute_case", "accounting_sync"]).notNull(),
   subjectRef: varchar("subjectRef", { length: 80 }).notNull(),
   subjectId: int("subjectId"),
   eventType: varchar("eventType", { length: 60 }).notNull(),
@@ -11007,6 +11225,41 @@ export const paySchedules = mysqlTable("paySchedules", {
 });
 export type PayScheduleRow = typeof paySchedules.$inferSelect;
 
+/* ---- 0234: Payroll P3 — payroll exceptions ---- */
+
+export const PAYROLL_EXCEPTION_KIND_VALUES = [
+  "missing_approval", "overlapping_entries", "duplicate_entry", "no_active_agreement", "missing_earning_code",
+  "earning_rule_mismatch", "outside_employment", "long_shift", "job_reference_missing", "source_changed_after_preparation",
+  "clock_variance", "cross_tenant_reference", "self_approval_blocked", "no_valid_approver", "no_pay_schedule",
+  "no_matching_pay_period", "locked_pay_period",
+  // 0235 (P4) — employee expense review signals.
+  "duplicate_expense", "receipt_required", "reimbursement_currency_mismatch", "evidence_changed_after_submission",
+] as const;
+
+/** Review signals with a deterministic condition key; one open row per condition. They never alter pay by themselves. */
+export const payrollExceptions = mysqlTable("payrollExceptions", {
+  id: int("id").autoincrement().primaryKey(),
+  exceptionRef: varchar("exceptionRef", { length: 64 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  payPeriodId: int("payPeriodId"),
+  employeePayrollProfileId: int("employeePayrollProfileId"),
+  kind: mysqlEnum("kind", PAYROLL_EXCEPTION_KIND_VALUES).notNull(),
+  severity: mysqlEnum("severity", ["blocking", "review"]).notNull(),
+  subjectType: varchar("subjectType", { length: 40 }).notNull(),
+  subjectRef: varchar("subjectRef", { length: 120 }).notNull(),
+  conditionKey: varchar("conditionKey", { length: 64 }).notNull(),
+  detail: varchar("detail", { length: 500 }).notNull(),
+  state: mysqlEnum("state", ["open", "resolved", "dismissed"]).default("open").notNull(),
+  raisedByUserId: int("raisedByUserId"),
+  resolvedByUserId: int("resolvedByUserId"),
+  resolvedAt: timestamp("resolvedAt"),
+  resolutionNote: varchar("resolutionNote", { length: 1000 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  /** PERSISTENT generated (0234): `conditionKey` while open, else NULL; unique. Never written. */
+  openConditionKey: varchar("openConditionKey", { length: 64 }),
+});
+export type PayrollExceptionRow = typeof payrollExceptions.$inferSelect;
+
 /* ---- 0210/0211: Driver Portfolio and Credential Wallet ---- */
 
 /**
@@ -11424,6 +11677,138 @@ export const safetyProgramEvents = mysqlTable("safetyProgramEvents", {
 }));
 export type SafetyProgramEventRow = typeof safetyProgramEvents.$inferSelect;
 
+/* ==================================================================
+ * 0247 — Billing, Invoicing, Accounts Receivable (v23.32)
+ * ================================================================== */
+
+/** The job's billing state, moved only through billingEngine's transition table. */
+export const billingWorkspaces = mysqlTable("billingWorkspaces", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceRef: varchar("workspaceRef", { length: 40 }).notNull().unique(),
+  jobId: int("jobId").notNull(),
+  financialEntityId: int("financialEntityId").notNull(),
+  state: mysqlEnum("state", ["not_ready", "awaiting_documents", "awaiting_signatures", "awaiting_disposal", "awaiting_commercial", "ready", "under_review", "approved_for_invoicing", "invoiced", "partially_paid", "paid", "disputed", "credited"]).default("not_ready").notNull(),
+  readinessJson: text("readinessJson"),
+  readinessHash: varchar("readinessHash", { length: 64 }),
+  evaluatedAt: timestamp("evaluatedAt"),
+  holdActive: boolean("holdActive").default(false).notNull(),
+  holdReason: varchar("holdReason", { length: 400 }),
+  holdByUserId: int("holdByUserId"),
+  holdAt: timestamp("holdAt"),
+  reviewSubmittedByUserId: int("reviewSubmittedByUserId"),
+  reviewSubmittedAt: timestamp("reviewSubmittedAt"),
+  reviewDecidedByUserId: int("reviewDecidedByUserId"),
+  reviewDecidedAt: timestamp("reviewDecidedAt"),
+  reviewNote: varchar("reviewNote", { length: 600 }),
+  rowVersion: int("rowVersion").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => ({ job: uniqueIndex("billingWorkspaces_job_unique").on(t.jobId), entityState: index("billingWorkspaces_entity_state").on(t.financialEntityId, t.state) }));
+
+/** The canonical, traceable charge: job → evidence → customer → contract → sheet version → rate line → inputs → amount. */
+export const billableCharges = mysqlTable("billableCharges", {
+  id: int("id").autoincrement().primaryKey(),
+  chargeRef: varchar("chargeRef", { length: 40 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  jobId: int("jobId").notNull(),
+  customerAccountId: int("customerAccountId").notNull(),
+  commercialSnapshotId: int("commercialSnapshotId"),
+  commercialSnapshotRef: varchar("commercialSnapshotRef", { length: 40 }),
+  contractRef: varchar("contractRef", { length: 40 }),
+  rateSheetVersionRef: varchar("rateSheetVersionRef", { length: 40 }),
+  sourceKind: mysqlEnum("sourceKind", ["field_ticket_line", "manual"]).notNull(),
+  sourceId: int("sourceId"),
+  sourceRef: varchar("sourceRef", { length: 64 }),
+  fieldTicketId: int("fieldTicketId"),
+  serviceCode: varchar("serviceCode", { length: 60 }),
+  lineKind: varchar("lineKind", { length: 40 }),
+  description: varchar("description", { length: 300 }).notNull(),
+  quantityMillis: bigint("quantityMillis", { mode: "number" }).notNull(),
+  unit: varchar("unit", { length: 20 }).notNull(),
+  measurementSource: varchar("measurementSource", { length: 40 }),
+  definitionRef: varchar("definitionRef", { length: 64 }),
+  definitionVersion: int("definitionVersion"),
+  scopeLevel: varchar("scopeLevel", { length: 40 }),
+  pricingMethod: varchar("pricingMethod", { length: 40 }),
+  rateMillis: int("rateMillis"),
+  billableQuantityMillis: bigint("billableQuantityMillis", { mode: "number" }),
+  pricedAmountCents: bigint("pricedAmountCents", { mode: "number" }),
+  amountCents: bigint("amountCents", { mode: "number" }),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  pricingOutcome: mysqlEnum("pricingOutcome", ["priced", "unknown_rate", "conflict", "conversion_review", "measurement_review", "manual"]).notNull(),
+  formula: varchar("formula", { length: 400 }),
+  inputsJson: text("inputsJson"),
+  reasonsJson: text("reasonsJson").notNull(),
+  status: mysqlEnum("status", ["proposed", "ready", "held", "superseded", "cancelled"]).notNull(),
+  holdReason: varchar("holdReason", { length: 300 }),
+  billedQuantityMillis: bigint("billedQuantityMillis", { mode: "number" }).default(0).notNull(),
+  billedAmountCents: bigint("billedAmountCents", { mode: "number" }).default(0).notNull(),
+  overrideStatus: mysqlEnum("overrideStatus", ["none", "pending", "approved", "refused"]).default("none").notNull(),
+  overrideAmountCents: bigint("overrideAmountCents", { mode: "number" }),
+  overrideQuantityMillis: bigint("overrideQuantityMillis", { mode: "number" }),
+  overrideReason: varchar("overrideReason", { length: 400 }),
+  overrideRequestedByUserId: int("overrideRequestedByUserId"),
+  overrideRequestedAt: timestamp("overrideRequestedAt"),
+  overrideDecidedByUserId: int("overrideDecidedByUserId"),
+  overrideDecidedAt: timestamp("overrideDecidedAt"),
+  supersedesChargeId: int("supersedesChargeId"),
+  createdByUserId: int("createdByUserId").notNull(),
+  approvedByUserId: int("approvedByUserId"),
+  approvedAt: timestamp("approvedAt"),
+  rowVersion: int("rowVersion").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  /** Generated (PERSISTENT), never written: one live charge per evidence line. */
+  liveSourceKey: varchar("liveSourceKey", { length: 80 }),
+}, (t) => ({ liveSource: uniqueIndex("billableCharges_live_source_unique").on(t.liveSourceKey), jobStatus: index("billableCharges_job_status").on(t.jobId, t.status), entityStatus: index("billableCharges_entity_status").on(t.financialEntityId, t.status) }));
+
+export const invoiceJobLinks = mysqlTable("invoiceJobLinks", {
+  id: int("id").autoincrement().primaryKey(),
+  invoiceId: int("invoiceId").notNull(),
+  jobId: int("jobId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({ pair: uniqueIndex("invoiceJobLinks_unique").on(t.invoiceId, t.jobId), job: index("invoiceJobLinks_job").on(t.jobId) }));
+
+/** A signed amount on a receivable, requested by one person and decided by another; never a balance edit. */
+export const invoiceAdjustments = mysqlTable("invoiceAdjustments", {
+  id: int("id").autoincrement().primaryKey(),
+  adjustmentRef: varchar("adjustmentRef", { length: 40 }).notNull(),
+  financialEntityId: int("financialEntityId").notNull(),
+  invoiceId: int("invoiceId").notNull(),
+  amountCents: int("amountCents").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  reasonCode: mysqlEnum("reasonCode", ["late_fee", "rounding", "fx", "correction", "other"]).notNull(),
+  reason: varchar("reason", { length: 400 }).notNull(),
+  status: mysqlEnum("status", ["requested", "approved", "refused"]).default("requested").notNull(),
+  requestedByUserId: int("requestedByUserId").notNull(),
+  requestedAt: timestamp("requestedAt").notNull(),
+  decidedByUserId: int("decidedByUserId"),
+  decidedAt: timestamp("decidedAt"),
+  decisionNote: varchar("decisionNote", { length: 400 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({ ref: uniqueIndex("invoiceAdjustments_ref_unique").on(t.adjustmentRef), invoice: index("invoiceAdjustments_invoice").on(t.invoiceId, t.status) }));
+
+/** The accounting integration boundary: what an external ledger is handed, idempotent on (book, entity, ref, payload hash). */
+export const accountingSyncRecords = mysqlTable("accountingSyncRecords", {
+  id: int("id").autoincrement().primaryKey(),
+  syncRef: varchar("syncRef", { length: 40 }).notNull(),
+  financialEntityId: int("financialEntityId").notNull(),
+  entityType: mysqlEnum("entityType", ["invoice", "payment", "credit_note", "adjustment", "allocation"]).notNull(),
+  entityId: int("entityId").notNull(),
+  entityRef: varchar("entityRef", { length: 80 }).notNull(),
+  payloadJson: text("payloadJson").notNull(),
+  payloadHash: varchar("payloadHash", { length: 64 }).notNull(),
+  externalSystem: varchar("externalSystem", { length: 40 }).default("unconfigured").notNull(),
+  status: mysqlEnum("status", ["pending", "exported", "failed", "conflict", "superseded"]).default("pending").notNull(),
+  externalId: varchar("externalId", { length: 120 }),
+  attempts: int("attempts").default(0).notNull(),
+  lastError: varchar("lastError", { length: 600 }),
+  lastAttemptAt: timestamp("lastAttemptAt"),
+  lastSyncedAt: timestamp("lastSyncedAt"),
+  markedByUserId: int("markedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (t) => ({ ref: uniqueIndex("accountingSyncRecords_ref_unique").on(t.syncRef), idem: uniqueIndex("accountingSyncRecords_idem_unique").on(t.financialEntityId, t.entityType, t.entityRef, t.payloadHash), entityStatus: index("accountingSyncRecords_entity_status").on(t.financialEntityId, t.status) }));
 
 // ========================= MARKETPLACE (0237) =========================
 // The commercial layer between a CLIENT organization that needs work performed
@@ -12087,3 +12472,87 @@ export const externalSourceEvents = mysqlTable("externalSourceEvents", {
   source: index("externalSourceEvents_source_idx").on(t.externalDataSourceId, t.id),
 }));
 export type ExternalSourceEventRow = typeof externalSourceEvents.$inferSelect;
+
+/* ==================================================================
+ * 0242 — Fleet & Equipment Portfolio: components. Both ends are `units`
+ * rows; a detachment sets removedAt and 0243 refuses any rewrite or
+ * delete, so what was attached during a job is a temporal query.
+ * ================================================================== */
+export const unitComponents = mysqlTable("unitComponents", {
+  id: int("id").autoincrement().primaryKey(),
+  componentRef: varchar("componentRef", { length: 96 }).notNull().unique(),
+  orgRef: varchar("orgRef", { length: 64 }),
+  parentUnitId: int("parentUnitId").notNull(),
+  childUnitId: int("childUnitId").notNull(),
+  relationship: mysqlEnum("relationship", ["mounted", "installed", "attached", "towed"]).notNull(),
+  removable: boolean("removable").default(true).notNull(),
+  installedAt: timestamp("installedAt").notNull(),
+  installedByUserId: int("installedByUserId").notNull(),
+  installWorkOrderId: int("installWorkOrderId"),
+  removedAt: timestamp("removedAt"),
+  removedByUserId: int("removedByUserId"),
+  removeWorkOrderId: int("removeWorkOrderId"),
+  removalReason: varchar("removalReason", { length: 400 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (t) => ({
+  parentIdx: index("unitComponents_parent_idx").on(t.parentUnitId, t.removedAt),
+  childIdx: index("unitComponents_child_idx").on(t.childUnitId, t.removedAt),
+}));
+/* ---------------------------------------------------------------------------------------------------------
+ * 0250 — Integration Checkpoint 2: the client → site → tank/source profile.
+ * A profile is one source (a tank, a container, a pit) for one customer account at one site; what is known
+ * about it lives in facts, one row per statement, never edited. CHECK constraints and the 0251 triggers hold
+ * the rules in the database: a machine-extracted value names its document and extractor, an SDS fact and any
+ * verified regulatory fact name a document, a fact is reviewed once by someone other than who recorded it,
+ * and nothing is rewritten or deleted. Vocabulary: shared/sourceProfileVocabulary.ts (held equal by a test).
+ * --------------------------------------------------------------------------------------------------------- */
+export const sourceProfiles = mysqlTable("sourceProfiles", {
+  id: int("id").autoincrement().primaryKey(),
+  profileRef: varchar("profileRef", { length: 40 }).notNull().unique(),
+  financialEntityId: int("financialEntityId").notNull(),
+  customerAccountId: int("customerAccountId").notNull(),
+  locationIdentityId: int("locationIdentityId"),
+  facilityId: int("facilityId"),
+  sourceKind: mysqlEnum("sourceKind", ["tank", "container", "vessel", "pit", "sump", "other"]).notNull(),
+  label: varchar("label", { length: 160 }).notNull(),
+  clientIdentifier: varchar("clientIdentifier", { length: 80 }),
+  createdByUserId: int("createdByUserId").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  customer: index("sourceProfiles_customer_idx").on(t.financialEntityId, t.customerAccountId),
+  location: index("sourceProfiles_location_idx").on(t.locationIdentityId),
+  facility: index("sourceProfiles_facility_idx").on(t.facilityId),
+}));
+export type SourceProfileRow = typeof sourceProfiles.$inferSelect;
+
+export const sourceProfileFacts = mysqlTable("sourceProfileFacts", {
+  id: int("id").autoincrement().primaryKey(),
+  factRef: varchar("factRef", { length: 40 }).notNull().unique(),
+  sourceProfileId: int("sourceProfileId").notNull(),
+  factKey: mysqlEnum("factKey", ["material_name", "waste_stream_code", "sds_document", "tdg_status", "un_number", "proper_shipping_name", "dg_class", "packing_group"]).notNull(),
+  value: varchar("value", { length: 255 }).notNull(),
+  sourceKind: mysqlEnum("sourceKind", ["client_supplied", "machine_extracted", "staff_recorded"]).notNull(),
+  suppliedByContactId: int("suppliedByContactId"),
+  suppliedByName: varchar("suppliedByName", { length: 160 }),
+  extractorRef: varchar("extractorRef", { length: 120 }),
+  confidence: mysqlEnum("confidence", ["low", "medium", "high"]),
+  evidenceRecordId: int("evidenceRecordId"),
+  evidenceSection: varchar("evidenceSection", { length: 160 }),
+  revisionLabel: varchar("revisionLabel", { length: 80 }),
+  revisionDate: date("revisionDate", { mode: "string" }),
+  effectiveFrom: date("effectiveFrom", { mode: "string" }),
+  expiresOn: date("expiresOn", { mode: "string" }),
+  recordedByUserId: int("recordedByUserId").notNull(),
+  recordedAt: timestamp("recordedAt").defaultNow().notNull(),
+  verificationStatus: mysqlEnum("verificationStatus", ["unverified", "verified", "rejected"]).default("unverified").notNull(),
+  reviewedByUserId: int("reviewedByUserId"),
+  reviewedAt: timestamp("reviewedAt"),
+  reviewNote: varchar("reviewNote", { length: 500 }),
+  supersedesFactId: int("supersedesFactId"),
+  supersededByFactId: int("supersededByFactId"),
+  supersededAt: timestamp("supersededAt"),
+}, t => ({
+  profile: index("sourceProfileFacts_profile_idx").on(t.sourceProfileId, t.factKey, t.id),
+  evidence: index("sourceProfileFacts_evidence_idx").on(t.evidenceRecordId),
+}));
+export type SourceProfileFactRow = typeof sourceProfileFacts.$inferSelect;

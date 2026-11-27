@@ -278,11 +278,15 @@ Modelled on `mfaSecretMigration.ts`, which is in production and mutation-tested.
 predicate, so no cursor or state table can desync. Refuses to start if either key is missing. Reports
 counts and subscription refs only — never a secret, never an envelope.
 
-**Carry forward the defect S2-D's tests caught:** the no-progress break must compare progress **per
-batch**, not a running total. The first version compared the cumulative migrated count against zero,
-so a batch holding one healthy and one permanently-broken row spun on the broken row forever. The
-same loop shape is proposed here, so the same bug is available to write again — ME-extra in §11
-plants exactly it.
+**Carry forward the defect S2-D's tests caught, and the one the fix for it introduced.** The first
+version compared the cumulative migrated count against zero, so a batch holding one healthy and one
+permanently-broken row spun on the broken row forever. The per-batch no-progress break that replaced
+it stopped the spin but ended the run at the first batch made only of failures: failed rows still
+matched the batch predicate, so `batchSize` unreadable rows at the lowest ids walled off every
+healthy row behind them, in every run. The loop now excludes the rows it has failed on from the
+predicate and reads in id order, so each batch is rows the run has not seen and the run ends when
+there are none — ME-extra in §11 plants the spin; `webhookSecretMigrationWall.db.test.ts` plants
+the wall.
 
 ---
 
