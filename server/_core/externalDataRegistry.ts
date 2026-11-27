@@ -72,11 +72,8 @@ export type ExternalDataSource = {
   status: SourceStatus;
 };
 
-export type UsageIntent =
-  | "inspect"
-  | "operational_decision"
-  | "redistribute"
-  | "offline_package";
+export const USAGE_INTENTS = ["inspect", "operational_decision", "redistribute", "offline_package"] as const;
+export type UsageIntent = (typeof USAGE_INTENTS)[number];
 
 export type UsageDecision = {
   permitted: boolean;

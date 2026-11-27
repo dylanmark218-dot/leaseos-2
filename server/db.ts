@@ -2392,7 +2392,7 @@ export async function recordAuthorizationDecision(input: {
  * Idempotent by `sourceKey`, and deliberately **does not downgrade** an
  * existing row: if someone has since verified AER's terms and marked the row
  * verified, re-running the seed must not quietly revert that legal work.
- * It only inserts what is missing.
+ * It fills missing source URLs on existing rows and preserves recorded values.
  */
 export async function seedExternalDataSources(): Promise<{
   inserted: string[];
@@ -2410,14 +2410,13 @@ export async function seedExternalDataSources(): Promise<{
       sourceUrl: externalDataSources.sourceUrl,
     })
     .from(externalDataSources);
-  const present = new Set(rows.map(r => r.sourceKey));
   const currentSourceUrlByKey = new Map(rows.map(r => [r.sourceKey, r.sourceUrl]));
 
   const inserted: string[] = [];
   const existing: string[] = [];
 
   for (const s of ALL_DATA_SOURCES) {
-    if (present.has(s.sourceKey)) {
+    if (currentSourceUrlByKey.has(s.sourceKey)) {
       if (s.sourceUrl && currentSourceUrlByKey.get(s.sourceKey) === null) {
         await db
           .update(externalDataSources)

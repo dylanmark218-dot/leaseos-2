@@ -12,6 +12,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
+import { invokeTool } from "./_core/ai/tools/caller";
+import { SOURCE_LICENCE_LOOKUP } from "./_core/ai/tools/registry";
 import { appRouter } from "./routers";
 import { setSourceRegistryEdges } from "./sourceRegistryService";
 import type { EgressTransport, ResolvedAddress, TransportResponse } from "./_core/egressGuard";
@@ -133,6 +135,16 @@ d("source registry — who may do what", () => {
     const t = await draftSource();
     const driver = await withRole("driver");
     await expect(callerFor(driver).sourceRegistry.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const lookup = (id: number) => invokeTool({
+      ctx: { req: {} as never, res: {} as never, user: { id, role: "user" } as never },
+      state: { allowlist: SOURCE_LICENCE_LOOKUP, stepsSpent: 0 },
+      invocation: { toolKey: "read.sourceUsage", input: { sourceKey: t.sourceKey, intent: "offline_package" }, clientCaptureId: "source-check" },
+      createCaller: ctx => appRouter.createCaller(ctx),
+    });
+    await expect(lookup(driver)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const { output } = await lookup(t.reader);
+    expect(output).toMatchObject({ sourceKey: t.sourceKey, intent: "offline_package", decision: { permitted: false } });
+    expect(output).not.toHaveProperty("endpoints");
     await expect(callerFor(driver).sourceRegistry.get({ sourceKey: t.sourceKey })).rejects.toMatchObject({ code: "FORBIDDEN" });
     // The auditor reads the directory and the health page, and changes nothing.
     expect((await callerFor(t.reader).sourceRegistry.list()).some(s => s.sourceKey === t.sourceKey)).toBe(true);

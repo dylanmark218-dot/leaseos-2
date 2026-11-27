@@ -12,6 +12,7 @@ import {
   LOAD_UNLOAD_NARRATION,
   PROPOSE_TOOLS_NOT_POSSIBLE_YET,
   SECRETARY_TOOLS,
+  SOURCE_LICENCE_LOOKUP,
   StepBudgetExhausted,
   ToolNotAllowed,
   agentMayNotCall,
@@ -118,6 +119,13 @@ describe("the registry", () => {
 });
 
 describe("per-task allowlists", () => {
+  it("limits source lookup to a single read", () => {
+    expect(resolveTool(SOURCE_LICENCE_LOOKUP, "read.sourceUsage").procedure).toBe("sourceRegistry.usage");
+    expect(() => resolveTool(SOURCE_LICENCE_LOOKUP, "human.requestAction")).toThrow(ToolNotAllowed);
+    expect(() => resolveTool(BILL_SCAN, "read.sourceUsage")).toThrow(ToolNotAllowed);
+    expect(() => spendStep(SOURCE_LICENCE_LOOKUP, 1)).toThrow(StepBudgetExhausted);
+  });
+
   it("lets the narration task draft an unload stop", () => {
     const tool = resolveTool(LOAD_UNLOAD_NARRATION, "propose.unloadStop");
     expect(tool.procedure).toBe("assistant.draft");
@@ -149,7 +157,7 @@ describe("per-task allowlists", () => {
 
   it("every allowlisted key names a tool that exists", () => {
     const keys = new Set(SECRETARY_TOOLS.map(t => t.key));
-    for (const list of [LOAD_UNLOAD_NARRATION, BILL_SCAN]) {
+    for (const list of [LOAD_UNLOAD_NARRATION, BILL_SCAN, SOURCE_LICENCE_LOOKUP]) {
       for (const key of list.toolKeys) {
         expect(keys, `${list.taskKey} lists ${key}`).toContain(key);
       }

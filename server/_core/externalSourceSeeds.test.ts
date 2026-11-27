@@ -31,25 +31,12 @@ import { seedExternalDataSources, listExternalDataSources } from "../db";
 const byKey = (k: string) =>
   ALL_DATA_SOURCES.find(s => s.sourceKey === k)!;
 
-describe("the count is eight, not nine", () => {
-  it("has twenty-nine sources, eight verified and twenty-one not", () => {
-    // The research summary said "nine of eleven are clean" while separately
-    // flagging three as unresolved. Eleven minus three is eight. Seeding nine
-    // would have marked a blocked source usable.
-    //
-    // v22.17 added six spectrum and coverage sources. Not one of them is
-    // licence-cleared: the ISED appendices are published openly, but
-    // redistributing a channel bank to field tablets as operational data is a
-    // separate permission nobody has confirmed. They seed unverified, which
-    // means inspection only, and the eight stays eight.
-    //
-    // 2026-09-24 added eight federal and provincial candidates — Ontario 511,
-    // Transport Canada recalls, the recalls-and-alerts feed, two StatCan
-    // services, two open-data catalogues and Québec's truck network. Research
-    // named their licences; nobody has reviewed one, so the eight stays eight.
-    expect(ALL_DATA_SOURCES).toHaveLength(29);
-    expect(VERIFIED_DATA_SOURCES).toHaveLength(8);
-    expect(UNVERIFIED_DATA_SOURCES).toHaveLength(21);
+describe("the seeded source registry", () => {
+  it("contains thirty-seven distinct sources, ten verified and twenty-seven unverified", () => {
+    expect(new Set(ALL_DATA_SOURCES.map(s => s.sourceKey)).size).toBe(37);
+    expect(ALL_DATA_SOURCES).toHaveLength(37);
+    expect(VERIFIED_DATA_SOURCES).toHaveLength(10);
+    expect(UNVERIFIED_DATA_SOURCES).toHaveLength(27);
   });
 
   it("names exactly the ones that could not be verified", () => {
@@ -60,6 +47,7 @@ describe("the count is eight, not nine", () => {
       "aer_st37",
       "bc_data_catalogue",
       "bc_resource_road_maps",
+      "bcer_gis",
       "crtc_coverage",
       "goc_open_data_api",
       "hc_recalls_safety_alerts",
@@ -67,14 +55,19 @@ describe("the count is eight, not nine", () => {
       "ised_bc_rr",
       "ised_cb_grs",
       "ised_sms",
+      "mb511",
       "mb_petroleum",
-      "on511",
+      "nb511",
+      "nl511",
       "qc_reseau_camionnage",
+      "sk_highway_hotline",
       "sk_iris",
+      "sk_petroleum_gis",
       "statcan_boundaries",
       "statcan_rdaas",
       "statcan_wds",
       "tc_vehicle_recalls",
+      "yt511",
     ]);
   });
 
@@ -276,6 +269,7 @@ describe("attribution is collected, and gaps are named", () => {
       "aer_st37",
       "bc_data_catalogue",
       "bc_resource_road_maps",
+      "bcer_gis",
       "crtc_coverage",
       "goc_open_data_api",
       "hc_recalls_safety_alerts",
@@ -283,14 +277,19 @@ describe("attribution is collected, and gaps are named", () => {
       "ised_bc_rr",
       "ised_cb_grs",
       "ised_sms",
+      "mb511",
       "mb_petroleum",
-      "on511",
+      "nb511",
+      "nl511",
       "qc_reseau_camionnage",
+      "sk_highway_hotline",
       "sk_iris",
+      "sk_petroleum_gis",
       "statcan_boundaries",
       "statcan_rdaas",
       "statcan_wds",
       "tc_vehicle_recalls",
+      "yt511",
     ]);
   });
 });
@@ -390,7 +389,7 @@ describe("the four integration states are a label over the gate", () => {
   });
 
   it("does not let a forged status reach an approved state", () => {
-    const forged = { ...byKey("on511"), status: "verified" as const, verifiedAt: new Date() };
+    const forged = { ...byKey("tc_vehicle_recalls"), status: "verified" as const, verifiedAt: new Date() };
     expect(integrationState(forged).state).toBe("PERMISSION_REQUIRED");
   });
 
@@ -450,16 +449,22 @@ beforeAll(async () => {
   // the database persists between runs. Without this reset the second run of
   // the file reads the first run's mutations and fails for the wrong reason.
   await pool.execute("DELETE FROM externalDataSources");
+  // The approval registry (0233) hangs off those rows by id. Its endpoints carry a unique
+  // `endpointRef`, so a re-seed after the reset would collide with the orphans; they and their
+  // approvals go too. Its events are append-only (the database refuses a DELETE) and stay, as
+  // history of rows that no longer exist — nothing reads an event to authorise anything.
+  await pool.execute("DELETE FROM externalSourceEndpoints");
+  await pool.execute("DELETE FROM externalSourceApprovals");
 });
 
 d("seeding into the database", () => {
-  it("inserts all twenty-nine and is idempotent on a second run", async () => {
+  it("inserts all seeded sources and is idempotent on a second run", async () => {
     const first = await seedExternalDataSources();
-    expect(first.inserted.length + first.existing.length).toBe(29);
+    expect(first.inserted.length + first.existing.length).toBe(ALL_DATA_SOURCES.length);
 
     const second = await seedExternalDataSources();
     expect(second.inserted).toEqual([]);
-    expect(second.existing).toHaveLength(29);
+    expect(second.existing).toHaveLength(ALL_DATA_SOURCES.length);
   });
 
   it("persists status, source URL, rate limit and retrieval date", async () => {
