@@ -2,6 +2,7 @@ name: Issue 46 MariaDB verification
 on:
   push:
     branches: [verify/issue-46-mariadb]
+    paths-ignore: [".github/workflows/issue46-local-service.yml", ".github/workflows/issue46-verification.yml"]
 permissions:
   contents: read
 jobs:

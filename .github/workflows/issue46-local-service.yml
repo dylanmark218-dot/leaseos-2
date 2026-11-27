@@ -1,0 +1,58 @@
+name: Issue 46 local service recovery
+on:
+  push:
+    branches: [verify/issue-46-mariadb]
+    paths: [".github/workflows/issue46-local-service.yml", "scripts/local-db-gate.sh"]
+permissions:
+  contents: read
+jobs:
+  verify-service:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare a runner-owned MariaDB service
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mariadb-server mariadb-client
+          sudo service mariadb start
+          sudo mariadb -e "CREATE USER 'leaseos46'@'127.0.0.1' IDENTIFIED BY 'test46'; CREATE USER 'leaseos46'@'localhost' IDENTIFIED BY 'test46';"
+          version=$(sudo mariadb -NB -e 'SELECT VERSION()')
+          echo "$version"
+          [[ "$version" == 10.11.*MariaDB* ]]
+      - name: Recover a stopped service, then reuse its live PID
+        env:
+          DATABASE_URL: mysql://leaseos46:test46@127.0.0.1:3306/leaseos46_preflight
+        run: |
+          set -euo pipefail
+          sudo service mariadb stop
+          if systemctl is-active --quiet mariadb; then exit 1; fi
+          sudo env DATABASE_URL="$DATABASE_URL" bash scripts/local-db-gate.sh --check
+          pid=$(systemctl show --property=MainPID --value mariadb)
+          [[ "$pid" -gt 0 ]]
+          sudo env DATABASE_URL="$DATABASE_URL" bash scripts/local-db-gate.sh --check
+          [[ "$pid" == "$(systemctl show --property=MainPID --value mariadb)" ]]
+          echo "Recovered stopped service and retained PID $pid on healthy preflight"
+      - name: Preserve a failing gate and capture a live mid-run outage
+        env:
+          DATABASE_URL: mysql://leaseos46:test46@127.0.0.1:3306/leaseos46_preflight
+        run: |
+          set -euo pipefail
+          wrapper="$PWD/scripts/local-db-gate.sh"
+          work=$(mktemp -d)
+          mkdir -p "$work/scripts" "$work/logs"
+          cd "$work"
+          cat > scripts/ci-gate.sh <<'GATE'
+          set -eu
+          echo invoked >> calls
+          service mariadb stop
+          exit 23
+          GATE
+          rc=0
+          sudo env DATABASE_URL="$DATABASE_URL" LEASEOS_DB_LOG_DIR="$work/logs" bash "$wrapper" >run.log 2>&1 || rc=$?
+          cat run.log
+          [[ $rc == 23 && $(wc -l < calls) == 1 ]]
+          grep -Fq 'gate failed; database unreachable' run.log
+          if systemctl is-active --quiet mariadb; then exit 1; fi
+          sudo grep -Frq 'gate failed; database unreachable' logs
+          echo "Live outage recorded; one gate invocation; exit 23 preserved; service stayed stopped"
