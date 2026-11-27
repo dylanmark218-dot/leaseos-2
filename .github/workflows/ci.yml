@@ -130,3 +130,6 @@ jobs:
       # steps skipped gates 0, 5, 7b, 7c and 8.
       - name: CI gate
         run: bash scripts/ci-gate.sh
+
+      - name: Repeat the role and source-profile fixtures on the populated database
+        run: pnpm exec vitest run server/dispatchRoleUnassign.db.test.ts server/sourceProfile.db.test.ts

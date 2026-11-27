@@ -69,6 +69,26 @@ The gate drops and recreates that database and a `<name>_widgets` companion. Nev
 it at a database another run is using — two runs on one name corrupt each other and the
 result looks like a set of unrelated test failures.
 
+On a Linux development VM where the MariaDB service can stop after a reboot, use
+the local gate from the repository root. The test account needs the usual gate
+privileges. Starting a stopped service also requires local service-management
+permission. Run the build as your usual development user.
+
+```bash
+export DATABASE_URL="mysql://<user>@127.0.0.1:3306/leaseos46_$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
+unset WIDGET_DB_SOCKET
+bash scripts/ci-gate.sh --local --check
+bash scripts/ci-gate.sh --local
+```
+
+The first command after setup probes the server without touching the schema.
+The full local gate may start a confirmed stopped service once before testing.
+If the gate fails, it preserves the exit code and prints the path to private
+diagnostics, including whether SQL still answers. Set `LEASEOS_DB_LOG_DIR` to
+an existing private directory on persistent storage to compare boot IDs across
+VM restarts. The full gate recreates the selected schema and its scratch schemas.
+The ordinary CI command above also supports remote and container-managed databases.
+
 ## Gates are not negotiable
 
 The gate's pinned counts, authorization boundaries and type-error ceilings exist because
