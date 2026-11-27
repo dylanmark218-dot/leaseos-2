@@ -19,7 +19,8 @@ cd "$(dirname "$0")/.."
 list_tests() {
   local cmd="${LEASEOS_VITEST_LIST_CMD:-pnpm exec vitest list --filesOnly}"
   local list
-  list=$($cmd 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E '\.(test|spec)\.tsx?$' | sort || true)
+  # With test.projects, vitest prefixes each file with its project ("[client] client/…"); the path is what counts.
+  list=$($cmd 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g; s/^\[[^]]+\] //' | grep -E '\.(test|spec)\.tsx?$' | sort || true)
   if [ -z "$list" ]; then
     echo "current-state: the runner listed no test files (\`$cmd\`); refusing to write a count of 0" >&2
     return 1

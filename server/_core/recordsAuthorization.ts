@@ -312,6 +312,8 @@ export type Permission =
   | "readiness.read"
   // v22.20 — the read-only assistant. Asking and loading differ.
   | "assistant.ask" | "assistant.curate"
+  // AIL-1B — company intelligence. Proposing what the company means, deciding it, and reading it differ.
+  | "company_knowledge.read" | "company_knowledge.propose" | "company_knowledge.review"
   // v22.20 — the board. Creating a channel is not the same as posting in one.
   | "board.read" | "board.post" | "board.manage"
   // 0205 — publishing company-wide or emergency is not posting; reading a private conversation as
@@ -398,6 +400,10 @@ export type Permission =
   // billing lifecycle. Managing a link, releasing a document and moving a ticket's billing state
   // each change what a customer may see or owe, and each fails closed without its audit row.
   | "client_services.read" | "client_services.link.manage" | "client_services.document.release" | "client_services.ticket.manage"
+  // Integration Checkpoint 2 (0250) — the client → site → tank/source profile. Reading and recording what the client,
+  // a machine or staff said is office work; verifying a fact makes it what dispatch and the driver are told, so it is a
+  // second person's act (never the recorder's), held by the roles that already verify locations and facilities, and sensitive.
+  | "source_profile.read" | "source_profile.write" | "source_profile.verify"
   // 0212 — Driver Portfolio. The `_own` three are universal and self-scoped in the router: they read
   // the operator linked to ctx.user.id and take no operator id. Reading another driver's portfolio is
   // safety/HR/management's; managing requirements is safety's and management's. Verification reuses
@@ -411,6 +417,11 @@ export type Permission =
   // unit may move, and verifying a meter reading makes it count; all three are sensitive. Which hold
   // TYPES a role may place or release is decided in `_core/fleetPortfolio.ts`, below the permission.
   | "fleet.hold.place" | "fleet.hold.release" | "fleet.meter.record" | "fleet.meter.verify"
+  // 0242 — asset core. Identity, lifecycle and components are three recorded acts, each sensitive; a
+  // lifecycle change returns a unit to service or takes it out, so an agent never performs it.
+  // `fleet.read_own` is universal and self-scoped in the router: the driver's own assigned units, from
+  // the slot model, with no unit id taken from the driver.
+  | "fleet.asset.manage" | "fleet.lifecycle.set" | "fleet.component.manage" | "fleet.read_own"
   // 0221 — fleet maintenance, checkpoint 2. Triage decides a defect's severity (lowering a critical frees
   // a safety hold); return to service is the second person's verification that lifts a defect's hold.
   | "maintenance.defect.triage" | "maintenance.defect.send_to_shop" | "maintenance.task.write"
@@ -462,6 +473,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "facility.directory.report",
     "facility.directory.read",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "board.read",
     "board.post",
     "readiness.read",
@@ -542,6 +555,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
   ],
   dispatcher: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -570,6 +586,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "facility.directory.read",
     "academy.direct_supervision.manage",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "agent.use",
     "agent.act",
     "agent.read",
@@ -687,6 +705,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.read",
     "document.intake",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "board.read",
     "board.post",
     "readiness.read",
@@ -761,6 +781,7 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.task.write",
     "maintenance.return_to_service.record",
     "fleet.meter.verify",
+    "fleet.component.manage",
   ],
   shop_lead: [
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
@@ -772,6 +793,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "facility.directory.read",
     "academy.evaluate",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "agent.read",
     "board.read",
     "board.post",
@@ -868,8 +891,15 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.task.write",
     "maintenance.return_to_service.record",
     "fleet.meter.verify",
+    "fleet.asset.manage",
+    "fleet.lifecycle.set",
+    "fleet.component.manage",
   ],
   safety: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
+    "source_profile.verify",
     "portfolio.read",
     "portfolio.requirement.manage",
     // 0233 — safety runs the facility directory's regulator imports: it proposes and configures a source,
@@ -916,7 +946,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "academy.requirement.manage",
     "academy.direct_supervision.manage",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "assistant.curate",
+    "company_knowledge.review",
     "agent.read",
     "agent.approve",
     "board.read",
@@ -1030,6 +1063,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "maintenance.defect.triage",
   ],
   office: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -1073,6 +1109,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "commercial.billing.context",
     "commercial.write",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "agent.use",
     "agent.act",
     "agent.read",
@@ -1239,10 +1277,15 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "spatial.structure.record",
     // 0200 — Fleet & Equipment Portfolio foundation.
     "fleet.meter.record",
+    "fleet.asset.manage",
     // 0221 — opening a work order from a defect.
     "maintenance.defect.send_to_shop",
   ],
   management: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
+    "source_profile.write",
+    "source_profile.verify",
     "client_services.read",
     "client_services.link.manage",
     "client_services.document.release",
@@ -1323,7 +1366,10 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "academy.requirement.manage",
     "academy.direct_supervision.manage",
     "assistant.ask",
+    "company_knowledge.read",
+    "company_knowledge.propose",
     "assistant.curate",
+    "company_knowledge.review",
     "agent.use",
     "agent.act",
     "agent.read",
@@ -1587,6 +1633,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     // 0221 — return to service (a safety hold is management's or safety's to lift).
     "maintenance.return_to_service.record",
     "fleet.meter.verify",
+    "fleet.asset.manage",
+    "fleet.lifecycle.set",
+    "fleet.component.manage",
   ],
   hr: [
     "portfolio.read",
@@ -1674,6 +1723,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "closeout.terms.approve",
   ],
   auditor: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
     "client_services.read",
     // 0233 — the source registry, read-only: what is approved, by whom, and how it is answering.
     "source.directory.read", "source.health.review",
@@ -1899,6 +1950,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   controller: [
+    // Integration Checkpoint 2 — source profiles
+    "source_profile.read",
     // Analytics Checkpoint B — organization metrics; each metric also needs its source read.
     "analytics.read",
     "client_services.read",
@@ -2202,6 +2255,8 @@ export const UNIVERSAL_PERMISSIONS: readonly Permission[] = [
   "analytics.read_own",
   // 0220 — an ELD batch is admitted only for a device enrolled to `ctx.user.id`; the store re-checks it.
   "eld.event.record_own",
+  // 0242 — the driver's own assigned units, resolved from the slot model; the request names no unit.
+  "fleet.read_own",
 ] as const;
 
 export function isUniversalPermission(p: Permission): boolean {
@@ -2345,6 +2400,7 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "board.moderate",
   // What is loaded decides what every later answer can cite.
   "assistant.curate",
+  "company_knowledge.review",
   // Approving an agent action is authorising a machine to affect the company.
   "agent.approve",
   // Signing a mechanic release is an accountability act attributed to a person.
@@ -2526,12 +2582,17 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "client_services.link.manage",
   "client_services.document.release",
   "client_services.ticket.manage",
+  // Integration Checkpoint 2 — verifying a source-profile fact makes it what dispatch and the driver are told.
+  "source_profile.verify",
   // 0199 — a cancelled work order can leave a defect unrepaired. It may not happen unrecorded.
   "maintenance.workorder.cancel",
   // 0200 — a hold placed or released decides whether a unit may move; a verified meter reading counts.
   "fleet.hold.place",
   "fleet.hold.release",
   "fleet.meter.verify",
+  "fleet.asset.manage",
+  "fleet.lifecycle.set",
+  "fleet.component.manage",
   // 0221 — triage can lower a critical defect, which frees a safety hold; return to service puts a unit back on the road.
   "maintenance.defect.triage",
   "maintenance.return_to_service.record",
@@ -3756,6 +3817,12 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "assistant.addProbeFromAsk": "assistant.curate",
   "assistant.passageList": "assistant.curate",
   "assistant.measureRetrieval": "assistant.ask",
+  // AIL-1B — company intelligence.
+  "companyKnowledge.propose": "company_knowledge.propose",
+  "companyKnowledge.review": "company_knowledge.review",
+  "companyKnowledge.retire": "company_knowledge.review",
+  "companyKnowledge.list": "company_knowledge.read",
+  "companyKnowledge.lookup": "company_knowledge.read",
   "board.createChannel": "board.manage",
   "board.direct": "board.post",
   // Membership of a channel is changed by `board.manage`, or by a moderator or manager OF THAT
@@ -4093,6 +4160,13 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "clientServices.auditTrail": "client_services.read",
   "clientServices.auditVerify": "client_services.read",
 
+  /* ---- Integration Checkpoint 2 (0250): client → site → tank/source profile ---- */
+  "sourceProfile.list": "source_profile.read",
+  "sourceProfile.get": "source_profile.read",
+  "sourceProfile.create": "source_profile.write",
+  "sourceProfile.factRecord": "source_profile.write",
+  "sourceProfile.factReview": "source_profile.verify",
+
   /* ---- 0212: Driver Portfolio API ---- */
   "driverPortfolio.myWallet": "portfolio.read_own",
   "driverPortfolio.myCredentialHistory": "portfolio.read_own",
@@ -4126,6 +4200,17 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "fleet.meterRecord": "fleet.meter.record",
   "fleet.meterDecide": "fleet.meter.verify",
   "fleet.history": "fleet.read",
+  /* ---- 0242: Fleet & Equipment Portfolio asset core ---- */
+  "fleet.list": "fleet.read",
+  "fleet.get": "fleet.read",
+  "fleet.unitReadiness": "fleet.read",
+  "fleet.components": "fleet.read",
+  "fleet.assetCreate": "fleet.asset.manage",
+  "fleet.assetUpdate": "fleet.asset.manage",
+  "fleet.lifecycleSet": "fleet.lifecycle.set",
+  "fleet.componentAttach": "fleet.component.manage",
+  "fleet.componentDetach": "fleet.component.manage",
+  "fleet.myAssignedUnits": "fleet.read_own",
 
   /* ---- 0221: fleet maintenance, checkpoint 2 — defect to return to service ---- */
   "maintenance.defectReport": "maintenance.write_defect",

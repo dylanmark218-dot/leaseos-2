@@ -100,7 +100,7 @@ export function validateCatalogueEntry(e: CatalogueEntry): CatalogueVerdict {
 /* ------------------------------------------------------------------ */
 
 const AER_LICENCE_NOTE =
-  "AER publication terms for commercial reuse are unconfirmed — DATA_SOURCES.md already holds AER ST37/ST102 as unverified for the same reason. Assess the AER copyright and terms of use before any fetch.";
+  "Assessed 2026-10-08 (sourceGate, LIC-<id>-2026-10-08): AER terms require prior written permission for commercial reproduction, so linking and metadata only, fingerprinted for change detection, no text kept. Permission requested via docs/P6_DATA_PERMISSION_REQUESTS.md.";
 
 /**
  * Checkpoint 1's seed set: six authoritative Alberta and federal sources.
@@ -129,7 +129,7 @@ export const SEED_CATALOGUE: readonly CatalogueEntry[] = [
     crawlPolicy: DEFAULT_CRAWL_POLICY,
     termsUrl: null,
     accessControlled: false,
-    licenceNotes: "Start from the Reproduction of Federal Law Order and the Justice Laws terms. The site also publishes XML; prefer it for section-level extraction once assessed. Federal HOS governs provincial operations only for federally regulated (extra-provincial) carriers — see provenance.jurisdictionFit.",
+    licenceNotes: "Assessed 2026-10-08 (sourceGate.CA_SOR_2005_313): authorized under the Reproduction of Federal Law Order, SI/97-5, for everything but model training; quotes must carry the unofficial-version notice. The site also publishes XML; prefer it for section-level extraction. Federal HOS governs provincial operations only for federally regulated (extra-provincial) carriers — see provenance.jurisdictionFit.",
     urlCheckedOn: "2026-09-25",
   },
   {
@@ -146,7 +146,7 @@ export const SEED_CATALOGUE: readonly CatalogueEntry[] = [
     crawlPolicy: DEFAULT_CRAWL_POLICY,
     termsUrl: null,
     accessControlled: false,
-    licenceNotes: "Government of Alberta copyright. The 511 assessment (LIC-AB-511-2026-09-13) found Alberta requires written permission for commercial reproduction of some carrier material; that finding does not transfer, but it is the first question to ask here.",
+    licenceNotes: "Assessed 2026-10-08 (sourceGate): alberta.ca terms require prior written permission for commercial reproduction, so linking and metadata only, fingerprinted for change detection, no text kept. Permission requested via docs/P6_DATA_PERMISSION_REQUESTS.md. (Distinct from the 511 assessment, LIC-AB-511-2026-09-13; that finding does not transfer, but it is the first question to ask here.)",
     urlCheckedOn: "2026-09-25",
   },
   {
