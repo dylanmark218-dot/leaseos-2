@@ -42,10 +42,10 @@ export type FindingDomain =
   | "enforcement" | "driver_licence" | "driver_qualification" | "medical" | "hos" | "availability"
   | "vehicle_inspection" | "vehicle_registration" | "insurance" | "defect" | "maintenance" | "trailer"
   | "telematics" | "calibration" | "device" | "load_classification" | "dangerous_goods" | "documents"
-  | "permit" | "destination" | "route" | "communications" | "capability" | "unclassified";
+  | "permit" | "destination" | "route" | "communications" | "capability" | "commercial" | "unclassified";
 
 /** Bumped whenever CLASSIFICATION changes meaning. Part of the rule-set hash, so a change stales every check. */
-export const CLASSIFICATION_VERSION = "c1a.2";
+export const CLASSIFICATION_VERSION = "c1a.5";   // 0242 asset core: + fleet.lifecycle.out/storage, fleet.class.mismatch, fleet.component.critical, on main's c1a.4.   // c1a.3 was taken twice — this branch's fleet hold rules (0200) and main's v23.26 commercial rules; the union of both is c1a.4
 
 /**
  * A readiness finding. It IS a `DispatchBlocker` — every existing consumer (the checklist, the
@@ -113,6 +113,11 @@ export const CLASSIFICATION: readonly Rule[] = [
   r("driver.academy.conditions", /^academy_binding_conditions_unknown$/, "driver_qualification", "carrier_safety_policy", ...UNKNOWN_BLOCKS),
   r("driver.academy.review", /^academy_review_/, "driver_qualification", "carrier_safety_policy", ...WARN_ACK),
   r("driver.academy.unsatisfied", /^academy_/, "driver_qualification", "carrier_safety_policy", ...HARD),
+  /* Driver Portfolio requirement bindings (0210): company, client, site, job-type, equipment and job
+   * requirements. Only mandatory bindings produce these codes; informational ones produce none. */
+  r("driver.portfolio.unlinked", /^portfolio_operator_unlinked$/, "driver_qualification", "carrier_safety_policy", ...UNKNOWN_BLOCKS),
+  r("driver.portfolio.unknown", /^driver_(credential|licence_class|equipment)_.+_(unverified|no_expiry_recorded|class_unknown|unknown_requirement)$/, "driver_qualification", "carrier_safety_policy", ...UNKNOWN_BLOCKS),
+  r("driver.portfolio.unsatisfied", /^driver_(credential|licence_class|equipment)_/, "driver_qualification", "carrier_safety_policy", ...HARD),
 
   /* hours of service */
   r("hos.insufficient", /^hos_insufficient$/, "hos", "statute_regulation", ...HARD),
@@ -135,6 +140,24 @@ export const CLASSIFICATION: readonly Rule[] = [
   r("insurance.unverified", /^insurance_coverage_unverified$/, "insurance", "statute_regulation", ...UNKNOWN_BLOCKS),
   r("insurance.proof", /^insurance_proof_missing$/, "insurance", "statute_regulation", ...WARN_ACK),
   r("defect.critical", /^(critical_defect|mechanic_release_missing)$/, "defect", "carrier_safety_policy", ...HARD),
+  /*
+   * 0200 — Fleet & Equipment Portfolio holds (unitHolds). A safety hold is out of service: nobody
+   * overrides it. A blocking hold of any other type is releasable only under an approved override
+   * policy. A warning hold is acknowledged. In every case the hold itself is released by a second person.
+   */
+  r("fleet.hold.warning", /^(unit|trailer)_hold_[a-z_]+_warning$/, "maintenance", "company_policy", ...WARN_ACK),
+  r("fleet.hold.out_of_service", /^(unit|trailer)_hold_safety$/, "maintenance", "carrier_safety_policy", ...HARD),
+  r("fleet.hold.block", /^(unit|trailer)_hold_(maintenance|inspection|compliance|damage|administrative)$/, "maintenance", "carrier_safety_policy", "UNSATISFIED", "BLOCK", "APPROVED_POLICY_ONLY"),
+  /*
+   * 0242 — Fleet & Equipment Portfolio asset core. Out of the fleet (retired, sold, transferred) is
+   * nobody's to override; seasonal storage is releasable only under an approved policy; a unit bound
+   * where its class does not belong, and a mounted component's critical defect or safety hold, are the
+   * truck's own safety state.
+   */
+  r("fleet.lifecycle.out", /^(unit|trailer)_(retired|sold|transferred)$/, "maintenance", "company_policy", ...HARD),
+  r("fleet.lifecycle.storage", /^(unit|trailer)_in_storage$/, "maintenance", "company_policy", "UNSATISFIED", "BLOCK", "APPROVED_POLICY_ONLY"),
+  r("fleet.class.mismatch", /^(unit|trailer)_class_mismatch$/, "trailer", "carrier_safety_policy", ...HARD),
+  r("fleet.component.critical", /^component_(critical_defect|hold_safety):\d+$/, "defect", "carrier_safety_policy", ...HARD),
   r("maintenance.overdue", /^(trailer_)?maintenance_overdue$/, "maintenance", "carrier_safety_policy", ...WARN_ACK),
   r("trailer.incompatible", /^trailer_incompatible$/, "trailer", "carrier_safety_policy", ...HARD),
   r("trailer.compatibility.unknown", /^trailer_compatibility_unknown$/, "trailer", "carrier_safety_policy", ...UNKNOWN_BLOCKS),
@@ -161,6 +184,10 @@ export const CLASSIFICATION: readonly Rule[] = [
   r("route.unknown", /^(route_not_evaluated|route_approval_missing|route_data_unverified)$/, "route", "statute_regulation", ...UNKNOWN_BLOCKS),
   r("route.approval_not_current", /^route_approval_(stale|revoked|superseded)$/, "route", "statute_regulation", ...UNKNOWN_BLOCKS),
   r("route.review", /^route_review$/, "route", "statute_regulation", ...WARN_ACK),
+  // T2 (P5) — one finding per evaluated check, naming the constraint (routeLegality.routeCheckBlockers).
+  r("route.check_failed", /^route_check_failed_[a-z_]+$/, "route", "statute_regulation", ...HARD),
+  r("route.check_unknown", /^route_check_unknown_[a-z_]+$/, "route", "statute_regulation", ...UNKNOWN_BLOCKS),
+  r("route.check_review", /^route_check_review_[a-z_]+$/, "route", "statute_regulation", ...WARN_ACK),
 
   /* communications — the company's own policy, except radio licensing, which is law */
   r("comms.radio_unlicensed", /^radio_not_authorized$/, "communications", "statute_regulation", ...HARD),
@@ -173,6 +200,14 @@ export const CLASSIFICATION: readonly Rule[] = [
   r("comms.plan_unknown", /^(communication_plan_unknown|communication_plan_unmeasured_segments|communication_geometry_missing)$/, "communications", "company_policy", "UNKNOWN", "WARN", "WARNING_ONLY"),
   r("comms.policy_breach", /^(communication_gap_exceeds_policy|lone_worker_no_satellite)$/, "communications", "company_policy", "UNSATISFIED", "BLOCK", "APPROVED_POLICY_ONLY"),
   r("comms.satellite_present", /^lone_worker_satellite_present$/, "communications", "company_policy", ...WARN_ACK),
+
+  /* v23.31 — the job's commercial basis. Company policy under a client contract; never a safety stop. */
+  r("commercial.account_hold", /^commercial_account_(on_hold|inactive)$/, "commercial", "company_policy", "UNSATISFIED", "BLOCK", "APPROVED_POLICY_ONLY"),
+  r("commercial.contract", /^commercial_contract_not_usable$/, "commercial", "client_contract", "UNSATISFIED", "BLOCK", "APPROVED_POLICY_ONLY"),
+  // Blocking when required and absent; the producer downgrades it to review under a recorded waiver or an emergency posting, and monotonicity keeps it there.
+  r("commercial.reference", /^commercial_reference_missing$/, "commercial", "client_contract", "UNSATISFIED", "WARN", "WARNING_ONLY"),
+  r("commercial.rate_sheet", /^commercial_rate_sheet_unresolved$/, "commercial", "client_contract", "UNKNOWN", "WARN", "WARNING_ONLY"),
+  r("commercial.snapshot", /^commercial_(snapshot|context)_missing$/, "commercial", "company_policy", "UNKNOWN", "WARN", "WARNING_ONLY"),
 
   /* a required capability that was never asked */
   r("capability.unevaluated", /^capability_not_evaluated_/, "capability", "carrier_safety_policy", ...UNKNOWN_BLOCKS),

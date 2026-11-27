@@ -103,7 +103,7 @@ export type TenantSettings = {
   /** 0187 — settings that could not be read. Reported as a system failure, never silently defaulted away. */
   malformed: string[];
 };
-export async function tenantSettings(db: Db, tenantId: string): Promise<TenantSettings> {
+export async function tenantSettings(db: Pick<Db, "select">, tenantId: string): Promise<TenantSettings> {
   const row = (await db.select().from(credentialCompanySettings).where(eq(credentialCompanySettings.tenantId, tenantId)).limit(1))[0];
   if (!row) return { thresholds: null, perCode: {}, escalation: null, malformed: [] };
   const malformed: string[] = [];

@@ -159,7 +159,7 @@ describe("system failures are not compliance conclusions", () => {
     expect(describeFailure(f)).toMatch(/SYSTEM FAILURE .* says nothing about whether the credential is valid/);
   });
   it("a sweep failure becomes a visible Exception Centre item that names no credential state", () => {
-    const empty = Object.fromEntries(Object.keys(EXCEPTION_SOURCE_TENANCY).filter(k => k !== "facilityDirectory").map(k => [k, []]));
+    const empty = Object.fromEntries(Object.keys(EXCEPTION_SOURCE_TENANCY).filter(k => k !== "facilityDirectory" && k !== "integrationHub").map(k => [k, []]));
     const ex = deriveExceptions({ ...empty, now: NOW, trainingSweepFailures: [{ tenantId: "ORG-A", runRef: "RUN-1", failureKind: "NOTIFICATION_WRITE_FAILED", subjectRef: null, detail: "db down", at: NOW }] } as never);
     const item = ex.find(e => e.key.startsWith("sweep-failure:RUN-1"))!;
     expect(item).toBeDefined();
@@ -171,7 +171,8 @@ describe("system failures are not compliance conclusions", () => {
 describe("Exception Centre source tenancy audit", () => {
   it("classifies every ExceptionSources key", () => {
     const src = readFileSync(new URL("./exceptionCentre.ts", import.meta.url), "utf8");
-    const body = src.slice(src.indexOf("export type ExceptionSources = {"), src.indexOf("};", src.indexOf("export type ExceptionSources = {")));
+    const start = src.indexOf("export type ExceptionSources = {");
+    const body = src.slice(start, src.indexOf("\n};", start));
     const keys = Array.from(body.matchAll(/^\s{2}(\w+)\??:/gm)).map(m => m[1]!).filter(k => k !== "now");
     expect(keys.length).toBeGreaterThan(10);
     expect(Object.keys(EXCEPTION_SOURCE_TENANCY).sort()).toEqual(Array.from(new Set(keys)).sort());

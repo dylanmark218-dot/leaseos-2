@@ -37,13 +37,14 @@ describe("the tenant surface is known", () => {
     const scoped = tablesWithTenant();
     // The organization is carried only where something consults it. This count
     // moving is a new scoped concept and has to be changed on purpose — which
-    // is what happened when leaveRequests arrived and this test failed first.
-    // 0172: +2 — credentialCompanySettings (a company's renewal thresholds) and externalTrainingHandoffs
-    // (a company's training requests); both read and written only through resolveActingScope.
-    expect(scoped).toHaveLength(21);
+    // is what happened when leaveRequests arrived and this test failed first,
+    // and again when AIL-1A (0252) gave assistantProposals an owner, and when AIL-1B (0253) added
+    // organizationKnowledgeEntries, which is born with one.
+    // Training adds credentialCompanySettings and externalTrainingHandoffs.
+    expect(scoped).toHaveLength(23);
     expect(scoped.map(t => t.table).sort()).toEqual([
-      "agentRuns", "assistantQueries", "billingAuthorityBands", "credentialCompanySettings", "crews", "domainEventOutbox", "enforcementEvents",
-      "externalTrainingHandoffs", "knowledgePassages", "leaveRequests", "messageChannels", "oosReleasePolicies", "operationalTasks", "outOfServiceOrders",
+      "agentRuns", "assistantProposals", "assistantQueries", "billingAuthorityBands", "credentialCompanySettings", "crews", "domainEventOutbox", "enforcementEvents",
+      "externalTrainingHandoffs", "knowledgePassages", "leaveRequests", "messageChannels", "oosReleasePolicies", "operationalTasks", "organizationKnowledgeEntries", "outOfServiceOrders",
       "retrievalMeasurements", "retrievalProbes", "shiftPosts", "workerQualifications", "workflowInstances", "workflowNotifications",
       "workflowRules",
     ]);
@@ -56,10 +57,12 @@ describe("the tenant surface is known", () => {
     // column would be a second place for the answer to disagree.
     expect(scoped.map(t => t.table)).not.toContain("shiftInterests");
     expect(scoped.filter(t => t.notNull).map(t => t.table).sort()).toEqual([
-      "credentialCompanySettings", "domainEventOutbox", "externalTrainingHandoffs", "operationalTasks", "workflowInstances", "workflowNotifications",
+      "credentialCompanySettings", "domainEventOutbox", "externalTrainingHandoffs", "operationalTasks", "organizationKnowledgeEntries", "workflowInstances", "workflowNotifications",
     ]);
+    // assistantProposals is nullable only together with `legacy_unresolved` (0252's CHECK): a legacy
+    // row whose owner was never proved, which strict equality leaves visible to nobody.
     expect(scoped.filter(t => !t.notNull).map(t => t.table).sort()).toEqual([
-      "agentRuns", "assistantQueries", "billingAuthorityBands", "crews", "enforcementEvents",
+      "agentRuns", "assistantProposals", "assistantQueries", "billingAuthorityBands", "crews", "enforcementEvents",
       "knowledgePassages", "leaveRequests",
       "messageChannels", "oosReleasePolicies", "outOfServiceOrders", "retrievalMeasurements", "retrievalProbes", "shiftPosts",
       "workerQualifications",
@@ -270,7 +273,10 @@ describe("the workflow runtime exists and is started through one production owne
 
   it("is started by the production entry point through the single-owner lifecycle", () => {
     const production = readFileSync("server/_core/productionWorker.ts", "utf8");
-    const entry = readFileSync("server/_core/index.ts", "utf8");
+    // P0-C: the production entry point composes `startServer` (server/_core/startup.ts), which
+    // is where the embedded worker is started; the entry file itself only chooses the frontend.
+    const entry = readFileSync("server/_core/startup.ts", "utf8");
+    expect(readFileSync("server/_core/index.ts", "utf8")).toContain("startServer(");
     const standalone = readFileSync("server/_core/worker.ts", "utf8");
 
     expect(production).toContain("startProductionWorker");

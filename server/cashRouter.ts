@@ -8,13 +8,16 @@ import { z } from "zod";
 import { nextTrackingNumber } from "./_core/trackingNumbers";
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
-import { roleProcedure, router } from "./_core/trpc";
+import { moneyScoped, roleProcedure, router } from "./_core/trpc";
+import { ownsEntity, type FinanceScope } from "./_core/entityScope";
+import { bankAccountInScope, bankStatementInScope, customerCreditInScope, invoiceInScope, requireEvidence, requireOwnedEntity, writeOffInScope } from "./financeScope";
 import { getDb } from "./db";
 import { bankAccounts, bankStatementLines, bankStatements, collectionEvents, customerAccounts, customerCredits, customerPayments, fuelStatementLines, fuelStatements, invoices, paymentAllocations, vendorBills, writeOffRequests } from "../drizzle/schema";
 import { sql } from "drizzle-orm";
 import { reconcileBank, reconciliationStatement, type BankLine, type Movement } from "./_core/bankReconciliation";
 import { aging, allocatePayment, invoiceBalanceCents, writeOffDecision, type ArCredit, type ArInvoice } from "./_core/accountsReceivable";
 import { assertPeriodOpen } from "./periodCloseService";
+import { bindNumber, ledgerSubjectRef, mintScopedNumber, prepareSeries } from "./billingNumbers";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -43,18 +46,19 @@ async function movementsFor(financialEntityId: number, from: Date, to: Date): Pr
 }
 
 export const bankRouter = router({
-  accountRegister: roleProcedure("bank.accountRegister")
+  accountRegister: moneyScoped(roleProcedure("bank.accountRegister"))
     .input(z.object({ financialEntityId: z.number().int().positive(), name: z.string().min(1).max(120), institution: z.string().max(120).nullable().optional(), lastFour: z.string().regex(/^\d{4}$/).nullable().optional(), currency: z.string().length(3).default("CAD") }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      requireOwnedEntity(ctx.money, input.financialEntityId, `Financial entity ${input.financialEntityId}`);
       const accountRef = ref("BANK");
       await db.insert(bankAccounts).values({ accountRef, financialEntityId: input.financialEntityId, name: input.name, institution: input.institution ?? null, lastFour: input.lastFour ?? null, currency: input.currency });
       return { accountRef };
     }),
 
   /** Import once by content; match every line; leave findings as findings. Never creates a movement from a line. */
-  statementImport: roleProcedure("bank.statementImport")
+  statementImport: moneyScoped(roleProcedure("bank.statementImport"))
     .input(z.object({
       accountRef: z.string().min(1).max(64), periodStart: z.coerce.date(), periodEnd: z.coerce.date(), openingBalanceCents: z.number().int(), closingBalanceCents: z.number().int(),
       lines: z.array(z.object({ postedAt: z.coerce.date(), description: z.string().max(300).nullable().optional(), reference: z.string().max(120).nullable().optional(), amountCents: z.number().int() })).min(1).max(5000),
@@ -63,8 +67,8 @@ export const bankRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const acct = (await db.select().from(bankAccounts).where(eq(bankAccounts.accountRef, input.accountRef)).limit(1))[0];
-      if (!acct) throw new TRPCError({ code: "NOT_FOUND", message: "Bank account not found" });
+      const acct = await bankAccountInScope(db, ctx.money, input.accountRef);
+      await requireEvidence(ctx.money, input.evidenceRecordId);
       const sum = input.lines.reduce((a, l) => a + l.amountCents, 0);
       if (input.openingBalanceCents + sum !== input.closingBalanceCents) throw new TRPCError({ code: "BAD_REQUEST", message: `Lines sum to ${sum}; opening ${input.openingBalanceCents} plus lines is not closing ${input.closingBalanceCents} — the statement is incomplete` });
       const contentHash = sha(JSON.stringify({ a: acct.id, s: input.periodStart, e: input.periodEnd, o: input.openingBalanceCents, c: input.closingBalanceCents, l: input.lines.map(l => [l.postedAt, l.amountCents, l.reference ?? null]) }));
@@ -86,14 +90,12 @@ export const bankRouter = router({
       return { statementRef, alreadyImported: false as const, counts: rec.counts, findings: rec.results.filter(r => r.outcome !== "matched").map(r => ({ lineNo: r.lineNo, outcome: r.outcome, reason: r.reason })), outstandingWithdrawals: rec.outstandingWithdrawals.map(m => m.ref), depositsInTransit: rec.depositsInTransit.map(m => m.ref), reconciliation: stmt };
     }),
 
-  reconciliation: roleProcedure("bank.reconciliation")
+  reconciliation: moneyScoped(roleProcedure("bank.reconciliation"))
     .input(z.object({ statementRef: z.string().min(1).max(64) }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const st = (await db.select().from(bankStatements).where(eq(bankStatements.statementRef, input.statementRef)).limit(1))[0];
-      if (!st) throw new TRPCError({ code: "NOT_FOUND", message: "Statement not found" });
-      const acct = (await db.select().from(bankAccounts).where(eq(bankAccounts.id, st.bankAccountId)).limit(1))[0]!;
+      const { st, acct } = await bankStatementInScope(db, ctx.money, input.statementRef);
       const rows = await db.select().from(bankStatementLines).where(eq(bankStatementLines.bankStatementId, st.id));
       const lines: BankLine[] = rows.map(r => ({ lineNo: r.lineNo, postedAt: r.postedAt, amountCents: r.amountCents, description: r.description, reference: r.reference }));
       const movements = await movementsFor(acct.financialEntityId, st.periodStart, st.periodEnd);
@@ -102,11 +104,11 @@ export const bankRouter = router({
     }),
 });
 
-async function invoiceByNumber(n: string): Promise<ArInvoice & { financialEntityId: number | null }> {
+/** An invoice in the caller's books, or "Invoice not found" — including one assigned to no book. */
+async function invoiceByNumber(fs: FinanceScope, n: string): Promise<ArInvoice & { financialEntityId: number | null }> {
   const db = await getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-  const i = (await db.select().from(invoices).where(eq(invoices.invoiceNumber, n)).limit(1))[0];
-  if (!i) throw new TRPCError({ code: "NOT_FOUND", message: "Invoice not found" });
+  const i = await invoiceInScope(db, fs, n);
   return { id: i.id, invoiceNumber: i.invoiceNumber, customer: i.customer, totalCents: i.totalCents, dueAt: i.dueAt, issuedAt: i.issuedAt ?? i.createdAt, status: i.status, disputed: i.status === "disputed" || i.disputedAt != null, financialEntityId: i.financialEntityId, customerAccountId: i.customerAccountId };
 }
 
@@ -121,11 +123,13 @@ async function resolveCustomerAccount(financialEntityId: number, name: string): 
 }
 
 export const arRouter = router({
-  paymentRecord: roleProcedure("ar.paymentRecord")
+  paymentRecord: moneyScoped(roleProcedure("ar.paymentRecord"))
     .input(z.object({ financialEntityId: z.number().int().positive(), customer: z.string().min(1).max(220), receivedAt: z.coerce.date(), amountCents: z.number().int().positive(), method: z.enum(["eft", "cheque", "card", "cash", "other"]), reference: z.string().max(120).nullable().optional(), evidenceRecordId: z.number().int().positive().nullable().optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      requireOwnedEntity(ctx.money, input.financialEntityId, `Financial entity ${input.financialEntityId}`);
+      await requireEvidence(ctx.money, input.evidenceRecordId);
       await assertPeriodOpen(input.financialEntityId, input.receivedAt, "Customer payment");
       const customerAccountId = await resolveCustomerAccount(input.financialEntityId, input.customer);
       const paymentRef = ref("PAY");
@@ -139,17 +143,18 @@ export const arRouter = router({
    * the payment and invoice rows locked, balances recomputed under the lock.
    * Two simultaneous allocations of the same remaining balance: one succeeds.
    */
-  paymentAllocate: roleProcedure("ar.paymentAllocate")
+  paymentAllocate: moneyScoped(roleProcedure("ar.paymentAllocate"))
     .input(z.object({ paymentRef: z.string().min(1).max(64), invoiceNumber: z.string().min(1).max(64), amountCents: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       return db.transaction(async tx => {
         const p = (await tx.select().from(customerPayments).where(eq(customerPayments.paymentRef, input.paymentRef)).for("update").limit(1))[0];
-        if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "Payment not found" });
+        if (!p || !ownsEntity(ctx.money, p.financialEntityId)) throw new TRPCError({ code: "NOT_FOUND", message: "Payment not found" });
         if (p.status === "reversed") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Payment was reversed" });
-        const i = (await tx.select().from(invoices).where(eq(invoices.invoiceNumber, input.invoiceNumber)).for("update").limit(1))[0];
-        if (!i) throw new TRPCError({ code: "NOT_FOUND", message: "Invoice not found" });
+        // v23.32 — numbers are per organization (0247): the invoice is looked up among the caller's books only.
+        const i = ctx.money.entityIds.length ? (await tx.select().from(invoices).where(and(eq(invoices.invoiceNumber, input.invoiceNumber), inArray(invoices.financialEntityId, ctx.money.entityIds))).for("update").limit(1))[0] : undefined;
+        if (!i || !ownsEntity(ctx.money, i.financialEntityId)) throw new TRPCError({ code: "NOT_FOUND", message: "Invoice not found" });
         // An invoice that predates customer accounts takes the payment's account on first application — same entity, same name — and keeps it.
         let invoiceAccountId = i.customerAccountId;
         if (invoiceAccountId == null && i.financialEntityId === p.financialEntityId && i.customer === p.customer) invoiceAccountId = p.customerAccountId;
@@ -168,60 +173,81 @@ export const arRouter = router({
       });
     }),
 
-  creditRequest: roleProcedure("ar.creditRequest")
+  creditRequest: moneyScoped(roleProcedure("ar.creditRequest"))
     .input(z.object({ financialEntityId: z.number().int().positive().optional(), customer: z.string().min(1).max(220).optional(), invoiceNumber: z.string().max(64).nullable().optional(), amountCents: z.number().int().positive(), reason: z.string().min(10).max(400), evidenceRecordId: z.number().int().positive().nullable().optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       // v21.9.1 — a credit against an invoice takes its entity and customer FROM the invoice; the caller does not say whose it is.
-      const inv = input.invoiceNumber ? await invoiceByNumber(input.invoiceNumber) : null;
+      const inv = input.invoiceNumber ? await invoiceByNumber(ctx.money, input.invoiceNumber) : null;
+      await requireEvidence(ctx.money, input.evidenceRecordId);
       let financialEntityId: number, customer: string, customerAccountId: number | null;
       if (inv) {
         if (inv.financialEntityId == null) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Invoice ${inv.invoiceNumber} carries no financial entity — assign it before crediting` });
         financialEntityId = inv.financialEntityId; customer = inv.customer; customerAccountId = inv.customerAccountId ?? (await resolveCustomerAccount(financialEntityId, customer));
       } else {
         if (!input.financialEntityId || !input.customer) throw new TRPCError({ code: "BAD_REQUEST", message: "A credit not tied to an invoice needs the entity and the customer" });
-        financialEntityId = input.financialEntityId; customer = input.customer; customerAccountId = await resolveCustomerAccount(financialEntityId, customer);
+        financialEntityId = requireOwnedEntity(ctx.money, input.financialEntityId, `Financial entity ${input.financialEntityId}`); customer = input.customer; customerAccountId = await resolveCustomerAccount(financialEntityId, customer);
       }
-      const creditRef = (await nextTrackingNumber(db, { sequenceType: "CR" })).trackingNumber;
-      await db.insert(customerCredits).values({ creditRef, financialEntityId, customer, customerAccountId, invoiceId: inv?.id ?? null, amountCents: input.amountCents, reason: input.reason, requestedByUserId: ctx.user.id, evidenceRecordId: input.evidenceRecordId ?? null });
+      // v23.32 — the organization's CR series on the Document Control ledger, in the same transaction as the credit.
+      await prepareSeries(db, ctx.money.tenantId, "CR");
+      const creditRef = await db.transaction(async tx => {
+        const n = await mintScopedNumber(tx, ctx.money, "CR", { recordType: "customer_credit", actorUserId: ctx.user.id });
+        const ins = await tx.insert(customerCredits).values({ creditRef: n.number, numberScope: n.numberScope, numberAllocationRef: n.allocationRef, financialEntityId, customer, customerAccountId, invoiceId: inv?.id ?? null, amountCents: input.amountCents, reason: input.reason, requestedByUserId: ctx.user.id, evidenceRecordId: input.evidenceRecordId ?? null });
+        await bindNumber(tx, n.allocationRef, Number(ins[0]?.insertId ?? 0));
+        return n.number;
+      });
       return { creditRef, status: "requested" as const, financialEntityId, customer };
     }),
 
-  creditDecide: roleProcedure("ar.creditDecide")
+  creditDecide: moneyScoped(roleProcedure("ar.creditDecide"))
     .input(z.object({ creditRef: z.string().min(1).max(64), decision: z.enum(["approved", "refused"]) }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const c = (await db.select().from(customerCredits).where(eq(customerCredits.creditRef, input.creditRef)).limit(1))[0];
-      if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "Credit not found" });
+      const c = await customerCreditInScope(db, ctx.money, input.creditRef);
       if (c.status !== "requested") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Credit is ${c.status}` });
       if (c.requestedByUserId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "The requester may not decide their own credit" });
-      // P7.4 — the approval ladder (0133) decides who, and how many people, this amount needs.
-      const ledger = await ledgerDecide(db, { actorUserId: ctx.user.id, category: "credit", subjectType: "customer_credit", subjectRef: c.creditRef, amountCents: c.amountCents, preparedByUserId: c.requestedByUserId, decision: input.decision });
+      // v23.32 — decided under the invoice's lock and re-checked against what is outstanding NOW: two approvals racing to over-credit — one is refused.
+      // F2 (moratorium-safe) — and the approval ladder (P7.4, 0133) signs in the SAME transaction: the signature and the
+      // credit's decision commit together, or neither does. A satisfied ledger over an undecided credit could not be retried.
+      const ledger = await db.transaction(async tx => {
+        const inv = c.invoiceId != null ? (await tx.select().from(invoices).where(eq(invoices.id, c.invoiceId)).for("update").limit(1))[0] : undefined;
+        const cur = (await tx.select().from(customerCredits).where(eq(customerCredits.id, c.id)).for("update").limit(1))[0]!;
+        if (cur.status !== "requested") throw new TRPCError({ code: "CONFLICT", message: `Credit was decided meanwhile (${cur.status})` });
+        const decided = await ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "credit", subjectType: "customer_credit", subjectRef: ledgerSubjectRef(c.creditRef, c.numberScope), amountCents: c.amountCents, preparedByUserId: c.requestedByUserId, decision: input.decision });
+        // Blocked or awaiting: what the ledger recorded (a first-contact row, a first signature) commits; the credit stays requested.
+        if (decided.outcome === "blocked" || decided.outcome === "awaiting") return decided;
+        if (inv && input.decision === "approved") {
+          const [allocs, creds] = await Promise.all([tx.select().from(paymentAllocations).where(eq(paymentAllocations.invoiceId, inv.id)), tx.select().from(customerCredits).where(eq(customerCredits.invoiceId, inv.id))]);
+          const balance = invoiceBalanceCents({ id: inv.id, invoiceNumber: inv.invoiceNumber, customer: inv.customer, totalCents: inv.totalCents, dueAt: inv.dueAt, issuedAt: inv.issuedAt ?? inv.createdAt, status: inv.status, disputed: false }, allocs.map(a => ({ invoiceId: a.invoiceId, amountCents: a.amountCents })), creds.map(x => ({ invoiceId: x.invoiceId, customer: x.customer, amountCents: x.amountCents, status: x.status })) as ArCredit[]);
+          if (cur.amountCents > balance) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The credit of ${cur.amountCents} cents exceeds the ${balance} cents outstanding on ${inv.invoiceNumber}` });
+        }
+        await tx.update(customerCredits).set({ status: input.decision, approvedByUserId: ctx.user.id, approvedAt: new Date() }).where(eq(customerCredits.id, c.id));
+        return decided;
+      });
       if (ledger.outcome === "blocked") throw new TRPCError({ code: ledger.reason.startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason });
       if (ledger.outcome === "awaiting") return { creditRef: c.creditRef, status: "requested" as const, ledger };
-      await db.update(customerCredits).set({ status: input.decision, approvedByUserId: ctx.user.id, approvedAt: new Date() }).where(eq(customerCredits.id, c.id));
       return { creditRef: c.creditRef, status: input.decision, ledger };
     }),
 
-  collectionEvent: roleProcedure("ar.collectionEvent")
+  collectionEvent: moneyScoped(roleProcedure("ar.collectionEvent"))
     .input(z.object({ invoiceNumber: z.string().min(1).max(64), eventType: z.enum(["reminder_sent", "statement_sent", "call", "promise_to_pay", "dispute_noted", "escalated"]), note: z.string().max(600).optional(), promisedAmountCents: z.number().int().positive().optional(), promisedAt: z.coerce.date().optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const inv = await invoiceByNumber(input.invoiceNumber);
+      const inv = await invoiceByNumber(ctx.money, input.invoiceNumber);
       if (input.eventType === "promise_to_pay" && (input.promisedAmountCents == null || !input.promisedAt)) throw new TRPCError({ code: "BAD_REQUEST", message: "A promise to pay needs an amount and a date" });
       await db.insert(collectionEvents).values({ invoiceId: inv.id, eventType: input.eventType, note: input.note ?? null, promisedAmountCents: input.promisedAmountCents ?? null, promisedAt: input.promisedAt ?? null, byUserId: ctx.user.id, at: new Date() });
       return { invoiceNumber: inv.invoiceNumber, eventType: input.eventType };
     }),
 
-  writeOffRequest: roleProcedure("ar.writeOffRequest")
+  writeOffRequest: moneyScoped(roleProcedure("ar.writeOffRequest"))
     .input(z.object({ invoiceNumber: z.string().min(1).max(64), amountCents: z.number().int().positive(), reason: z.string().min(10).max(400) }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const inv = await invoiceByNumber(input.invoiceNumber);
+      const inv = await invoiceByNumber(ctx.money, input.invoiceNumber);
       const requestRef = (await nextTrackingNumber(db, { sequenceType: "WO" })).trackingNumber;
       await db.insert(writeOffRequests).values({ requestRef, invoiceId: inv.id, amountCents: input.amountCents, reason: input.reason, requestedByUserId: ctx.user.id, requestedAt: new Date() });
       await db.insert(collectionEvents).values({ invoiceId: inv.id, eventType: "write_off_requested", note: input.reason, byUserId: ctx.user.id, at: new Date() });
@@ -229,13 +255,12 @@ export const arRouter = router({
     }),
 
   /** Approval becomes a credit on the invoice, by the controller, never by the requester. */
-  writeOffDecide: roleProcedure("ar.writeOffDecide")
+  writeOffDecide: moneyScoped(roleProcedure("ar.writeOffDecide"))
     .input(z.object({ requestRef: z.string().min(1).max(64), decision: z.enum(["approved", "refused"]), reason: z.string().min(5).max(400) }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-      const w = (await db.select().from(writeOffRequests).where(eq(writeOffRequests.requestRef, input.requestRef)).limit(1))[0];
-      if (!w) throw new TRPCError({ code: "NOT_FOUND", message: "Write-off request not found" });
+      const w = await writeOffInScope(db, ctx.money, input.requestRef);
       if (w.status !== "requested") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Request is ${w.status}` });
       const invRow = (await db.select().from(invoices).where(eq(invoices.id, w.invoiceId)).limit(1))[0]!;
       // v21.9.1 — a legacy invoice with no entity is refused, not credited to an invented entity 0.
@@ -244,29 +269,42 @@ export const arRouter = router({
       const balance = invoiceBalanceCents({ id: invRow.id, invoiceNumber: invRow.invoiceNumber, customer: invRow.customer, totalCents: invRow.totalCents, dueAt: invRow.dueAt, issuedAt: invRow.issuedAt ?? invRow.createdAt, status: invRow.status, disputed: false }, allocs.map(a => ({ invoiceId: a.invoiceId, amountCents: a.amountCents })), creds.map(c => ({ invoiceId: c.invoiceId, customer: c.customer, amountCents: c.amountCents, status: c.status })) as ArCredit[]);
       const d = writeOffDecision({ requestedByUserId: w.requestedByUserId, deciderUserId: ctx.user.id, amountCents: w.amountCents, invoiceBalanceCents: balance });
       if (!d.permitted) throw new TRPCError({ code: input.decision === "approved" && d.refusals[0]?.includes("own") ? "FORBIDDEN" : "PRECONDITION_FAILED", message: d.refusals.join("; ") });
+      if (input.decision === "approved") await prepareSeries(db, ctx.money.tenantId, "CR");
       // P7.4 — the approval ladder (0133): tier by amount, second person above the top tier.
-      const ledger = await ledgerDecide(db, { actorUserId: ctx.user.id, category: "write_off", subjectType: "write_off_request", subjectRef: w.requestRef, amountCents: w.amountCents, preparedByUserId: w.requestedByUserId, decision: input.decision, note: input.reason });
+      // F2 (moratorium-safe) — the ladder's signature, the request's decision, its credit and the invoice's
+      // status commit as one transaction, under the request's lock; before, each was its own statement, and a
+      // failure after the signature left a satisfied ledger over an undecided request that no retry could reach.
+      const out = await db.transaction(async tx => {
+        const cur = (await tx.select().from(writeOffRequests).where(eq(writeOffRequests.id, w.id)).for("update").limit(1))[0]!;
+        if (cur.status !== "requested") throw new TRPCError({ code: "CONFLICT", message: `Request was decided meanwhile (${cur.status})` });
+        const ledger = await ledgerDecide(tx as never, { actorUserId: ctx.user.id, category: "write_off", subjectType: "write_off_request", subjectRef: w.requestRef, amountCents: w.amountCents, preparedByUserId: w.requestedByUserId, decision: input.decision, note: input.reason });
+        if (ledger.outcome === "blocked") return { ledger, creditRef: null };
+        if (ledger.outcome === "awaiting") {
+          await tx.insert(collectionEvents).values({ invoiceId: w.invoiceId, eventType: "write_off_requested", note: `first approval recorded by user ${ctx.user.id}; ${ledger.awaiting}`, byUserId: ctx.user.id, at: new Date() });
+          return { ledger, creditRef: null };
+        }
+        await tx.update(writeOffRequests).set({ status: input.decision, decidedByUserId: ctx.user.id, decidedAt: new Date(), decisionReason: input.reason }).where(eq(writeOffRequests.id, w.id));
+        await tx.insert(collectionEvents).values({ invoiceId: w.invoiceId, eventType: "write_off_decided", note: `${input.decision}: ${input.reason}`, byUserId: ctx.user.id, at: new Date() });
+        if (input.decision !== "approved") return { ledger, creditRef: null };
+        const n = await mintScopedNumber(tx, ctx.money, "CR", { recordType: "customer_credit", actorUserId: ctx.user.id });
+        const ins = await tx.insert(customerCredits).values({ creditRef: n.number, numberScope: n.numberScope, numberAllocationRef: n.allocationRef, source: "write_off", financialEntityId: invRow.financialEntityId!, customer: invRow.customer, customerAccountId: invRow.customerAccountId, invoiceId: invRow.id, amountCents: w.amountCents, reason: `Write-off ${w.requestRef}: ${w.reason}`, requestedByUserId: w.requestedByUserId, approvedByUserId: ctx.user.id, approvedAt: new Date(), status: "approved" });
+        await bindNumber(tx, n.allocationRef, Number(ins[0]?.insertId ?? 0));
+        if (balance - w.amountCents === 0) await tx.update(invoices).set({ status: "paid" }).where(eq(invoices.id, invRow.id));
+        return { ledger, creditRef: n.number };
+      });
+      const { ledger } = out;
       if (ledger.outcome === "blocked") throw new TRPCError({ code: ledger.reason.startsWith("REVIEW") ? "PRECONDITION_FAILED" : "FORBIDDEN", message: ledger.reason });
-      if (ledger.outcome === "awaiting") {
-        await db.insert(collectionEvents).values({ invoiceId: w.invoiceId, eventType: "write_off_requested", note: `first approval recorded by user ${ctx.user.id}; ${ledger.awaiting}`, byUserId: ctx.user.id, at: new Date() });
-        return { requestRef: w.requestRef, status: "requested" as const, ledger };
-      }
-      await db.update(writeOffRequests).set({ status: input.decision, decidedByUserId: ctx.user.id, decidedAt: new Date(), decisionReason: input.reason }).where(eq(writeOffRequests.id, w.id));
-      await db.insert(collectionEvents).values({ invoiceId: w.invoiceId, eventType: "write_off_decided", note: `${input.decision}: ${input.reason}`, byUserId: ctx.user.id, at: new Date() });
-      if (input.decision === "approved") {
-        const creditRef = (await nextTrackingNumber(db, { sequenceType: "CR" })).trackingNumber;
-        await db.insert(customerCredits).values({ creditRef, financialEntityId: invRow.financialEntityId, customer: invRow.customer, customerAccountId: invRow.customerAccountId, invoiceId: invRow.id, amountCents: w.amountCents, reason: `Write-off ${w.requestRef}: ${w.reason}`, requestedByUserId: w.requestedByUserId, approvedByUserId: ctx.user.id, approvedAt: new Date(), status: "approved" });
-        if (balance - w.amountCents === 0) await db.update(invoices).set({ status: "paid" }).where(eq(invoices.id, invRow.id));
-        return { requestRef: w.requestRef, status: "approved" as const, creditRef, invoiceBalanceAfterCents: balance - w.amountCents };
-      }
+      if (ledger.outcome === "awaiting") return { requestRef: w.requestRef, status: "requested" as const, ledger };
+      if (input.decision === "approved") return { requestRef: w.requestRef, status: "approved" as const, creditRef: out.creditRef!, invoiceBalanceAfterCents: balance - w.amountCents };
       return { requestRef: w.requestRef, status: "refused" as const };
     }),
 
-  aging: roleProcedure("ar.aging")
+  aging: moneyScoped(roleProcedure("ar.aging"))
     .input(z.object({ financialEntityId: z.number().int().positive(), asOf: z.coerce.date().optional() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      requireOwnedEntity(ctx.money, input.financialEntityId, `Financial entity ${input.financialEntityId}`);
       const inv = await db.select().from(invoices).where(eq(invoices.financialEntityId, input.financialEntityId));
       const ids = inv.map(i => i.id);
       const [allocs, creds, pays] = await Promise.all([

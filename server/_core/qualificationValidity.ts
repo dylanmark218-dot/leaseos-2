@@ -78,66 +78,82 @@ export function qualificationValidity(holdings: readonly QualificationHolding[],
 }
 
 /**
- * The stricter reading the operational paths want.
+ * The qualification read adapter and the wallet use `heldFromValidity` for the
+ * operational verdict on Academy and legacy records.
  *
  * A ticket the work requires counts only while it is in force *and* has an
- * establishable end. `validityOf` reports a verified holding with no expiry as
- * in force with no expiry, which is the right answer for a document library and
- * the wrong one for "may this person haul dangerous goods today" — currency
- * that cannot be established is not currency.
+ * establishable end — currency that cannot be established is not currency.
+ * `validityOf` now says the same thing itself (`incomplete`, unless the type is
+ * named in `EXPIRY_OPTIONAL_TYPES`); the `expiresAt == null` check below stays so
+ * that a type ever added to that list still cannot clear a ticket this path needs
+ * a date for.
  */
 export type NotHeldCode = "unknown" | "unverified" | "expired" | "rejected";
 
-export function countsAsHeld(
-  holdings: readonly QualificationHolding[], code: string, at: Date,
-): { held: boolean; reason: string; code: NotHeldCode | null } {
-  const v = qualificationValidity(holdings, code, at);
+type QualificationVerdict = { held: boolean; reason: string; code: NotHeldCode | null };
+
+/**
+ * The operational reading of any qualification verdict (C1b-3: shared by the legacy holdings below and
+ * the Academy-first read adapter, so both sources are held to one rule). `unverifiedWord` names which
+ * not-yet-checked state it is.
+ */
+export function heldFromValidity(v: Validity, code: string, unverifiedWord = "unverified"): QualificationVerdict {
   if (v.state === "none") return { held: false, code: "unknown", reason: `No ${code} on record — unknown is not satisfied` };
   if (v.state === "rejected") return { held: false, code: "rejected", reason: `${code} was reviewed and rejected` };
   if (v.state === "unverified") {
-    // Naming which non-verified state it is: "extracted" and "uploaded" are
-    // both short of an assertion, and a reader chasing it needs to know which.
-    const actual = holdings.filter(h => h.code === code).sort((x, y) => byRecordedThenSuperseded(y, x))[0];
-    const word = actual?.verificationState === "extracted" ? "extracted" : "unverified";
-    return { held: false, code: "unverified", reason: `${code} is on file but ${word}; nobody has checked it against the certificate` };
+    return { held: false, code: "unverified", reason: `${code} is on file but ${unverifiedWord}; nobody has checked it against the certificate` };
   }
-  if (v.expiresAt == null) return { held: false, code: "unknown", reason: `${code} is verified with no expiry recorded — currency cannot be established` };
+  // Checked, but its effective date has not come: not held yet. The code stays "unverified", which
+  // is what this case reported before the engine named it separately.
+  if (v.state === "not_yet_effective") return { held: false, code: "unverified", reason: `${code} ${v.reason.replace(/^Version \d+ /, "")}` };
+  if (v.state === "incomplete" || v.expiresAt == null) return { held: false, code: "unknown", reason: `${code} is verified with no expiry recorded — currency cannot be established` };
   if (v.state === "expired") return { held: false, code: "expired", reason: `${code} expired ${Math.abs(v.daysRemaining ?? 0)} day(s) before this` };
   return { held: true, code: null, reason: v.reason };
 }
 
-/** Which of a required set a person is missing, with the reason for each. */
-export function missingFrom(
-  holdings: readonly QualificationHolding[],
-  required: readonly string[],
-  at: Date,
-): { code: string; reason: string; why: NotHeldCode }[] {
-  return required
-    .map(qualification => ({ qualification, ...countsAsHeld(holdings, qualification, at) }))
-    .filter(r => !r.held)
-    .map(r => ({ code: r.qualification, reason: r.reason, why: r.code! }));
-}
+/* ------------------------------------------------------------------ */
+/* The Academy adapter (C1b-3 / D-05)                                   */
+/* ------------------------------------------------------------------ */
 
-/* ------------------------------------------------------------------ */
-/* 0172 — the same rule, told what kind of credential it is reading.  */
-/* ------------------------------------------------------------------ */
+/** The Academy grant fields the verdict reads. Structural, so this module stays free of the schema. */
+export type AcademyGrantRow = {
+  id: number; qualificationRef: string; qualificationCode: string;
+  status: "current" | "expired" | "pending" | "rejected" | "revoked";
+  validFrom: Date | null; expiresAt: Date | null; verifiedByUserId: number | null; verifiedAt: Date | null; createdAt: Date;
+};
+
+const ACADEMY_STATE: Readonly<Record<AcademyGrantRow["status"], DocumentVersion["state"]>> = {
+  current: "verified", expired: "verified", pending: "uploaded", rejected: "rejected", revoked: "rejected",
+};
 
 /**
- * `countsAsHeld` refuses a verified holding with no expiry, and for a ticket
- * that has one that is right. Two credentials the wallet now carries are not
- * that shape, and each has a different reason:
- *
- *  - an endorsement with no renewal by rule (Alberta's Q) never has an expiry
- *    to record, so "no expiry recorded" is not missing currency — its currency
- *    is the licence it sits on, and it is held only while that licence is;
- *  - a provincially restricted Class 1 is in force, but not for work that
- *    leaves the province, so the restriction has to be read against the job.
- *
- * Neither is a second validity rule. Both call `countsAsHeld` and
- * `qualificationValidity` for the in-force question and add only the one fact
- * the plain rule cannot know. With no policy and no scope this returns exactly
- * what `countsAsHeld` returns.
+ * The Academy's verdict for one code, through the engine. Pure. Moved here from
+ * `server/qualificationReads.ts` on merging main, so the canonical modules stay the only callers of
+ * `validityOf`. The one thing it adds is stricter, never looser: an Academy status of `expired` is not
+ * overruled into "in force" by its dates.
  */
+export function academyVerdict<R extends AcademyGrantRow>(rows: readonly R[], at: Date): { validity: Validity; chosen: R | null } {
+  const ordered = [...rows].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id);
+  const versions: DocumentVersion[] = ordered.map((r, i) => ({
+    documentRef: r.qualificationRef, version: i + 1, type: r.qualificationCode as DocumentType, subjectRef: r.qualificationCode,
+    state: ACADEMY_STATE[r.status], effectiveFrom: r.validFrom, expiresAt: r.expiresAt,
+    verifiedByUserId: r.verifiedByUserId, verifiedAt: r.verifiedAt, supersededByVersion: null, uploadedAt: r.createdAt,
+  }));
+  let validity = validityOf(versions, at);
+  const chosen = validity.version ? ordered[validity.version - 1] ?? null : null;
+  // The Academy said expired. Its dates cannot overrule that into "in force".
+  if (chosen?.status === "expired" && (validity.state === "in_force" || validity.state === "expiring")) {
+    validity = { ...validity, state: "expired", reason: `The Academy records ${chosen.qualificationCode} as expired` };
+  }
+  return { validity, chosen };
+}
+
+export function countsAsHeld(holdings: readonly QualificationHolding[], code: string, at: Date) {
+  const validity = qualificationValidity(holdings, code, at);
+  const latest = holdings.filter(h => h.code === code).sort(byRecordedThenSuperseded).at(-1);
+  return heldFromValidity(validity, code, latest?.verificationState === "extracted" ? "extracted" : "unverified");
+}
+
 export type HoldingExpiryBasis = "actual_expiry_required" | "no_expiry_by_rule";
 export type HeldPolicy = {
   expiryBasis: HoldingExpiryBasis;
@@ -168,7 +184,7 @@ export function countsAsHeldUnder(
   let verdict: HeldVerdict = countsAsHeld(holdings, code, at);
   if (!verdict.held && policy?.expiryBasis === "no_expiry_by_rule") {
     const v = qualificationValidity(holdings, code, at);
-    if ((v.state === "in_force" || v.state === "expiring") && v.expiresAt == null) {
+    if ((v.state === "in_force" || v.state === "expiring" || v.state === "incomplete") && v.expiresAt == null) {
       const parents = policy.parentAnyOf ?? [];
       const parent = parents.map(p => ({ p, r: countsAsHeld(holdings, p, at) })).find(x => x.r.held);
       verdict = parent

@@ -264,6 +264,10 @@ function currentVerified(holdings: readonly WalletHolding[], code: string): Wall
     .sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime())[0] ?? null;
 }
 
+export function employerReviewDate(from: Date | null, months: number | null | undefined): Date | null {
+  return from && months ? addCalendarMonths(from, months) : null;
+}
+
 export function lifecycleFacts(args: {
   code: string;
   holdings: readonly WalletHolding[];
@@ -292,9 +296,7 @@ export function lifecycleFacts(args: {
     case "no_expiry_endorsement":
       return { ...common, basis: "no_expiry_by_rule", labels: [...common.labels, "No recurring renewal requirement by rule. Still held only while a valid licence carrying it is held."] };
     case "employer_review": {
-      const months = settings.employerReviewMonths ?? null;
-      const from = verified.issuedAt ?? verified.recordedAt;
-      const review = months ? addCalendarMonths(from, months) : null;
+      const review = employerReviewDate(verified.issuedAt ?? verified.recordedAt, settings.employerReviewMonths);
       return {
         ...common, basis: "employer_review", employerReviewAt: review,
         // A legal expiry that the holding genuinely carries is still reported, but never invented.

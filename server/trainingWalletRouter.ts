@@ -23,7 +23,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb, listActiveUserRoles, listRoleNamesAnyScope, userInScope } from "./db";
+import { getDb, listRoleGrantsInActingOrganization, listRoleNamesAnyScope, userInScope } from "./db";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { authorize } from "./_core/recordsAuthorization";
 import {
@@ -59,7 +59,8 @@ async function requirePerson(callerUserId: number, subjectId: number) {
   if (!(await userInScope(subjectId, scope))) throw new TRPCError({ code: "NOT_FOUND", message: `User ${subjectId} not found` });
 }
 async function holds(userId: number, permission: Parameters<typeof authorize>[0]["permission"]) {
-  return authorize({ userId, grants: await listActiveUserRoles(userId), permission }).allowed;
+  const { grants, organization } = await listRoleGrantsInActingOrganization(userId);
+  return authorize({ userId, grants, organization, permission }).allowed;
 }
 
 const boundaryZ = z.enum(["employer_issued", "company_competency", "regulator_issued", "external_provider", "study_only"]);

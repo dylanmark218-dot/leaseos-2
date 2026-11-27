@@ -16,7 +16,16 @@ let pool: mysql.Pool;
 let seq = 150_000_000 + Math.floor(Math.random() * 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 
-beforeAll(async () => { if (!DB_URL) return; pool = mysql.createPool({ uri: DB_URL, connectionLimit: 2 }); });
+beforeAll(async () => {
+  if (!DB_URL) return;
+  pool = mysql.createPool({ uri: DB_URL, connectionLimit: 2 });
+  // The candidates reach the database only through hos.profileSeed, so this suite loads them
+  // itself. It used to read rows another suite had seeded: in the size order the gate uses,
+  // hos.test.ts runs first and it passed; run alone on a clean database, or after a reshuffle,
+  // every figure came back missing (NaN for the 780-minute day). The seed is additive and
+  // idempotent — a profile already present is left exactly as it is.
+  await callerFor(await member("controller")).hos.profileSeed();
+});
 afterAll(async () => { await pool?.end(); });
 
 const callerFor = (userId: number) =>
@@ -32,7 +41,21 @@ async function member(role: string) {
   await pool.execute(
     "INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?,'global',1,NOW())",
     [userId, role]);
+  orgOf.set(userId, orgRef);
   return userId;
+}
+const orgOf = new Map<number, string>();
+/**
+ * P0-A1 — an operator the member's organization owns. `hos.status` resolves the operator through
+ * the tenant boundary now, so a bare user id is "Operator N not found"; the fixture has to make
+ * the record it claims to ask about.
+ */
+async function operatorOf(userId: number): Promise<number> {
+  const [r] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (name, userId) VALUES (?, ?)", [`Driver ${rnd()}`, userId]);
+  const orgRef = orgOf.get(userId);
+  if (!orgRef) throw new Error(`fixture: user ${userId} was not created by member()`);
+  await pool.execute("INSERT INTO coreRecordOwnership (orgRef, recordType, recordId, assignedByUserId) VALUES (?,'operator',?,1)", [orgRef, r.insertId]);
+  return r.insertId;
 }
 
 d("the figure is in the database", () => {
@@ -96,7 +119,7 @@ d("a candidate determines nothing", () => {
   it("answers unknown for a driver under the southern schedule", async () => {
     const userId = await member("driver");
     const status = await callerFor(userId).hos.status({
-      operatorId: userId, carrierAuthority: "federal", jurisdiction: "CA",
+      operatorId: await operatorOf(userId), carrierAuthority: "federal", jurisdiction: "CA",
       latitude: 53.5, at: new Date("2026-09-13T18:00:00Z"),
     }) as { determination: { verdict: string; determinations: { limitKey: string; result: string; limitMinutes: number | null }[] } };
 
@@ -132,7 +155,7 @@ d("one human action changes exactly one thing", () => {
     const driver = await member("driver");
     const at = new Date("2026-09-13T18:00:00Z");
     const profileKey = `CA_FED_S_SIM_${rnd()}`;
-    const jurisdiction = `Z${rnd().slice(0, 2)}`;
+    const jurisdiction = `Z${rnd()}`;   // Z + 7 characters fills the column (varchar 8): two-character suffixes collided across suites in one database
 
     // A copy of the seeded southern schedule, so the simulation does not
     // verify the real candidate — that promotion is the user's to make.
@@ -158,7 +181,7 @@ d("one human action changes exactly one thing", () => {
     } as never);
 
     const after = await callerFor(driver).hos.status({
-      operatorId: driver, carrierAuthority: "federal", jurisdiction, latitude: 53.5, at,
+      operatorId: await operatorOf(driver), carrierAuthority: "federal", jurisdiction, latitude: 53.5, at,
     }) as { determination: { verdict: string; determinations: { limitKey: string; result: string }[] } };
 
     const byKey = new Map(after.determination.determinations.map((x) => [x.limitKey, x.result]));

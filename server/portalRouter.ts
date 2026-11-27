@@ -11,29 +11,47 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, ne, or } from "drizzle-orm";
 import { externalProcedure, router, type ExternalContext } from "./_core/trpc";
 import { getDb } from "./db";
 import { CUSTOMER_ALERT_KINDS, changeOrders, clientAdjustments, customerAccounts, customerCredits, customerPurchaseOrders, disposalTickets, disputeCases, externalAccessLog, externalAlertPreferences, externalIdentities, facilities, fieldTicketDocuments, fieldTicketEvents, fieldTicketRevisions, fieldTickets, invoices, jobs, loads, paymentAllocations, portalSubmissions, quoteLines, quotes, rfis, roadHazardObservations, safetyEvents, trips, vendorBills, vendors, weatherObservations, workflowNotifications, invoiceLines } from "../drizzle/schema";
 import { intakeDisposalTicket, intakeVendorBill, type ExternalIdentity } from "./_core/portalIntake";
-import { ROTATION_GRACE_MS, TOKEN_TTL_MS, decryptSecret, encryptSecret, mfaKey, newToken, newTotpSecret, sha256, totpVerify } from "./_core/externalIdentityPolicy";
+import { ROTATION_GRACE_MS, TOKEN_TTL_MS, newToken, sha256, totpVerify } from "./_core/externalIdentityPolicy";
+import { legacyMfaKey, secretKeyProvider } from "./_core/secretKeys";
+import { enrollMfaSecret, mfaStorageOf, resolveMfaSeed } from "./mfaSecretService";
+import { ENV } from "./_core/env";
 import { decideAdjustment } from "./_core/clientAdjustments";
 import { noticeFor, operationalState, projectReadiness } from "./_core/customerProjections";
 import { DEFAULT_ON } from "./_core/customerAlerts";
-import { queueCustomerAlert } from "./customerAlertService";
+import { customerAlertOwner, queueCustomerAlert } from "./customerAlertService";
 import { fromCents } from "./_core/money";
 import { changeOrderAuthority, quoteAcceptanceDecision, type Authority } from "./_core/commercialProjects";
 import { composeReadiness } from "./readinessComposer";
 import { closeoutState, type EventType } from "./_core/siteCloseout";
 import { storageRead } from "./storage";
 import { invoiceBalanceCents } from "./_core/accountsReceivable";
-import { decideLine, loadTicket, recordSignature, snapshotFor } from "./closeoutRouter";
+import { decideLine, loadTicket, recordSignature, snapshotFor, unsignedMessage } from "./closeoutRouter";
 import { whyTheseHours, type PostSiteAuthorization, type SiteSnapshot, type Supplement } from "./_core/siteCloseout";
-import { signatoryAuthorities } from "../drizzle/schema";
+import { customerDocumentReleases, dispatchPostings, fieldTicketSignatures, jobTrackingLinks, signatoryAuthorities } from "../drizzle/schema";
+import { sql } from "drizzle-orm";
+import { customerJobFor, customerLoadsFor, customerOpenTicketsFor, releasedDocumentsFor } from "./customerJobProjection";
+import { readReleasedDocument } from "./customerDocuments";
+import { recordCustomerAction, type CustomerActor } from "./customerActionService";
+import { appendCustomerAuditEvent } from "./_core/customerAudit";
+import { orgRefForTicket } from "./serviceTicketService";
+import { SINGLE_TENANT_ID } from "./_core/actingScope";
+import { customerStatus } from "./_core/customerJobView";
+import { fieldTicketSignatureVerdict } from "./_core/fieldTicketSignature";
+import { ATTEST_INPUT_KINDS, ATTEST_MARK_KINDS, CONSENT_VERSION_V1 } from "../shared/attest";
+import { AttestRefusal, declineSession, listRevisions, submitSession, viewRevision, type RefusalCode } from "./_core/attest/attestService";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const ext = (ctx: unknown) => (ctx as { external: ExternalContext }).external;
+const ATTEST_CODE: Record<RefusalCode, TRPCError["code"]> = { not_found: "NOT_FOUND", bad_request: "BAD_REQUEST", conflict: "CONFLICT", precondition: "PRECONDITION_FAILED", forbidden: "FORBIDDEN" };
+async function attestRefusing<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); } catch (err) { if (err instanceof AttestRefusal) throw new TRPCError({ code: ATTEST_CODE[err.code], message: err.message }); throw err; }
+}
 
 async function submit(external: ExternalContext, kind: "vendor_bill" | "disposal_ticket" | "invoice_dispute", payload: unknown) {
   const db = await getDb();
@@ -47,6 +65,15 @@ async function submit(external: ExternalContext, kind: "vendor_bill" | "disposal
   return { submissionRef, status: "submitted" as const, duplicate: false as const };
 }
 
+/**
+ * TEN-INBOX-1 — an external identity's alerts are read only inside the organization that owns its customer
+ * account (the account's book, `customerAlertOwner`). The `external:<identityRef>` role names the person; it does
+ * not, on its own, establish whose record the alert is. An identity with no resolvable owner sees no alerts.
+ */
+async function alertOwnerCondition(e: ExternalContext) {
+  const owner = e.kind === "customer" ? await customerAlertOwner(e.accountId) : null;
+  return owner ? eq(workflowNotifications.tenantId, owner) : sql`false`;
+}
 const identityOf = (e: ExternalContext): ExternalIdentity => ({ id: e.identityId, kind: e.kind, customerAccountId: e.kind === "customer" ? e.accountId : null, vendorId: e.kind === "vendor" ? e.accountId : null, facilityId: e.kind === "facility" ? e.accountId : null, status: "active" });
 
 
@@ -71,7 +98,184 @@ async function ownTicket(e: ExternalContext, ticketNumber: string) {
   return x;
 }
 
+/* ---- 0245: the authenticated client portal — the account's jobs, from the canonical records ---- */
+
+/** The jobs an account may see: those assigned to it, and those a field ticket bills to it. One rule, used everywhere here. */
+async function accountJobs(accountId: number) {
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+  const ticketJobIds = (await db.select({ jobId: fieldTickets.jobId }).from(fieldTickets).where(eq(fieldTickets.customerAccountId, accountId))).map(r => r.jobId);
+  const rows = await db.select().from(jobs).where(ticketJobIds.length ? or(eq(jobs.customerAccountId, accountId), inArray(jobs.id, ticketJobIds)) : eq(jobs.customerAccountId, accountId)).orderBy(desc(jobs.updatedAt)).limit(200);
+  return rows;
+}
+
+/** One job of the account, by its reference, or "no such job on this account". The binding decides. */
+async function accountJob(accountId: number, jobCode: string) {
+  const j = (await accountJobs(accountId)).find(x => x.jobCode === jobCode);
+  if (!j) throw new TRPCError({ code: "NOT_FOUND", message: "No such job on this account" });
+  return j;
+}
+
+/** What an identity sees of a unit's position: the account's setting, live while the job is not long complete. */
+async function accountVisibility(accountId: number, job: { status: string; updatedAt: Date }) {
+  const db = await getDb();
+  const acct = db ? (await db.select({ locationSharing: customerAccounts.locationSharing }).from(customerAccounts).where(eq(customerAccounts.id, accountId)).limit(1))[0] : undefined;
+  const live = job.status !== "complete" || Date.now() - job.updatedAt.getTime() < 7 * 86_400_000;
+  return { locationMode: acct?.locationSharing ?? ("none" as const), live, unit: true, operator: true };
+}
+
+const portalActor = (e: ExternalContext): CustomerActor => ({ kind: "portal_identity", externalIdentityId: e.identityId, displayName: e.displayName });
+
 export const portalRouter = router({
+  /** The dashboard: the account's jobs by bucket, tickets awaiting the customer, open tickets, outstanding invoices, recent documents. Counts only; each has its own view. */
+  clientDashboard: externalProcedure("portal.clientDashboard").query(async ({ ctx }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const js = await accountJobs(e.accountId);
+    const now = new Date();
+    const buckets = { active: 0, scheduled: 0, completed: 0 };
+    // The same evidence the job list uses for its bucket: the latest posting's planning state decides "scheduled".
+    const postings = js.length ? await db.select({ jobId: dispatchPostings.jobId, planningState: dispatchPostings.planningState, id: dispatchPostings.id }).from(dispatchPostings).where(inArray(dispatchPostings.jobId, js.map(j => j.id))).orderBy(desc(dispatchPostings.id)) : [];
+    for (const j of js) {
+      const st = customerStatus({ jobStatus: j.status, postingState: postings.find(p => p.jobId === j.id)?.planningState ?? null, events: [], siteSigned: false, safety: [], now });
+      if (st.status === "Completed" || st.status === "Cancelled") buckets.completed++; else if (st.status === "Scheduled") buckets.scheduled++; else buckets.active++;
+    }
+    const tickets = js.length ? await db.select({ billingState: fieldTickets.billingState }).from(fieldTickets).where(and(inArray(fieldTickets.jobId, js.map(j => j.id)), eq(fieldTickets.customerAccountId, e.accountId))) : [];
+    const inv = await db.select({ id: invoices.id, invoiceNumber: invoices.invoiceNumber, totalCents: invoices.totalCents, status: invoices.status, customer: invoices.customer }).from(invoices).where(and(eq(invoices.customerAccountId, e.accountId), inArray(invoices.status, ["sent", "viewed", "approved", "partially_paid", "disputed"])));
+    const allocs = inv.length ? await db.select({ invoiceId: paymentAllocations.invoiceId, amountCents: paymentAllocations.amountCents }).from(paymentAllocations).where(inArray(paymentAllocations.invoiceId, inv.map(i => i.id))) : [];
+    const outstandingCents = inv.reduce((a, i) => a + Math.max(0, i.totalCents - allocs.filter(x => x.invoiceId === i.id).reduce((b, x) => b + x.amountCents, 0)), 0);
+    const docs = js.length ? await db.select({ releaseRef: customerDocumentReleases.releaseRef, documentRef: customerDocumentReleases.documentRef, kind: customerDocumentReleases.kind, title: customerDocumentReleases.title, releasedAt: customerDocumentReleases.releasedAt, jobId: customerDocumentReleases.jobId }).from(customerDocumentReleases).where(and(inArray(customerDocumentReleases.jobId, js.map(j => j.id)), eq(customerDocumentReleases.status, "released"))).orderBy(desc(customerDocumentReleases.releasedAt)).limit(5) : [];
+    const jobCode = new Map(js.map(j => [j.id, j.jobCode]));
+    await logAccess(e, "view", "clientDashboard", "account", null, `${js.length} jobs`);
+    return {
+      asOf: now,
+      jobs: { ...buckets, total: js.length },
+      awaitingCustomerAction: tickets.filter(t => t.billingState === "AWAITING_CUSTOMER_REVIEW").length,
+      openTickets: tickets.filter(t => ["OPEN", "AWAITING_CUSTOMER_REVIEW", "DISPUTED", "CUSTOMER_ACCEPTED"].includes(t.billingState)).length,
+      invoices: { outstanding: inv.filter(i => i.status !== "paid").length, outstandingCents, disputed: inv.filter(i => i.status === "disputed").length },
+      recentDocuments: docs.map(d => ({ ...d, jobReference: jobCode.get(d.jobId) ?? null })),
+    };
+  }),
+
+  /** The account's jobs in a bucket, each as the customer projection's summary. */
+  clientJobs: externalProcedure("portal.clientJobs").input(z.object({ bucket: z.enum(["active", "scheduled", "completed", "all"]).default("all") })).query(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const js = await accountJobs(e.accountId);
+    const now = new Date();
+    const out = [];
+    for (const j of js.slice(0, 100)) {
+      const v = await customerJobFor(db, j.id, { ...(await accountVisibility(e.accountId, j)), locationMode: "none" }, now);
+      const bucket = v.status.label === "Completed" || v.status.label === "Cancelled" ? "completed" : v.status.label === "Scheduled" ? "scheduled" : "active";
+      if (input.bucket !== "all" && bucket !== input.bucket) continue;
+      out.push({ jobReference: v.jobReference, customerReference: v.customerReference, serviceType: v.serviceType, origin: v.origin, destination: v.destination, status: v.status, unit: v.unit, scheduledAt: v.scheduledAt, dispatchedAt: v.dispatchedAt, arrivedAt: v.arrivedAt, completedAt: v.completedAt, ticketNumbers: v.ticketNumbers, lastUpdatedAt: v.lastUpdatedAt, bucket });
+    }
+    await logAccess(e, "view", "clientJobs", input.bucket, null, `${out.length} jobs`);
+    return { asOf: now, jobs: out };
+  }),
+
+  /** One job as the customer sees it — the same projection the tracking link serves, under the account's location setting. */
+  clientJob: externalProcedure("portal.clientJob").input(z.object({ jobReference: z.string().min(1).max(32) })).query(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const j = await accountJob(e.accountId, input.jobReference);
+    const vis = await accountVisibility(e.accountId, j);
+    const view = await customerJobFor(db, j.id, vis);
+    await logAccess(e, "view", "clientJob", j.jobCode, null, null);
+    return { ...view, live: { available: vis.live, reason: vis.live ? "job in progress or recently complete" : "job complete more than 7 days ago", until: null } };
+  }),
+
+  clientJobLoads: externalProcedure("portal.clientJobLoads").input(z.object({ jobReference: z.string().min(1).max(32) })).query(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const j = await accountJob(e.accountId, input.jobReference);
+    await logAccess(e, "view", "clientJobLoads", j.jobCode, null, null);
+    return customerLoadsFor(db, j.id);
+  }),
+
+  /** The open service tickets across the account's jobs: customer-visible lines, the accrued estimate, finalized and invoiced figures. */
+  clientTickets: externalProcedure("portal.clientTickets").input(z.object({ jobReference: z.string().min(1).max(32).optional() }).optional()).query(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const js = input?.jobReference ? [await accountJob(e.accountId, input.jobReference)] : await accountJobs(e.accountId);
+    const out = [];
+    for (const j of js.slice(0, 100)) for (const t of await customerOpenTicketsFor(db, j.id)) out.push({ jobReference: j.jobCode, ...t });
+    // Only tickets that bill to this account: a job may carry another account's ticket.
+    const own = new Set((js.length ? await db.select({ ticketNumber: fieldTickets.ticketNumber }).from(fieldTickets).where(and(inArray(fieldTickets.jobId, js.map(j => j.id)), eq(fieldTickets.customerAccountId, e.accountId))) : []).map(r => r.ticketNumber));
+    const tickets = out.filter(t => own.has(t.ticketNumber));
+    await logAccess(e, "view", "clientTickets", input?.jobReference ?? "account", null, `${tickets.length} tickets`);
+    return { tickets, note: "Amounts marked as estimates are accrued so far and are not an invoice." };
+  }),
+
+  /** Acknowledge, approve (by hash) or comment on a ticket that bills to this account. */
+  clientTicketAct: externalProcedure("portal.clientTicketAct").input(z.object({ ticketNumber: z.string().min(1).max(64), kind: z.enum(["acknowledge", "approve", "comment"]), snapshotHash: z.string().length(64).nullable().optional(), representativeName: z.string().max(180).nullable().optional(), representativeTitle: z.string().max(120).nullable().optional(), customerPoNumber: z.string().max(80).nullable().optional(), comment: z.string().max(2000).nullable().optional() })).mutation(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const r = await recordCustomerAction({ db, ticketNumber: input.ticketNumber, scope: { customerAccountId: e.accountId }, kind: input.kind, actor: portalActor(e), representativeName: input.representativeName ?? e.displayName, representativeTitle: input.representativeTitle ?? null, customerPoNumber: input.customerPoNumber ?? null, comment: input.comment ?? null, snapshotHash: input.snapshotHash ?? null });
+    await logAccess(e, "decide", "fieldTicket", input.ticketNumber, r.snapshotHash, input.kind);
+    return r;
+  }),
+
+  clientTicketDispute: externalProcedure("portal.clientTicketDispute").input(z.object({ ticketNumber: z.string().min(1).max(64), snapshotHash: z.string().length(64).nullable().optional(), representativeName: z.string().max(180).nullable().optional(), comment: z.string().min(3).max(2000) })).mutation(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const r = await recordCustomerAction({ db, ticketNumber: input.ticketNumber, scope: { customerAccountId: e.accountId }, kind: "dispute", actor: portalActor(e), representativeName: input.representativeName ?? e.displayName, comment: input.comment, snapshotHash: input.snapshotHash ?? null });
+    await logAccess(e, "decide", "fieldTicket", input.ticketNumber, r.snapshotHash, "dispute");
+    return r;
+  }),
+
+  /** Documents released to the customer across the account's jobs — the records' own numbers, never copies. */
+  clientDocuments: externalProcedure("portal.clientDocuments").input(z.object({ jobReference: z.string().min(1).max(32).optional() }).optional()).query(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const js = input?.jobReference ? [await accountJob(e.accountId, input.jobReference)] : await accountJobs(e.accountId);
+    const out = [];
+    for (const j of js.slice(0, 100)) for (const d of await releasedDocumentsFor(db, j.id)) out.push({ jobReference: j.jobCode, ...d });
+    await logAccess(e, "view", "clientDocuments", input?.jobReference ?? "account", null, `${out.length} documents`);
+    return { documents: out };
+  }),
+
+  clientDocumentDownload: externalProcedure("portal.clientDocumentDownload").input(z.object({ releaseRef: z.string().min(1).max(64), purpose: z.string().max(200).optional() })).mutation(async ({ ctx, input }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const rel = (await db.select({ jobId: customerDocumentReleases.jobId }).from(customerDocumentReleases).where(eq(customerDocumentReleases.releaseRef, input.releaseRef)).limit(1))[0];
+    const j = rel ? (await accountJobs(e.accountId)).find(x => x.id === rel.jobId) : undefined;
+    if (!j) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+    const r = await readReleasedDocument(db, { jobId: j.id, releaseRef: input.releaseRef });
+    await db.transaction(async tx => { await appendCustomerAuditEvent(tx, { orgRef: j.orgRef ?? SINGLE_TENANT_ID, eventType: "customer_document_downloaded", subjectType: "document", subjectRef: r.doc.documentRef, jobId: j.id, externalIdentityId: e.identityId, payload: { releaseRef: r.release.releaseRef, contentHash: r.contentHash, kind: r.release.kind, purpose: input.purpose ?? null } }); });
+    await logAccess(e, "download", "customerDocumentRelease", r.release.releaseRef, r.contentHash, input.purpose ?? null);
+    return { releaseRef: r.release.releaseRef, jobReference: j.jobCode, documentRef: r.doc.documentRef, kind: r.release.kind, title: r.release.title, mimeType: r.doc.mimeType, contentHash: r.contentHash, byteLength: r.bytes.length, dataBase64: r.bytes.toString("base64") };
+  }),
+
+  /** The account's people, as the contractor holds them: portal users, signatories on file, and the contacts tracking links were issued to. */
+  clientContacts: externalProcedure("portal.clientContacts").query(async ({ ctx }) => {
+    const e = ext(ctx);
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const js = await accountJobs(e.accountId);
+    const [ids, auths, links] = await Promise.all([
+      db.select({ identityRef: externalIdentities.identityRef, displayName: externalIdentities.displayName, email: externalIdentities.email, status: externalIdentities.status, lastSeenAt: externalIdentities.lastSeenAt }).from(externalIdentities).where(and(eq(externalIdentities.customerAccountId, e.accountId), inArray(externalIdentities.status, ["invited", "active"]))),
+      db.select({ signatoryName: signatoryAuthorities.signatoryName, signatoryRole: signatoryAuthorities.signatoryRole, maySignTicket: signatoryAuthorities.maySignTicket, mayApproveStandby: signatoryAuthorities.mayApproveStandby, mayApproveInvoice: signatoryAuthorities.mayApproveInvoice, extraWorkLimitCents: signatoryAuthorities.extraWorkLimitCents, status: signatoryAuthorities.status }).from(signatoryAuthorities).where(eq(signatoryAuthorities.customerAccountId, e.accountId)),
+      js.length ? db.select({ jobId: jobTrackingLinks.jobId, contactKind: jobTrackingLinks.contactKind, contactName: jobTrackingLinks.contactName, contactEmail: jobTrackingLinks.contactEmail, contactPhone: jobTrackingLinks.contactPhone, status: jobTrackingLinks.status }).from(jobTrackingLinks).where(and(inArray(jobTrackingLinks.jobId, js.map(j => j.id)), eq(jobTrackingLinks.status, "active"), sql`${jobTrackingLinks.contactName} IS NOT NULL`)) : [],
+    ]);
+    const jobCode = new Map(js.map(j => [j.id, j.jobCode]));
+    await logAccess(e, "view", "clientContacts", "account", null, null);
+    return {
+      portalUsers: ids.map(i => ({ identityRef: i.identityRef, displayName: i.displayName, email: i.email, status: i.status, lastSeenAt: i.lastSeenAt, you: i.identityRef === e.identityRef })),
+      signatories: auths.map(a => ({ name: a.signatoryName, role: a.signatoryRole, maySignTicket: a.maySignTicket, mayApproveStandby: a.mayApproveStandby, mayApproveInvoice: a.mayApproveInvoice, extraWorkLimitCents: a.extraWorkLimitCents, status: a.status })),
+      jobContacts: links.map(l => ({ jobReference: jobCode.get(l.jobId) ?? null, kind: l.contactKind, name: l.contactName, email: l.contactEmail, phone: l.contactPhone })),
+    };
+  }),
+
 
 
 
@@ -188,7 +392,7 @@ export const portalRouter = router({
       if (t.completedAt && !x.signature) toSign.push({ ticketNumber: t.ticketNumber, siteWorkCompleteAt: t.completedAt });
       for (const l of x.lines) if (l.disposition === "not_presented") toDecide.push({ ticketNumber: t.ticketNumber, lineId: l.id, description: l.description, operatorStatement: l.operatorStatement });
     }
-    const unread = await db.select({ id: workflowNotifications.id }).from(workflowNotifications).where(and(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`), inArray(workflowNotifications.status, ["queued", "sent", "delivered"])));
+    const unread = await db.select({ id: workflowNotifications.id }).from(workflowNotifications).where(and(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`), await alertOwnerCondition(e), inArray(workflowNotifications.status, ["queued", "sent", "delivered"])));
     await logAccess(e, "view", "approvalQueue", "account", null, `${toSign.length} to sign, ${toDecide.length} to decide`);
     return { toSign, toDecide, unreadAlerts: unread.length };
   }),
@@ -222,7 +426,7 @@ export const portalRouter = router({
     const e = ext(ctx);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-    const rows = await db.select().from(workflowNotifications).where(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`)).orderBy(desc(workflowNotifications.queuedAt)).limit(100);
+    const rows = await db.select().from(workflowNotifications).where(and(eq(workflowNotifications.recipientRole, `external:${e.identityRef}`), await alertOwnerCondition(e))).orderBy(desc(workflowNotifications.queuedAt)).limit(100);
     return { alerts: rows.map(r => ({ id: r.id, title: r.title, body: r.body, deepLink: r.deepLink, status: r.status, queuedAt: r.queuedAt, acknowledgedAt: r.acknowledgedAt })) };
   }),
 
@@ -230,7 +434,7 @@ export const portalRouter = router({
     const e = ext(ctx);
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-    const row = (await db.select({ id: workflowNotifications.id, recipientRole: workflowNotifications.recipientRole }).from(workflowNotifications).where(eq(workflowNotifications.id, input.id)).limit(1))[0];
+    const row = (await db.select({ id: workflowNotifications.id, recipientRole: workflowNotifications.recipientRole }).from(workflowNotifications).where(and(eq(workflowNotifications.id, input.id), await alertOwnerCondition(e))).limit(1))[0];
     if (!row || row.recipientRole !== `external:${e.identityRef}`) throw new TRPCError({ code: "NOT_FOUND", message: "No such alert for this identity" });
     await db.update(workflowNotifications).set({ status: "acknowledged", acknowledgedAt: new Date() }).where(eq(workflowNotifications.id, row.id));
     return { id: row.id, status: "acknowledged" as const };
@@ -275,7 +479,7 @@ export const portalRouter = router({
       for (const l of jobLoads) { const k = l.material ?? "unspecified"; const cur = material.get(k) ?? { quantity: 0, unit: l.quantityUnit ?? "" }; cur.quantity += Number(l.quantity ?? 0); material.set(k, cur); }
       const holds = x.events.filter(ev => ["standby", "customer_hold", "weather_hold"].includes(ev.eventType));
       const firstSite = x.events.filter(ev => ev.eventType === "site_work").sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())[0];
-      const state = closeoutState({ events: x.events as never, lines: x.lines as never, siteWorkCompleteAt: x.t.completedAt, signature: x.signature ? { signedAt: x.signature.capturedAt, signerName: x.signature.signerName ?? "signer", result: x.signature.result } : null, supplement: null, postSiteRequired: x.t.postSiteRequired, loadsWithDisposalEvidence: 0, loads: jobLoads.length });
+      const state = closeoutState({ events: x.events as never, lines: x.lines as never, siteWorkCompleteAt: x.t.completedAt, signature: x.signatureVerdict, supplement: null, postSiteRequired: x.t.postSiteRequired, loadsWithDisposalEvidence: 0, loads: jobLoads.length });
       rows.push({
         ticketNumber: t.ticketNumber, jobCode: jobRow?.jobCode ?? null, site: jobRow?.location ?? null, purchaseOrder: t.afeNumber ? { afeNumber: t.afeNumber } : null, unitId: t.unitId,
         operational: st,
@@ -336,27 +540,34 @@ export const portalRouter = router({
     return { identityRef: e.identityRef, token, tokenExpiresAt: new Date(now.getTime() + TOKEN_TTL_MS), note: "Shown once. Stored only as a hash." };
   }),
 
-  /** Start MFA: the secret is returned once for the authenticator and stored encrypted; nothing is enforced until confirmed. */
+  /**
+   * Start MFA: the secret is returned once for the authenticator and stored in the canonical
+   * secret store; nothing is enforced until confirmed.
+   *
+   * 0193 — the seed now goes to `encryptedSecrets` under purpose `MFA_SECRET` and the identity
+   * keeps only a reference. `mfaSecretEnc` is cleared by the same write, so re-enrolling can never
+   * leave the replaced seed behind as a reactivation path.
+   */
   mfaEnroll: externalProcedure("portal.mfaEnroll").mutation(async ({ ctx }) => {
     const e = ext(ctx);
-    const key = mfaKey();
-    if (!key) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MFA requires LEASEOS_PORTAL_MFA_KEY on the server; it is not configured" });
-    const db = await getDb();
-    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
-    const secret = newTotpSecret();
-    await db.update(externalIdentities).set({ mfaSecretEnc: encryptSecret(secret, key), mfaEnabled: false }).where(eq(externalIdentities.id, e.identityId));
+    const keys = secretKeyProvider();
+    if (!keys.getActiveKey("MFA_SECRET")) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MFA requires an MFA secret key on the server; it is not configured" });
+    }
+    const { secret } = await enrollMfaSecret(e.identityId, { keys, legacyKey: legacyMfaKey(), isProduction: ENV.isProduction });
     await logAccess(e, "mfa_enroll", "externalIdentity", e.identityRef, null, null);
     return { secret, otpauth: `otpauth://totp/LeaseOS:${encodeURIComponent(e.displayName)}?secret=${secret}&issuer=LeaseOS&digits=6&period=30`, note: "Shown once." };
   }),
 
   mfaConfirm: externalProcedure("portal.mfaConfirm").input(z.object({ code: z.string().min(6).max(8) })).mutation(async ({ ctx, input }) => {
     const e = ext(ctx);
-    const key = mfaKey();
     const db = await getDb();
-    if (!db || !key) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MFA is not available on this server" });
-    const row = (await db.select({ enc: externalIdentities.mfaSecretEnc }).from(externalIdentities).where(eq(externalIdentities.id, e.identityId)).limit(1))[0];
-    if (!row?.enc) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Enroll first" });
-    if (!totpVerify(decryptSecret(row.enc, key), input.code, new Date())) throw new TRPCError({ code: "FORBIDDEN", message: "Code rejected" });
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+    const row = (await db.select({ mfaSecretEnc: externalIdentities.mfaSecretEnc, mfaSecretRef: externalIdentities.mfaSecretRef }).from(externalIdentities).where(eq(externalIdentities.id, e.identityId)).limit(1))[0];
+    if (!row || mfaStorageOf(row) === "none") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Enroll first" });
+    // Resolution may throw — a present-but-broken reference must fail, not fall back to legacy.
+    const seed = await resolveMfaSeed(row, { keys: secretKeyProvider(), legacyKey: legacyMfaKey(), isProduction: ENV.isProduction });
+    if (!totpVerify(seed, input.code, new Date())) throw new TRPCError({ code: "FORBIDDEN", message: "Code rejected" });
     await db.update(externalIdentities).set({ mfaEnabled: true }).where(eq(externalIdentities.id, e.identityId));
     await logAccess(e, "mfa_confirm", "externalIdentity", e.identityRef, null, null);
     return { mfaEnabled: true as const };
@@ -385,7 +596,7 @@ export const portalRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       const x = await ownTicket(e, input.ticketNumber);
-      if (!x.signature) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The ticket is not signed — an adjustment is added to a signed ticket, and after R1 it becomes a later revision" });
+      if (!x.signature || !x.signatureVerdict.satisfied) throw new TRPCError({ code: "PRECONDITION_FAILED", message: unsignedMessage("The ticket is not signed — an adjustment is added to a signed ticket, and after R1 it becomes a later revision", x.signatureVerdict) });
       const site = JSON.parse(x.revisions[0]!.snapshotJson) as { siteBillableHours: number };
       const d = decideAdjustment({ kind: input.kind, amountCents: input.amountCents, percent: input.percent, hourEquivalent: input.hourEquivalent, recipientIntent: input.recipientIntent, namedWorkers: input.namedWorkers, reason: input.reason }, { siteSubtotalCents: Math.round(site.siteBillableHours * (input.agreedHourlyRateCents ?? 0)), siteBillableHours: site.siteBillableHours, agreedHourlyRateCents: input.agreedHourlyRateCents ?? null });
       if (!d.permitted) throw new TRPCError({ code: "BAD_REQUEST", message: d.refusals.join("; ") });
@@ -447,13 +658,19 @@ export const portalRouter = router({
       ids.length ? db.select().from(weatherObservations).where(and(inArray(weatherObservations.fieldTicketId, ids), eq(weatherObservations.customerVisible, true))) : [],
       ids.length ? db.select().from(roadHazardObservations).where(and(inArray(roadHazardObservations.fieldTicketId, ids), eq(roadHazardObservations.customerVisible, true))) : [],
     ]);
+    // SPINE item 2 — "signed" is the site sign-off's verdict per ticket, not the denormalized column.
+    const [sigRows, revRows] = ids.length ? await Promise.all([
+      db.select().from(fieldTicketSignatures).where(inArray(fieldTicketSignatures.fieldTicketId, ids)),
+      db.select().from(fieldTicketRevisions).where(inArray(fieldTicketRevisions.fieldTicketId, ids)),
+    ]) : [[], []];
+    const signedCount = tickets.filter(t => fieldTicketSignatureVerdict({ ticket: t, signatures: sigRows.filter(r => r.fieldTicketId === t.id), revisions: revRows.filter(r => r.fieldTicketId === t.id) }).satisfied).length;
     const adj = ids.length ? await db.select().from(clientAdjustments).where(and(inArray(clientAdjustments.fieldTicketId, ids), eq(clientAdjustments.status, "authorized"))) : [];
     const material = new Map<string, { quantity: number; unit: string }>();
     for (const l of dayLoads) { const k = l.material ?? "unspecified"; const cur = material.get(k) ?? { quantity: 0, unit: l.quantityUnit ?? "" }; cur.quantity += Number(l.quantity ?? 0); material.set(k, cur); }
     await logAccess(e, "view", "dailyReport", input.date, null, null);
     return {
       date: input.date,
-      tickets: { total: tickets.filter(t => events.some(ev => ev.fieldTicketId === t.id)).length, signed: tickets.filter(t => t.signatureStatus === "accepted" || t.signatureStatus === "partially_accepted").length },
+      tickets: { total: tickets.filter(t => events.some(ev => ev.fieldTicketId === t.id)).length, signed: signedCount },
       hours: { customerBillable: round2(byAnswer.yes), underReview: round2(byAnswer.review), companyInternalNotBilled: round2(byAnswer.no) },
       loads: dayLoads.length,
       material: Array.from(material.entries()).map(([m, v]) => ({ material: m, quantity: round2(v.quantity), unit: v.unit })),
@@ -492,7 +709,8 @@ export const portalRouter = router({
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
     const acct = (await db.select().from(customerAccounts).where(eq(customerAccounts.id, e.accountId)).limit(1))[0];
     if (!acct) throw new TRPCError({ code: "NOT_FOUND", message: "Account not found" });
-    const inv = await db.select().from(invoices).where(and(eq(invoices.customerAccountId, acct.id), inArray(invoices.status, ["sent", "viewed", "approved", "partially_paid", "paid", "disputed"])));
+    // v23.32 — only what was SENT to the customer: an approved invoice not yet issued is the office's, not the customer's.
+    const inv = await db.select().from(invoices).where(and(eq(invoices.customerAccountId, acct.id), inArray(invoices.status, ["sent", "viewed", "approved", "partially_paid", "paid", "disputed"]), or(ne(invoices.status, "approved"), isNotNull(invoices.sentAt))));
     const ids = inv.map(i => i.id);
     const [allocs, creds, pos, disputes] = await Promise.all([
       ids.length ? db.select().from(paymentAllocations).where(inArray(paymentAllocations.invoiceId, ids)) : [],
@@ -554,8 +772,9 @@ export const portalRouter = router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       // The invoice must be THIS account's — resolved from the binding, not the request.
-      const inv = (await db.select({ id: invoices.id, customerAccountId: invoices.customerAccountId, totalCents: invoices.totalCents }).from(invoices).where(eq(invoices.invoiceNumber, input.invoiceNumber)).limit(1))[0];
-      if (!inv || inv.customerAccountId !== e.accountId) throw new TRPCError({ code: "NOT_FOUND", message: "No such invoice on this account" });
+      // v23.32 — numbers are per organization: look the number up on THIS account only; and only an invoice sent to the customer is disputed.
+      const inv = (await db.select({ id: invoices.id, customerAccountId: invoices.customerAccountId, totalCents: invoices.totalCents, status: invoices.status, sentAt: invoices.sentAt }).from(invoices).where(and(eq(invoices.invoiceNumber, input.invoiceNumber), eq(invoices.customerAccountId, e.accountId))).limit(1))[0];
+      if (!inv || inv.customerAccountId !== e.accountId || inv.status === "draft" || inv.status === "void" || inv.status === "in_review" || (inv.status === "approved" && inv.sentAt == null)) throw new TRPCError({ code: "NOT_FOUND", message: "No such invoice on this account" });
       if (input.disputedAmountCents > inv.totalCents) throw new TRPCError({ code: "BAD_REQUEST", message: "Disputed amount exceeds the invoice" });
       return submit(e, "invoice_dispute", { invoiceNumber: input.invoiceNumber, disputedAmountCents: input.disputedAmountCents, reason: input.reason });
     }),
@@ -579,6 +798,49 @@ export const portalRouter = router({
       return { tickets, detail: { ticket: t, snapshot: snap, snapshotHash: x.revisions[0]?.snapshotHash ?? snapshotFor(x).hash, lines: x.lines, signature: x.signature ? { signerName: x.signature.signerName, signedAt: x.signature.capturedAt, exercised: x.signature.authoritiesExercised ? JSON.parse(x.signature.authoritiesExercised) : [], withinAuthority: x.signature.withinAuthority, method: x.signature.signatureMethod } : null, revisions, why: whyTheseHours(snap, x.signature?.signerName ?? null, supplement) } };
     }),
 
+  /* ---- SA1: Sign & Attest through the portal. The identity's scope is the signer row that names it; the request never says whose document. ---- */
+  attestList: externalProcedure("portal.attestList")
+    .input(z.object({ limit: z.number().int().positive().max(200).optional() }).strict().optional())
+    .query(async ({ ctx, input }) => {
+      const e = ext(ctx); const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      await logAccess(e, "view", "attestRevisions", "mine", null, null);
+      return listRevisions(db as never, { externalIdentityId: e.identityId }, { limit: input?.limit });
+    }),
+  attestView: externalProcedure("portal.attestView")
+    .input(z.object({ revisionRef: z.string().min(3).max(120) }).strict())
+    .query(async ({ ctx, input }) => {
+      const e = ext(ctx); const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      const view = await attestRefusing(() => viewRevision(db as never, { externalIdentityId: e.identityId }, input.revisionRef));
+      await logAccess(e, "view", "attestRevision", input.revisionRef, view.revision.revisionHash, null);
+      return view;
+    }),
+  /** The identity signs its OWN assigned fields; a field assigned to anyone else is refused and the attempt is a row. */
+  attestSign: externalProcedure("portal.attestSign")
+    .input(z.object({
+      revisionRef: z.string().min(3).max(120), signerRef: z.string().min(3).max(120), revisionHashAtStart: z.string().regex(/^[a-f0-9]{64}$/),
+      consentVersion: z.string().min(1).max(40).default(CONSENT_VERSION_V1),
+      marks: z.array(z.object({ fieldKey: z.string().min(1).max(80), markKind: z.enum(ATTEST_MARK_KINDS), inputKind: z.enum(ATTEST_INPUT_KINDS), valueText: z.string().max(500).nullable().optional(), strokeEvidenceRecordId: z.number().int().positive().nullable().optional(), strokeHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(), renderedEvidenceRecordId: z.number().int().positive().nullable().optional(), renderedHash: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional() }).strict()).min(1).max(200),
+      gps: z.object({ latitude: z.number(), longitude: z.number() }).strict().nullable().optional(), sessionRef: z.string().min(8).max(120).nullable().optional(),
+    }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const e = ext(ctx); const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      const r = await attestRefusing(() => submitSession(db as never, { kind: "external", externalIdentityId: e.identityId }, { externalIdentityId: e.identityId }, { ...input, authMethod: "portal_link" }));
+      await logAccess(e, "sign", "attestRevision", input.revisionRef, input.revisionHashAtStart, r.sessionRef);
+      return r;
+    }),
+  attestDecline: externalProcedure("portal.attestDecline")
+    .input(z.object({ revisionRef: z.string().min(3).max(120), signerRef: z.string().min(3).max(120), reason: z.string().min(3).max(500) }).strict())
+    .mutation(async ({ ctx, input }) => {
+      const e = ext(ctx); const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+      const r = await attestRefusing(() => declineSession(db as never, { kind: "external", externalIdentityId: e.identityId }, { externalIdentityId: e.identityId }, input));
+      await logAccess(e, "decide", "attestRevision", input.revisionRef, null, "declined");
+      return r;
+    }),
+
   /** The consultant signs on their own device. Authority comes from the binding, never the request. */
   fieldTicketSign: externalProcedure("portal.fieldTicketSign")
     .input(z.object({ ticketNumber: z.string().min(1).max(64), snapshotHash: z.string().length(64), authorities: z.array(z.enum(["work_confirmation", "time_confirmation", "quantity_confirmation", "standby_approval", "change_order_authorization", "invoice_approval"])).min(1), extraWorkCents: z.number().int().nonnegative().default(0), postSiteAuthorization: z.object({ disposalRequired: z.boolean(), travelToDisposal: z.boolean(), disposalWait: z.boolean(), disposalUnload: z.boolean(), returnTravel: z.enum(["yes", "no", "per_contract"]), capRule: z.enum(["none", "per_contract"]), restockingBillable: z.literal(false), postTripBillable: z.literal(false) }).nullable().optional(), gps: z.object({ latitude: z.number(), longitude: z.number() }).nullable().optional() }))
@@ -592,12 +854,12 @@ export const portalRouter = router({
       const acct = (await db.select({ name: customerAccounts.name }).from(customerAccounts).where(eq(customerAccounts.id, e.accountId)).limit(1))[0];
       return recordSignature({ ticketNumber: input.ticketNumber, signer: { name: e.displayName, company: acct?.name ?? "", role: auth?.signatoryRole ?? null }, // 0158: what actually happened — identity proved through the signed portal link, paired with
         // externalIdentityId. device_auth would claim an enrolled device the customer never had.
-        method: "portal_link" as const, requested: input.authorities, extraWorkCents: input.extraWorkCents, postSiteAuthorization: (input.postSiteAuthorization as PostSiteAuthorization | null | undefined) ?? null, snapshotHash: input.snapshotHash, authority: auth ? { signatoryName: auth.signatoryName, mayConfirmWork: auth.mayConfirmWork, maySignTicket: auth.maySignTicket, mayApproveStandby: auth.mayApproveStandby, extraWorkLimitCents: auth.extraWorkLimitCents, mayApproveInvoice: auth.mayApproveInvoice, mayChangeRates: auth.mayChangeRates, validTo: auth.validTo, status: auth.status } : null, gps: input.gps ?? null, offline: false, witnessedByOperatorId: null, externalIdentityId: e.identityId, paperScanEvidenceRecordId: null, generatedByUserId: null });
+        method: "portal_link" as const, requested: input.authorities, extraWorkCents: input.extraWorkCents, postSiteAuthorization: (input.postSiteAuthorization as PostSiteAuthorization | null | undefined) ?? null, snapshotHash: input.snapshotHash, authority: auth ? { signatoryName: auth.signatoryName, mayConfirmWork: auth.mayConfirmWork, maySignTicket: auth.maySignTicket, mayApproveStandby: auth.mayApproveStandby, extraWorkLimitCents: auth.extraWorkLimitCents, mayApproveInvoice: auth.mayApproveInvoice, mayChangeRates: auth.mayChangeRates, validTo: auth.validTo, status: auth.status } : null, gps: input.gps ?? null, offline: false, witnessedByOperatorId: null, externalIdentityId: e.identityId, paperScanEvidenceRecordId: null, generatedByUserId: null, actor: { externalIdentityId: e.identityId } });
     }),
 
   fieldTicketLineDecide: externalProcedure("portal.fieldTicketLineDecide")
     .input(z.object({ ticketNumber: z.string().min(1).max(64), lineId: z.number().int().positive(), disposition: z.enum(["accepted", "disputed"]), customerQuantity: z.number().nullable().optional(), customerStatement: z.string().max(220).nullable().optional() }))
-    .mutation(async ({ ctx, input }) => decideLine({ ticketNumber: input.ticketNumber, lineId: input.lineId, disposition: input.disposition, customerQuantity: input.customerQuantity ?? null, customerStatement: input.customerStatement ?? null, customerAccountIdMustMatch: ext(ctx).accountId })),
+    .mutation(async ({ ctx, input }) => decideLine({ ticketNumber: input.ticketNumber, lineId: input.lineId, disposition: input.disposition, customerQuantity: input.customerQuantity ?? null, customerStatement: input.customerStatement ?? null, customerAccountIdMustMatch: ext(ctx).accountId, actor: { externalIdentityId: ext(ctx).identityId } })),
 
   /** What this vendor has submitted and what LeaseOS did with it, bill by bill, to payment. Scoped by the binding. */
   vendorStatement: externalProcedure("portal.vendorStatement").query(async ({ ctx }) => {

@@ -18,14 +18,15 @@
  * The same rule the eligibility read follows. A compliance tile that goes quiet
  * because a date is missing is the failure this system is built against.
  */
+import { effectiveQualifications } from "./qualificationReads";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb } from "./db";
-import { academyAssignments, academyCourses, academyCourseVersions, crewMembers, crews, externalTrainingHandoffs, leaveRequests, shiftInterests, shiftPosts, workerQualifications } from "../drizzle/schema";
-import { lifecycleFacts, policyFor } from "./_core/credentialLifecycle";
-import { asHolding, settingsFor, tenantSettings } from "./trainingWalletService";
+import { getDb, userInScope } from "./db";
+import { academyAssignments, academyCourses, academyCourseVersions, crewMembers, crews, externalTrainingHandoffs, leaveRequests, shiftInterests, shiftPosts } from "../drizzle/schema";
+import { employerReviewDate, policyFor } from "./_core/credentialLifecycle";
+import { settingsFor, tenantSettings } from "./trainingWalletService";
 import { resolveActingScope } from "./_core/actingScope";
 import type { DbOrTx } from "./_core/dbTypes";
 import {
@@ -70,47 +71,49 @@ async function buildEvents(d: DbOrTx, args: { tenantId: string; forUserId: numbe
     }));
   }
 
-  /* Qualification expiries. A verified holding with no expiry is unknown — unless its policy says
-     there is no renewal by rule (Q), in which case there is no date to project at all. 0172: a
-     company-policy review date is projected as such, never as an expiry. */
-  const held = await d.select().from(workerQualifications).where(and(
-    eq(workerQualifications.userId, args.forUserId),
-    eq(workerQualifications.verificationState, "verified"),
-  )).limit(200);
-  const walletSettings = await tenantSettings(d as never, args.tenantId);
-  for (const h of held) {
-    if (h.supersededByHoldingRef) continue;
-    const policy = policyFor(h.code);
+  /* Qualification expiries. A verified holding with no expiry is unknown. */
+  // C1b-3: from the qualification read adapter (Academy first; legacy only as a marked fallback; this
+  // organization). One event per qualification code, for the record that governs it; only verified
+  // records appear, as before.
+  const quals = await effectiveQualifications(d, { tenantId: args.tenantId, userId: args.forUserId, at: args.from });
+  const walletSettings = await tenantSettings(d, args.tenantId);
+  for (const q of quals) {
+    if (!q.source || q.state === "none" || q.state === "unverified" || q.state === "rejected") continue;
+    const policy = policyFor(q.code);
     if (policy?.lifecycle === "no_expiry_endorsement") continue;
-    const facts = lifecycleFacts({ code: h.code, holdings: held.map(asHolding), policy, settings: settingsFor(walletSettings, h.code), now: args.from });
-    if (facts.basis === "employer_review") {
-      if (facts.employerReviewAt && facts.employerReviewAt >= args.from && facts.employerReviewAt <= args.to) {
+    if (policy?.lifecycle === "employer_review") {
+      const reviewAt = employerReviewDate(q.issuedAt ?? q.recordedAt, settingsFor(walletSettings, q.code).employerReviewMonths);
+      if (reviewAt && reviewAt >= args.from && reviewAt <= args.to) {
         events.push(project({
-          layer: "training", title: `Company policy review: ${h.displayName ?? h.code}`, detail: "Company policy — not a legal expiry",
-          at: facts.employerReviewAt, endsAt: null, allDay: true,
-          severity: severityOf({ dueAt: facts.employerReviewAt, now: args.from, blocksWork: false }), visibility: "operational", ownerUserId: h.userId,
-          source: { sourceType: "workerQualification", sourceRef: h.holdingRef, generatedBy: "qualification_review_projection" },
+          layer: "training", title: `Company policy review: ${policy.displayName}`, detail: "Company policy — not a legal expiry",
+          at: reviewAt, endsAt: null, allDay: true,
+          severity: severityOf({ dueAt: reviewAt, now: args.from, blocksWork: false }), visibility: "operational", ownerUserId: q.userId,
+          source: { sourceType: q.legacyFallback ? "workerQualification" : "academyQualification", sourceRef: q.sourceRef!, generatedBy: "qualification_review_projection" },
         }));
       }
       continue;
     }
-    if (h.expiresAt && (h.expiresAt < args.from || h.expiresAt > args.to)) continue;
+    if (q.expiresAt && (q.expiresAt < args.from || q.expiresAt > args.to)) continue;
     events.push(project({
       layer: "compliance",
-      title: h.expiresAt ? `${h.code} expires` : `${h.code} — no expiry recorded`,
+      title: q.expiresAt ? `${q.code} expires` : `${q.code} — no expiry recorded`,
       detail: null,
-      at: h.expiresAt ?? args.from, endsAt: null, allDay: true,
+      at: q.expiresAt ?? args.from, endsAt: null, allDay: true,
       // blocksWork is true: a ticket the work requires is a blocking expiry.
-      severity: severityOf({ dueAt: h.expiresAt, now: args.from, blocksWork: true }),
+      severity: severityOf({ dueAt: q.expiresAt, now: args.from, blocksWork: true }),
       visibility: "operational",
-      ownerUserId: h.userId,
-      source: { sourceType: "workerQualification", sourceRef: h.holdingRef, generatedBy: "qualification_projection" },
+      ownerUserId: q.userId,
+      source: {
+        sourceType: q.source === "ACADEMY_QUALIFICATION" ? "academyQualification" : "workerQualification",
+        sourceRef: q.sourceRef!, generatedBy: "qualification_projection",
+      },
     }));
   }
 
   /* 0172 — external training appointments, from the handoff that owns them. A booking is not a
      credential; the event says so and points back to the request. */
   const booked = await d.select().from(externalTrainingHandoffs).where(and(
+    eq(externalTrainingHandoffs.tenantId, args.tenantId),
     eq(externalTrainingHandoffs.userId, args.forUserId),
     lte(externalTrainingHandoffs.appointmentAt, args.to),
     gte(externalTrainingHandoffs.appointmentAt, args.from),
@@ -211,6 +214,9 @@ export const calendarRouter = router({
     .query(async ({ ctx, input }) => {
       const d = await db();
       const acting = await resolveActingScope(d, ctx.user.id);
+      // TEN-INBOX-1: somebody else's calendar only inside the caller's organization. A person in another
+      // organization is "not found" — never their leave windows, redacted or not.
+      if (!(await userInScope(input.userId, { tenantId: acting.tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: "Person not found" });
       const to = new Date(input.from.getTime() + input.days * 86_400_000);
       const events = await buildEvents(d, { tenantId: acting.tenantId, forUserId: input.userId, from: input.from, to });
       const visible = visibleTo(events, { kind: "operational", userId: ctx.user.id });
@@ -228,6 +234,9 @@ export const calendarRouter = router({
     .query(async ({ ctx, input }) => {
       const d = await db();
       const acting = await resolveActingScope(d, ctx.user.id);
+      // TEN-INBOX-1: somebody else's calendar only inside the caller's organization. A person in another
+      // organization is "not found" — never their leave windows, redacted or not.
+      if (!(await userInScope(input.userId, { tenantId: acting.tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: "Person not found" });
       const to = new Date(input.from.getTime() + input.days * 86_400_000);
       const events = await buildEvents(d, { tenantId: acting.tenantId, forUserId: input.userId, from: input.from, to });
       const visible = visibleTo(events, { kind: "operational", userId: ctx.user.id });

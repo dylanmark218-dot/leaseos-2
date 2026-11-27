@@ -6,8 +6,8 @@
  *
  * The checks:
  *
- *   LICENCE          from `operators`, the one credential stored inline
- *   QUALIFICATIONS   from `workerQualifications`, verified and unexpired only
+ *   LICENCE          the canonical licence verdict, through `licenceReads`
+ *   QUALIFICATIONS   from the qualification read adapter (C1b-3), verified and unexpired only
  *   LEAVE            from `leaveRequests`, approved or recorded
  *   CREW             from `crewMembers`, whether they are on a crew at all
  *
@@ -20,17 +20,18 @@
  * **An empty checklist is not ready.** If nothing was evaluated, the honest
  * answer is that nothing was evaluated.
  */
+import { effectiveQualifications } from "./qualificationReads";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, eq, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb, ownershipScopeWhere, userInScope } from "./db";
-import { crewMembers, crews, leaveRequests, operators, shiftPosts, workerQualifications } from "../drizzle/schema";
+import { getDb, operatorForUserInScope, userInScope } from "./db";
+import { driverLicenceStanding } from "./licenceReads";
+import { crewMembers, crews, leaveRequests, operators, shiftPosts } from "../drizzle/schema";
 import { resolveActingScope } from "./_core/actingScope";
 import type { DbOrTx } from "./_core/dbTypes";
 import { readyForShift, type ReadinessCheck } from "./_core/shiftReadiness";
 import { routeByOwner, type Owner } from "./_core/readinessRouting";
-import { countsAsHeld } from "./_core/qualificationValidity";
 
 async function db() { const d = await getDb(); if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return d; }
 
@@ -41,40 +42,44 @@ const OWNER_OF: Record<string, Owner> = {
 const ownerOf = (check: ReadinessCheck): Owner =>
   OWNER_OF[check.key.split(":")[0]] ?? (check.key.startsWith("qualification") ? "safety" : "office");
 
-/**
- * 0187 — the operator record for a person. This used to read `operators.id = userId`, matching a user id
- * against an operator primary key: whichever operator happened to have that number — possibly another
- * company's, possibly a different person — supplied the licence check. The link is `operators.userId`.
- * Rows written before that link existed kept id = userId by convention, so an unlinked row with that id is
- * still accepted, but only when the caller's organization owns it.
- */
-async function operatorForUser(d: DbOrTx, userId: number, tenantId: string) {
-  const linked = (await d.select().from(operators).where(eq(operators.userId, userId)).limit(1))[0];
-  if (linked) return linked;
-  return (await d.select().from(operators).where(and(eq(operators.id, userId), isNull(operators.userId), ownershipScopeWhere("operator", operators.id, { tenantId }))).limit(1))[0];
-}
-
-async function checksFor(d: DbOrTx, args: { userId: number; tenantId: string; startsAt: Date; requiredQualifications: readonly string[] }): Promise<ReadinessCheck[]> {
+async function checksFor(d: DbOrTx, args: { tenantId: string; userId: number; startsAt: Date; requiredQualifications: readonly string[] }): Promise<ReadinessCheck[]> {
   const checks: ReadinessCheck[] = [];
 
-  /* Licence — the one credential operators store inline. */
-  const person = await operatorForUser(d, args.userId, args.tenantId);
-  if (!person) {
-    checks.push({ key: "licence", label: "Driver record", state: "unknown", blocksShift: true, reason: "No operator record for this person — nothing about them can be established" });
-  } else if (!person.licenseExpiresAt) {
-    checks.push({ key: "licence", label: "Licence", state: "unknown", blocksShift: true, reason: "No licence expiry on record" });
-  } else if (person.licenseExpiresAt.getTime() < args.startsAt.getTime()) {
-    checks.push({ key: "licence", label: "Licence", state: "failed", blocksShift: true, reason: `Expires ${person.licenseExpiresAt.toISOString().slice(0, 10)}, before this shift` });
-  } else {
-    checks.push({ key: "licence", label: "Licence", state: "satisfied", blocksShift: true, reason: null });
+  /*
+   * Licence — the canonical verdict at the shift (licenceReads → driverLicenceVerdict): documents
+   * first, the legacy date only as an unverified claim. The person's own operator record is found
+   * through operators.userId in the caller's organization; this used to read the operator whose id
+   * equalled the user id, which is a different person.
+   */
+  const operator = await operatorForUserInScope(args.userId, { tenantId: args.tenantId });
+  const standing = await driverLicenceStanding(d, operator, args.startsAt);
+  switch (standing.kind) {
+    case "none":
+      checks.push(operator.kind === "none"
+        ? { key: "licence", label: "Driver record", state: "unknown", blocksShift: true, reason: "No operator record for this person — nothing about them can be established" }
+        : { key: "licence", label: "Licence", state: "unknown", blocksShift: true, reason: "No licence on record — this cannot be established as current" });
+      break;
+    case "ambiguous":
+      checks.push({ key: "licence", label: "Licence", state: "unknown", blocksShift: true, reason: "More than one operator record for this person — no licence is chosen between them" });
+      break;
+    case "lapsed":
+      checks.push({ key: "licence", label: "Licence", state: "failed", blocksShift: true, reason: standing.expiresAt ? `Expires ${standing.expiresAt.toISOString().slice(0, 10)}, before this shift` : "Expired before this shift" });
+      break;
+    case "not_established":
+      checks.push({ key: "licence", label: "Licence", state: "unknown", blocksShift: true, reason: `Not established — ${standing.reason}` });
+      break;
+    case "in_force":
+      checks.push({ key: "licence", label: "Licence", state: "satisfied", blocksShift: true, reason: null });
+      break;
   }
 
   /* Qualifications the shift asks for. */
-  const held = await d.select().from(workerQualifications).where(eq(workerQualifications.userId, args.userId)).limit(200);
-  // The same shared rule the eligibility read uses, rather than a second
-  // reading of the same columns that agrees only by coincidence.
-  for (const code of args.requiredQualifications) {
-    const verdict = countsAsHeld(held, code, args.startsAt);
+  // C1b-3: through the qualification read adapter — Academy first, legacy holdings only as a marked
+  // fallback, in the caller's organization — rather than from the legacy store directly.
+  const effective = await effectiveQualifications(d, { tenantId: args.tenantId, userId: args.userId, at: args.startsAt, codes: args.requiredQualifications });
+  for (const e of effective) {
+    const code = e.code;
+    const verdict = { held: e.held, code: e.notHeld, reason: e.reason };
     checks.push(verdict.held
       ? { key: `qualification:${code}`, label: code, state: "satisfied", blocksShift: true, reason: null }
       : {
@@ -129,7 +134,7 @@ export const readinessRouter = router({
       if (!post || post.tenantId !== acting.tenantId) throw new TRPCError({ code: "NOT_FOUND", message: "No such shift post" });
 
       const required = JSON.parse(post.requiredQualificationsJson) as string[];
-      const checks = await checksFor(d, { userId, tenantId: acting.tenantId, startsAt: post.startsAt, requiredQualifications: required });
+      const checks = await checksFor(d, { tenantId: acting.tenantId, userId, startsAt: post.startsAt, requiredQualifications: required });
       const readiness = readyForShift({ shiftStartsAt: post.startsAt, checks });
       const routed = routeByOwner(readiness, ownerOf);
 

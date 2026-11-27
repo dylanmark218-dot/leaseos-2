@@ -38,11 +38,17 @@ d("the owner's decisions are the seeded defaults", () => {
     expect((await c.commercialOffice.numbering.list()).map(n => n.sequenceType).sort()).toEqual(["CLI", "INV", "MF", "PO", "VEN"]);
     expect(await c.commercialOffice.settings.get()).toMatchObject({ accountingTarget: "quickbooks_online", layer: "default" });
     const ladder = await c.commercialOffice.approvals.policies();
-    expect(ladder.filter(p => p.bookOrgRef === null).length).toBe(18);
-    expect(ladder.every(p => p.source.startsWith("owner_decision_2026-09-17"))).toBe(true);
+    // The commercial office's own ladder: 18 default rows, every one from the owner decision of 2026-09-17.
+    const defaults = ladder.filter(p => p.bookOrgRef === null);
+    const commercial = defaults.filter(p => p.category !== "compensation_agreement");
+    expect(commercial.length).toBe(18);
+    expect(commercial.every(p => p.source.startsWith("owner_decision_2026-09-17"))).toBe(true);
+    // Payroll P1 (0226, owner decision D4 of 2026-10-02) reuses the same ladder for compensation approval: one row.
+    const compensation = defaults.filter(p => p.category === "compensation_agreement");
+    expect(compensation.map(p => [p.approverRole, p.source.startsWith("owner_decision_2026-10-02")])).toEqual([["controller", true]]);
     expect((await c.commercialOffice.categories.list({ kind: "profitability_dimension" })).length).toBe(7);
     expect((await c.commercialOffice.categories.list({ kind: "load_category" })).length).toBe(0);
-    expect((await c.commercialOffice.categories.list({ kind: "document_type" })).filter(t => t.builtIn).length).toBe(10);   // 0144: the canonical document kinds LeaseOS itself produces are built in; a business adds its own
+    expect((await c.commercialOffice.categories.list({ kind: "document_type" })).filter(t => t.builtIn).length).toBeGreaterThanOrEqual(15);   // 0144: the ten canonical kinds LeaseOS itself produces; 0178 (Document Control) adds the five received kinds; the catalog seed adds a built-in row per definition
   }, 20_000);
 });
 
@@ -205,7 +211,7 @@ d("P7.4 — receivables through the approval ladder, and by organization", () =>
   it("a $30,000 credit needs two different managers; the controller is stopped at $5,000 by name; the requester never approves; the ledger shows every signature", async () => {
     const book = await org();
     const requester = await member(book, ["controller"]), controller = await member(book, ["controller"]), mgr1 = await member(book, ["management"]), mgr2 = await member(book, ["management"]);
-    const entityId = 1_700_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     const invoiceNumber = await invoice(entityId, "Fixture Energy", 3_500_000, null, "2026-09-04 00:00:00");
     const req = await callerFor(requester).ar.creditRequest({ financialEntityId: entityId, invoiceNumber, amountCents: 3_000_000, reason: "standby disputed and conceded after the site log review" });
     await expect(callerFor(requester).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" })).rejects.toThrow(/own credit/);
@@ -213,7 +219,7 @@ d("P7.4 — receivables through the approval ladder, and by organization", () =>
     const first = await callerFor(mgr1).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" });
     expect(first).toMatchObject({ status: "requested", ledger: { outcome: "awaiting", approvals: 1, required: 2, awaiting: expect.stringContaining("second person") } });
     await expect(callerFor(mgr1).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" })).rejects.toThrow(/already approved/);
-    const [still] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM customerCredits WHERE creditRef = ?", [req.creditRef]);
+    const [still] = await pool.query<mysql.RowDataPacket[]>("SELECT status FROM customerCredits WHERE creditRef = ? AND financialEntityId = ?", [req.creditRef, entityId]);
     expect(still[0]!.status).toBe("requested");
     const second = await callerFor(mgr2).ar.creditDecide({ creditRef: req.creditRef, decision: "approved" });
     expect(second).toMatchObject({ status: "approved", ledger: { outcome: "satisfied", approvals: 2, required: 2 } });
@@ -229,7 +235,7 @@ d("P7.4 — receivables through the approval ladder, and by organization", () =>
     const book = await org();
     const requester = await member(book, ["bookkeeper"]), mgr = await member(book, ["management"]);
     await callerFor(mgr).commercialOffice.approvals.policySet({ category: "write_off", maxAmountCents: 50_000, approverRole: "management" });   // the business covers write-offs only to $500
-    const entityId = 1_700_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     const invoiceNumber = await invoice(entityId, "Fixture Energy", 800_000, null, "2026-05-01 00:00:00");
     const w = await callerFor(requester).ar.writeOffRequest({ invoiceNumber, amountCents: 80_000, reason: "customer insolvent; trustee confirmed no distribution" });
     await expect(callerFor(mgr).ar.writeOffDecide({ requestRef: w.requestRef, decision: "approved", reason: "trustee letter on file" })).rejects.toThrow(/REVIEW — no business tier covers \$800\.00/);
@@ -241,7 +247,7 @@ d("P7.4 — receivables through the approval ladder, and by organization", () =>
     const book = await org(), clientOrg = await org();
     const office = await member(book, ["office"]);
     await callerFor(office).commercialOffice.roles.assign({ orgRef: clientOrg, roleKey: "client" });
-    const entityId = 1_700_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     const [acct] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO customerAccounts (accountRef, financialEntityId, name, paymentTermsDays, status) VALUES (?, ?, 'Fixture Energy', 30, 'active')", [`ACC-${rnd()}`, entityId]);
     await callerFor(office).commercialOffice.links.set({ recordType: "customer_account", recordId: acct.insertId, orgRef: clientOrg });
     await invoice(entityId, "Fixture Energy", 100_000, acct.insertId, "2026-05-01 00:00:00");   // long overdue, linked
@@ -261,7 +267,7 @@ d("P7.5 — payables through the same ledger, and by organization", () => {
   it("a $40,000 bill takes two managers; the recorder is refused by name; the approver does not release; an unlinked vendor ages by its captured name", async () => {
     const book = await org(), vendorOrg = await org();
     const bookkeeper = await member(book, ["bookkeeper"]), controller = await member(book, ["controller"]), mgr1 = await member(book, ["management"]), mgr2 = await member(book, ["management"]);
-    const entityId = 1_800_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     const [v] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (vendorRef, name, category, status) VALUES (?,?,'parts','active')", [`VEN-${rnd()}`, `Big Iron ${rnd()}`]);
     await callerFor(bookkeeper).commercialOffice.roles.assign({ orgRef: vendorOrg, roleKey: "vendor" });
     await callerFor(bookkeeper).commercialOffice.links.set({ recordType: "vendor", recordId: v.insertId, orgRef: vendorOrg });
@@ -298,7 +304,7 @@ d("P7.6 — GL mapping is the business's own; profitability comes only from evid
   }
   it("refuses a mapping to an account not in the chart, names every unmapped key for a period, and reports READY once the business has mapped its own keys", async () => {
     const book = await org(); const mgr = await member(book, ["management"]);
-    const entityId = 1_900_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     await invoice(entityId, "Fixture Energy", null, 100_000, "HYDROVAC_HR", "taxable");
     await expect(callerFor(mgr).commercialOffice.gl.mappingSet({ mappingKind: "service_code", mappingKey: "HYDROVAC_HR", glAccountCode: "4000" })).rejects.toThrow(/not in this business's chart/);
     const before = await callerFor(mgr).commercialOffice.gl.exportReadiness({ financialEntityId: entityId, from: new Date("2026-08-01"), to: new Date("2026-08-31") });
@@ -320,7 +326,7 @@ d("P7.6 — GL mapping is the business's own; profitability comes only from evid
     const book = await org(), clientOrg = await org();
     const office = await member(book, ["office"]), mgr = await member(book, ["management"]);
     await callerFor(office).commercialOffice.roles.assign({ orgRef: clientOrg, roleKey: "client" });
-    const entityId = 1_900_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     const jobCode = `JOB-${rnd()}`;
     await callerFor(office).fieldRoute.jobs.create({ jobCode, type: "Hydrovac", customer: "Fixture Energy", location: "LSD 04-12-045-08W4" } as never);
     const [j] = await pool.query<mysql.RowDataPacket[]>("SELECT id FROM jobs WHERE jobCode = ?", [jobCode]);
@@ -351,9 +357,15 @@ d("P7.7 — the commercial document registry over the vault", () => {
     const book = await org(), client = await org();
     const office = await member(book, ["office"]), mgr = await member(book, ["management"]);
     const c = callerFor(office);
-    // A generated field-ticket document in the vault's neighbour table, with its own hash.
+    // A generated field-ticket document in the vault's neighbour table, with its own hash. It hangs off a
+    // ticket this test creates: it used to name fieldTicketId 1, which is whichever suite's ticket the
+    // auto-increment hands out first, and auditPackage.test.ts then found this invoice in its job package.
+    const ticketJob = `JOB-${rnd()}`;
+    await c.fieldRoute.jobs.create({ jobCode: ticketJob, type: "Hydrovac", customer: "Fixture Energy", location: "LSD 04-12-045-08W4" } as never);
+    const [tj] = await pool.query<mysql.RowDataPacket[]>("SELECT id FROM jobs WHERE jobCode = ?", [ticketJob]);
+    const [ft] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTickets (ticketNumber, jobId) VALUES (?, ?)", [`FT-${rnd()}`, tj[0].id]);
     const genHash = sha("field ticket pdf bytes");
-    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, 1, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, genHash, sha("snapshot")]);
+    const [ftd] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO fieldTicketDocuments (documentRef, fieldTicketId, kind, storageKey, contentHash, sourceSnapshotHash, byteLength, generatedAt) VALUES (?, ?, 'invoice', 'documents/ft-1.pdf', ?, ?, 12345, NOW())", [`FTD-${rnd()}`, ft.insertId, genHash, sha("snapshot")]);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: genHash })).rejects.toThrow(/needs a pointer to its bytes/);
     await expect(c.commercialOffice.documents.register({ documentType: "not_a_type", title: "x", contentHash: genHash, storageKey: "k" })).rejects.toThrow(/not an active document type/);
     await expect(c.commercialOffice.documents.register({ documentType: "invoice", title: "INV-1", contentHash: sha("something else"), fieldTicketDocumentId: ftd.insertId })).rejects.toThrow(/is not the generated document's hash/);
@@ -397,9 +409,9 @@ d("P7.8 — the vendor audit package, from the ledger, the statements and the re
   it("bundles the vendor's bills with their approval-ledger signatures by role (user ids withheld), the registry documents linked to it, names a bill approved outside the ladder as a gap, is byte-reproducible, and is released only by a second person after a controller prepared it", async () => {
     const book = await org(), vendorOrg = await org();
     const bookkeeper = await member(book, ["bookkeeper"]), controller = await member(book, ["controller"]), mgr1 = await member(book, ["management"]), mgr2 = await member(book, ["management"]);
-    const entityId = 1_700_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);   // F1 — the book is the organization's own
     const vendorRef = `VEN-${rnd()}`;
-    const [v] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (vendorRef, name, category, status) VALUES (?,?,'parts','active')", [vendorRef, `Big Iron ${rnd()}`]);
+    const [v] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (vendorRef, bookOrgRef, name, category, status) VALUES (?,?,?,'parts','active')", [vendorRef, book, `Big Iron ${rnd()}`]);   // F1 — the vendor is kept in this book
     await callerFor(bookkeeper).commercialOffice.roles.assign({ orgRef: vendorOrg, roleKey: "vendor" });
     await callerFor(bookkeeper).commercialOffice.links.set({ recordType: "vendor", recordId: v.insertId, orgRef: vendorOrg });
     const billRef = `BILL-${rnd()}`;
@@ -429,6 +441,57 @@ d("P7.8 — the vendor audit package, from the ledger, the statements and the re
     await expect(callerFor(controller).audit.packageRelease({ packageRef: pkg.packageRef, note: "releasing to the accountant" })).rejects.toThrow(/preparer may not release/);
     const rel = await callerFor(mgr1).audit.packageRelease({ packageRef: pkg.packageRef, note: "Released to the external accountant for AP substantiation" });
     expect(rel.status).toBe("released");
+  }, 60_000);
+
+  /**
+   * "Byte-reproducible" must not depend on how the database chooses to read the rows.
+   *
+   * The test above failed in full-suite runs — "expected '<hash>' to be '<hash>'" between two prepares
+   * a few milliseconds apart — and passed every time on its own. The vendor bills were read with no
+   * ORDER BY, and vendorBills has two indexes that answer the query: (vendorId, vendorInvoiceNumber),
+   * which returns the bills in invoice-number order, and (financialEntityId, status), which returns
+   * them in status order. Which one the planner takes follows its row estimates, and background
+   * InnoDB work — purging the index entry a status change superseded, recalculating statistics —
+   * moves those at moments nobody controls. In one recorded full run the two prepares, 48 ms apart,
+   * listed the bills in invoice order and then in id order, and every item after them took a new
+   * sequence number. The invoice numbers are random, so it showed in about half the runs where the
+   * plan moved.
+   *
+   * This takes the luck out: it prepares the package once under each plan, and first proves the
+   * database really does answer the same query in two different orders under them.
+   */
+  it("names the same manifest whichever index the database reads the bills through", async () => {
+    const book = await org();
+    const bookkeeper = await member(book, ["bookkeeper"]), controller = await member(book, ["controller"]), mgr1 = await member(book, ["management"]), mgr2 = await member(book, ["management"]);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction, orgRef) VALUES (?, 'Plan Books Ltd.', 'corporation', 'CA-AB', ?)", [`FE-${rnd()}`, book]))[0].insertId);
+    const vendorRef = `VEN-${rnd()}`;
+    const [v] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (vendorRef, bookOrgRef, name, category, status) VALUES (?,?,?,'parts','active')", [vendorRef, book, `Plan Iron ${rnd()}`]);
+    // Three orders that disagree: by id the paid bill is first; by status (ready_to_pay sorts before
+    // paid in the enum) the approved bill is first; by invoice number the paid bill is first again.
+    const paidRef = `BILL-${rnd()}`, approvedRef = `BILL-${rnd()}`;
+    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, recordedByUserId, vendorInvoiceNumber, invoiceDate, receivedAt, dueAt, currency, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?,?,?,?,?, '2026-08-10', '2026-08-11 00:00:00', '2026-09-10 00:00:00', 'CAD', 50000, 0, 50000, 'match', 'paid')", [paidRef, entityId, v.insertId, bookkeeper, `VI-A-${rnd()}`]);
+    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, recordedByUserId, vendorInvoiceNumber, invoiceDate, receivedAt, dueAt, currency, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?,?,?,?,?, '2026-08-01', '2026-08-02 00:00:00', '2026-08-31 00:00:00', 'CAD', 4000000, 0, 4000000, 'match', 'needs_approval')", [approvedRef, entityId, v.insertId, bookkeeper, `VI-Z-${rnd()}`]);
+    await callerFor(mgr1).vendor.billApprove({ billRef: approvedRef, codingCategory: "fleet_capital" });
+    await callerFor(mgr2).vendor.billApprove({ billRef: approvedRef, codingCategory: "fleet_capital" });
+
+    const ignoring = async <T>(index: string, run: () => Promise<T>): Promise<T> => {
+      await pool.query(`ALTER TABLE vendorBills ALTER INDEX \`${index}\` IGNORED`);
+      try { return await run(); } finally { await pool.query(`ALTER TABLE vendorBills ALTER INDEX \`${index}\` NOT IGNORED`); }
+    };
+    // The query the package reads the bills with, as the database sees it — no ORDER BY.
+    const asRead = async () => ((await pool.query<mysql.RowDataPacket[]>("SELECT billRef FROM vendorBills WHERE vendorId = ? AND financialEntityId IN (?)", [v.insertId, entityId]))[0]).map(r => r.billRef as string);
+    const prepared = async () => {
+      const p = await callerFor(controller).audit.packagePrepare({ kind: "vendor", subjectRef: vendorRef, periodFrom: new Date("2026-08-01T00:00:00Z"), periodTo: new Date("2026-08-31T23:59:59Z"), recipient: "External accountant — year-end", purpose: "AP substantiation" });
+      return (await callerFor(controller).audit.packageGet({ packageRef: p.packageRef })).manifestHash;
+    };
+
+    const byInvoice = await ignoring("vendorBills_status_idx", async () => ({ order: await asRead(), hash: await prepared() }));
+    const byStatus = await ignoring("vendorBills_vendor_invoice_unique", async () => ({ order: await asRead(), hash: await prepared() }));
+    // The perturbation is real: the same unordered query comes back in two different orders...
+    expect(byInvoice.order).toEqual([paidRef, approvedRef]);
+    expect(byStatus.order).toEqual([approvedRef, paidRef]);
+    // ...and the package does not care.
+    expect(byStatus.hash).toBe(byInvoice.hash);
   }, 60_000);
 });
 

@@ -52,3 +52,44 @@ d("workforce belongs to the hiring organization and the person's organization", 
     await expect(callerFor(hrA).workforce.offboardingStatus({ offboardingRef: off.offboardingRef })).resolves.toBeTruthy();
   }, 60_000);
 });
+
+d("a hire names a person of the hiring organization (docs/register/WORKFORCE_HIRE_SCOPE.md)", () => {
+  /** An applicant of the HR caller's organization, through every required screening, ready to be decided. */
+  async function readyApplicant(hr: number) {
+    const app = await callerFor(hr).workforce.applicantCreate({ fullName: `Applicant ${rnd()}`, contact: {}, roleApplied: "Vac truck operator", source: "referral" });
+    for (const k of ["licence_verification", "driver_abstract", "references", "right_to_work", "road_test"] as const) await callerFor(hr).workforce.screeningRecord({ applicantRef: app.applicantRef, kind: k, result: "pass", evidenceRecordId: 1 });
+    return app.applicantRef;
+  }
+  const hire = (hr: number, applicantRef: string, userId: number) =>
+    callerFor(hr).workforce.applicantDecide({ applicantRef, decision: "hired", reason: "Clean abstract", userId, startDate: new Date("2026-10-20T00:00:00Z") });
+  const planCount = async (userId: number) => Number((await pool.query<mysql.RowDataPacket[]>("SELECT COUNT(*) n FROM onboardingPlans WHERE userId = ?", [userId]))[0][0]!.n);
+  const operatorCount = async (userId: number) => Number((await pool.query<mysql.RowDataPacket[]>("SELECT COUNT(*) n FROM operators WHERE userId = ?", [userId]))[0][0]!.n);
+
+  it("another organization's member is not found: no onboarding plan and no operator record is written for them", async () => {
+    const A = await org(), B = await org();
+    const hrA = await member(A, ["hr"]);
+    const personB = await member(B, ["driver"]);
+    await expect(hire(hrA, await readyApplicant(hrA), personB)).rejects.toMatchObject({ code: "NOT_FOUND", message: `User ${personB} not found` });
+    expect(await planCount(personB)).toBe(0);
+    expect(await operatorCount(personB)).toBe(0);
+    // Their own employer can still onboard them.
+    const hrB = await member(B, ["hr"]);
+    await expect(hire(hrB, await readyApplicant(hrB), personB)).resolves.toMatchObject({ status: "hired" });
+  }, 60_000);
+
+  it("a plan held in another organization is not revealed: the answer is not found, never a conflict", async () => {
+    const A = await org(), B = await org();
+    const hrA = await member(A, ["hr"]), hrB = await member(B, ["hr"]);
+    const personB = await member(B, ["driver"]);
+    await hire(hrB, await readyApplicant(hrB), personB);
+    await expect(hire(hrA, await readyApplicant(hrA), personB)).rejects.toMatchObject({ code: "NOT_FOUND", message: `User ${personB} not found` });
+  }, 60_000);
+
+  it("the hiring organization's own member is hired", async () => {
+    const A = await org();
+    const hrA = await member(A, ["hr"]);
+    const personA = await member(A, ["driver"]);
+    await expect(hire(hrA, await readyApplicant(hrA), personA)).resolves.toMatchObject({ status: "hired" });
+    expect(await planCount(personA)).toBe(1);
+  }, 60_000);
+});

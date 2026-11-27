@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
 import { getDb } from "./db";
+import { entityIdsInScope } from "./_core/entityScope";
 import { loadExceptionSources } from "./surfacesService";
 import { createRenewalSweepTicker, renewalQueueFor, runRenewalSweepForTenant, runScheduledRenewalSweep, slotKeyFor, RENEWAL_SWEEP_JOB } from "./renewalOperations";
 import { tutorAnswer } from "./_core/studyTutor";
@@ -31,6 +32,10 @@ async function member(orgRef: string, roles: string[]) {
 }
 const future = (days: number, from = Date.now()) => new Date(from + days * 86_400_000);
 async function db() { const x = await getDb(); if (!x) throw new Error("no db"); return x; }
+async function exceptionsFor(tenantId: string) {
+  const entityIds = await entityIdsInScope(await db(), { tenantId });
+  return loadExceptionSources({ tenantId, entityIds });
+}
 async function verified(worker: number, verifier: number, code: string, expiresAt: Date | null, issuedAt = future(-900)) {
   const up = await as(worker).trainingWallet.recordOwn({ code, boundary: "external_provider", documentRef: `DOC-${rnd()}`, certificateNumber: `N-${rnd()}`, issuedAt, expiresAt });
   await as(verifier).trainingWallet.verify({ holdingRef: up.holdingRef, method: "document_inspection", verificationSource: "Card sighted against issuer record", issuedAt, expiresAt });
@@ -48,8 +53,8 @@ d("tenant isolation", () => {
     const A = await org(), B = await org();
     const workerA = await member(A, ["driver"]);
     const up = await as(workerA).trainingWallet.recordOwn({ code: "FIRST_AID", boundary: "external_provider", documentRef: `DOC-${rnd()}`, issuedAt: future(-10), expiresAt: future(900) });
-    const srcA = await loadExceptionSources({ tenantId: A });
-    const srcB = await loadExceptionSources({ tenantId: B });
+    const srcA = await exceptionsFor(A);
+    const srcB = await exceptionsFor(B);
     expect(srcA.walletUnverified?.some(w => w.holdingRef === up.holdingRef)).toBe(true);
     expect(srcB.walletUnverified?.some(w => w.holdingRef === up.holdingRef)).toBe(false);
     // Through the router too: a safety user in B does not see A's item.
@@ -63,10 +68,11 @@ d("tenant isolation", () => {
     const entityId = 5_000_000 + Math.floor(Math.random() * 1_000_000);
     await pool.execute("INSERT INTO financialEntities (id, entityRef, legalName, taxpayerType, jurisdiction, fiscalYearEndMonth, fiscalYearEndDay, orgRef) VALUES (?,?,?,'corporation','AB',12,31,?)", [entityId, `FE-${rnd()}`, `entity ${rnd()}`, A]);
     const billRef = `BILL-${rnd()}`;
-    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, vendorInvoiceNumber, invoiceDate, receivedAt, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?, ?, 1, ?, NOW(), NOW(), 100, 5, 105, 'mismatch', 'mismatch')", [billRef, entityId, `INV-${rnd()}`]);
-    expect((await loadExceptionSources({ tenantId: A })).vendorBills.some(b => b.billRef === billRef)).toBe(true);
-    expect((await loadExceptionSources({ tenantId: B })).vendorBills.some(b => b.billRef === billRef)).toBe(false);
-    expect((await loadExceptionSources({ tenantId: "default" })).vendorBills.some(b => b.billRef === billRef)).toBe(false);
+    const [vendor] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO vendors (name, category, bookOrgRef) VALUES (?, 'parts', ?)", [`Vendor ${rnd()}`, A]);
+    await pool.execute("INSERT INTO vendorBills (billRef, financialEntityId, vendorId, vendorInvoiceNumber, invoiceDate, receivedAt, subtotalCents, taxAmountCents, totalCents, matchOutcome, status) VALUES (?, ?, ?, ?, NOW(), NOW(), 100, 5, 105, 'mismatch', 'mismatch')", [billRef, entityId, vendor.insertId, `INV-${rnd()}`]);
+    expect((await exceptionsFor(A)).vendorBills.some(b => b.billRef === billRef)).toBe(true);
+    expect((await exceptionsFor(B)).vendorBills.some(b => b.billRef === billRef)).toBe(false);
+    expect((await exceptionsFor("default")).vendorBills.some(b => b.billRef === billRef)).toBe(false);
   }, 60_000);
 
   it("2. readiness.forTime / forShift and shifts.eligibility answer 'not found' for a guessed user id from another organization", async () => {
@@ -187,7 +193,7 @@ d("automatic renewal sweep", () => {
     const [after] = await pool.execute<mysql.RowDataPacket[]>("SELECT verificationState, expiresAt FROM workerQualifications WHERE holdingRef = ?", [ref]);
     expect(after).toEqual(before);
     expect(await notices(`cred-renew:${ref}:%`)).toEqual([]);
-    const src = await loadExceptionSources({ tenantId: A });
+    const src = await exceptionsFor(A);
     const failure = src.trainingSweepFailures?.find(f => f.tenantId === A && f.failureKind === "NOTIFICATION_WRITE_FAILED");
     expect(failure).toBeTruthy();
     const ex = await as(s).surfaces.exceptions({ category: "workforce", limit: 500 });

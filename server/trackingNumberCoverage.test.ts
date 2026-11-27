@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
  * The artifacts of project rule §18 — the ones written on paper, read over a radio, or quoted in a
  * dispute. Adding a prefix here is a decision that it has become one of those.
  */
-const CANONICAL_PREFIXES = ["FT", "INV", "DLY", "SIG", "CR", "BB", "DSP", "WO", "ORG"] as const;
+const CANONICAL_PREFIXES = ["FT", "INV", "DLY", "SIG", "CR", "BB", "DSP", "WO", "ORG", "CN", "CON", "RSHT"] as const;   // v23.31: customer number, contract number, rate sheet number — read aloud, quoted on paper
 
 const serverFiles = readdirSync("server").filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts")).map(f => `server/${f}`);
 
@@ -36,7 +36,9 @@ describe("canonical tracking numbers come from the sequence", () => {
 
   it("mints each of them through nextTrackingNumber somewhere", () => {
     const all = serverFiles.map(f => readFileSync(f, "utf8")).join("\n");
-    const missing = CANONICAL_PREFIXES.filter(p => !new RegExp(`sequenceType: "${p}"`).test(all));
+    // v23.32 — INV and CR are minted from the ORGANIZATION's series (billingNumbers.mintScopedNumber → numberSeries.mintNumberInTx):
+    // the same row-locked counter, scoped per organization and written to the Document Control ledger.
+    const missing = CANONICAL_PREFIXES.filter(p => !new RegExp(`sequenceType: "${p}"`).test(all) && !new RegExp(`mintScopedNumber\\([^)]*"${p}"`).test(all));
     expect(missing, "a canonical prefix nothing mints from the sequence").toEqual([]);
   });
 

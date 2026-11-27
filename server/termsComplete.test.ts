@@ -68,7 +68,7 @@ d("terms complete the closeout", () => {
     const office = await withRole("office");
     const controller = await withRole("controller");
     const driver = await withRole("driver");
-    const entityId = 4_100_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB')", [`FE-${Math.random().toString(36).slice(2, 12)}`]))[0].insertId);   // F1 — a real book: a made-up entity id is "not found"
     const acctRef = key("CUST").slice(0, 40);
     await pool.execute("INSERT INTO customerAccounts (accountRef, financialEntityId, name) VALUES (?, ?, 'ABC Energy')", [acctRef, entityId]);
     const [job] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO jobs (jobCode, type, mode, customer, location, status, progress, createdAt) VALUES (?, 'hydrovac', 'hydrovac', 'ABC Energy', '10-22-045-06-W5', 'on_site', 0, NOW())", [key("JOB").slice(0, 40)]);
@@ -93,7 +93,7 @@ d("terms complete the closeout", () => {
 
   it("builds a COR package with a no-incidents statement and an insurance package over policies and claims, both naming their gaps", async () => {
     const safety = await withRole("safety");
-    const entityId = 4_200_000 + Math.floor(Math.random() * 90_000);
+    const entityId = Number((await pool.execute<mysql.ResultSetHeader>("INSERT INTO financialEntities (entityRef, legalName, taxpayerType, jurisdiction) VALUES (?, 'Fixture Books Ltd.', 'corporation', 'CA-AB')", [`FE-${Math.random().toString(36).slice(2, 12)}`]))[0].insertId);   // F1 — a real book: a made-up entity id is "not found"
     await pool.execute("INSERT INTO writtenProgramVersions (programKey, version, title, programType, financialEntityId, effectiveFrom, approvedByUserId, approvedAt, contentHash, createdAt) VALUES (?, 1, 'Hazard assessment program', 'safety', ?, '2026-01-01', 1, '2026-01-01', ?, NOW())", [key("HAZ").slice(0, 40), entityId, "b".repeat(64)]);
     const from = new Date("2026-08-01T00:00:00Z"), to = new Date("2026-08-31T23:59:59Z");
     const cor = await callerFor(safety).audit.packagePrepare({ kind: "cor", subjectRef: String(entityId), periodFrom: from, periodTo: to, recipient: "COR auditor — Energy Safety Canada", purpose: "Annual COR maintenance audit" });
@@ -108,7 +108,9 @@ d("terms complete the closeout", () => {
     expect(corGet.missing.map(m => m.itemKind)).not.toContain("written_program");
     expect(corGet.missing.map(m => m.itemKind)).not.toContain("incident");
     const [prov] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO insuranceProviders (providerRef, name, role, status, createdAt) VALUES (?, ?, 'insurer', 'active', NOW())", [key("PRV").slice(0, 40), key("Insurer").slice(0, 60)]);
-    await pool.execute("INSERT INTO insurancePolicies (policyRef, financialEntityId, policyType, insurerId, policyNumber, effectiveAt, expiresAt, status, annualPremium, coverageVerificationStatus, createdAt) VALUES (?, ?, 'commercial_auto', ?, 'CA-2026-771', '2026-01-01', '2026-12-31', 'active', 42000, 'coverage_verified', NOW())", [key("POL").slice(0, 40), entityId, Number(prov.insertId)]);
+    // Expiry relative to the clock, like every other policy fixture: a fixed 2026-12-31 drifted inside the Exception
+    // Centre's 90-day renewal window on 2026-10-02 and leaked a renewal exception into later suites (surfaces.test.ts).
+    await pool.execute("INSERT INTO insurancePolicies (policyRef, financialEntityId, policyType, insurerId, policyNumber, effectiveAt, expiresAt, status, annualPremium, coverageVerificationStatus, createdAt) VALUES (?, ?, 'commercial_auto', ?, 'CA-2026-771', DATE_SUB(NOW(), INTERVAL 60 DAY), DATE_ADD(NOW(), INTERVAL 300 DAY), 'active', 42000, 'coverage_verified', NOW())", [key("POL").slice(0, 40), entityId, Number(prov.insertId)]);
     const ins = await callerFor(safety).audit.packagePrepare({ kind: "insurance", subjectRef: String(entityId), periodFrom: from, periodTo: to, recipient: "Broker — renewal", purpose: "Renewal submission" });
     const insGet = await callerFor(safety).audit.packageGet({ packageRef: ins.packageRef });
     const pol = insGet.items.find(i => i.itemKind === "policy")!;

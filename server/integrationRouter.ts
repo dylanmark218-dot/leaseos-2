@@ -3,12 +3,13 @@
  * the inbound API for machines (`inboundRouter`, gated by integrationProcedure).
  */
 import { TRPCError } from "@trpc/server";
+import { requireCallerUnits } from "./unitScope";
 import { z } from "zod";
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { integrationProcedure, roleProcedure, router, type IntegrationContext } from "./_core/trpc";
 import { toCents } from "./_core/money";
-import { getDb } from "./db";
+import { getDb, ownershipScopeWhere } from "./db";
 import { INBOUND_FEEDS, drivingEvents, dutyRecords, faultCodes, fuelTransactions, inboundEvents, integrationClients, operators, telemetrySnapshots, units, webhookDeliveries, webhookSubscriptions, loadSenseGatewayFrames, loadSenseGatewayBindings, loadSenseCalibrationModels, loadSenseWeightSnapshots, loadSenseAxleWeights, measurementDevices, calibrationEvents, loads, financialEntities, coreRecordOwnership } from "../drizzle/schema";
 import { intakeDecision, type Feed } from "./_core/integrationGateway";
 import { dispatchWebhooks } from "./webhookDispatchService";
@@ -17,6 +18,7 @@ import { resolveActingScope } from "./_core/actingScope";
 import { frameKey, validateGatewayFrame } from "./_core/loadSenseProtocol";
 import { applyCalibration, assessWeightStability, buildWeightSnapshot, fitMultiPointCalibration, legalAxleDetermination } from "./_core/loadSense";
 import { assignRecordOwner, recordBelongsToOrganization, type OwnedRecordType } from "./_core/coreRecordOwnership";
+import { EgressRefused, checkEgressUrl } from "./_core/egressGuard";
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -63,12 +65,14 @@ export const integrationRouter = router({
   loadSenseBindGateway: roleProcedure("integration.loadSenseBindGateway")
     .input(z.object({ gatewayDeviceRef: z.string().min(1).max(96), measurementDeviceId: z.number().int().positive(), unitId: z.number().int().positive(), trailerId: z.number().int().positive().optional(), tareKg: z.number().nonnegative(), channelConfig: z.record(z.string(), z.object({ label: z.string().min(1).max(160), configuredLimitKg: z.number().positive().optional(), limitSource: z.string().max(300).optional() })).optional() }))
     .mutation(async ({ ctx, input }) => {
+      // CP1.5 — the unit and the trailer, by the canonical check and first: another organization's is not
+      // found, like a missing one. (The trailer was not checked at all; the unit was, but as a precondition.)
+      await requireCallerUnits(ctx.user.id, { unitId: input.unitId, trailerId: input.trailerId });
       const db = await dbOrThrow();
       const orgRef = (await resolveActingScope(db, ctx.user.id)).tenantId;
-      const unitOwned = await recordBelongsToOrganization(db, orgRef, "unit", input.unitId);
       const device = (await db.select({ id: measurementDevices.id, financialEntityId: measurementDevices.financialEntityId, status: measurementDevices.status, deviceType: measurementDevices.deviceType }).from(measurementDevices).where(eq(measurementDevices.id, input.measurementDeviceId)).limit(1))[0];
       const deviceOwned = device ? await recordBelongsToOrganization(db, orgRef, "financial_entity", device.financialEntityId) : false;
-      if (!unitOwned || !device || !deviceOwned || device.status !== "active" || !["onboard_load_sensor", "load_cell"].includes(device.deviceType)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gateway binding requires an owned unit and an active owned LoadSense-capable measurement device" });
+      if (!device || !deviceOwned || device.status !== "active" || !["onboard_load_sensor", "load_cell"].includes(device.deviceType)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Gateway binding requires an owned unit and an active owned LoadSense-capable measurement device" });
       const existing = (await db.select({ id: loadSenseGatewayBindings.id }).from(loadSenseGatewayBindings).where(and(eq(loadSenseGatewayBindings.orgRef, orgRef), eq(loadSenseGatewayBindings.gatewayDeviceRef, input.gatewayDeviceRef))).limit(1))[0];
       const values = { measurementDeviceId: input.measurementDeviceId, unitId: input.unitId, trailerId: input.trailerId ?? null, tareKg: input.tareKg, channelConfigJson: input.channelConfig ? JSON.stringify(input.channelConfig) : null, status: "active" as const, boundByUserId: ctx.user.id };
       if (existing) await db.update(loadSenseGatewayBindings).set(values).where(eq(loadSenseGatewayBindings.id, existing.id));
@@ -131,6 +135,9 @@ export const integrationRouter = router({
       const key = mfaKey();
       if (!key) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Webhook secrets need LEASEOS_PORTAL_MFA_KEY on the server; it is not configured" });
       if (!/^https:\/\//.test(input.url)) throw new TRPCError({ code: "BAD_REQUEST", message: "Webhooks are delivered over https only" });
+      // Static policy now (main's egress guard), so a private or loopback destination is refused
+      // when it is saved; delivery re-checks the resolved address at connect time (egressPost).
+      try { checkEgressUrl(input.url); } catch (e) { if (e instanceof EgressRefused) throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); throw e; }
       const secret = randomBytes(32).toString("base64url");
       const subscriptionRef = ref("WH");
       await db.insert(webhookSubscriptions).values({ orgRef, subscriptionRef, name: input.name, url: input.url, secretEnc: encryptSecret(secret, key), eventTypesJson: JSON.stringify(input.eventTypes), createdByUserId: ctx.user.id });
@@ -276,8 +283,22 @@ export const inboundRouter = router({
         await db.insert(fuelTransactions).values({ fuelRef, financialEntityId, unitId: unit.id, vendorName: typeof p.vendorName === "string" ? p.vendorName.slice(0, 220) : `${i.name} feed`, jurisdiction: typeof p.jurisdiction === "string" ? p.jurisdiction : null, jurisdictionSource: typeof p.jurisdiction === "string" ? "fleet_card_statement" : "unknown", occurredAt: new Date(String(p.occurredAt)), fuelType: (["diesel", "gasoline", "def", "propane", "cng", "lng", "electric_charge", "other"].includes(String(p.fuelType)) ? String(p.fuelType) : "other") as never, quantity: p.quantity as number, quantityUnit: typeof p.quantityUnit === "string" ? p.quantityUnit.slice(0, 12) : "L", totalCents: toCents(p.total as number)!, odometerKm: typeof p.odometerKm === "number" ? p.odometerKm : null, payerType: "company", purpose: "company_vehicle_operation", financialTreatment: "company_operating_expense", reimbursementStatus: "not_applicable", privateToFueler: false, hosRuleConclusion: "unknown", status: "needs_review" } as never);
         resultKind = "fuelTransaction"; resultRef = fuelRef;
       } else if (input.feed === "eld_duty_status") {
-        const op = (await db.select({ id: operators.id }).from(operators).where(eq(operators.name, String(p.operatorRef))).limit(1))[0];
-        if (!op || !(await recordBelongsToOrganization(db, i.orgRef, "operator", op.id))) { await db.insert(inboundEvents).values({ orgRef: i.orgRef, inboundRef, clientId: i.clientId, feed: input.feed, idempotencyKey: input.idempotencyKey, payloadJson, payloadHash, status: "rejected", rejectionReason: `Operator ${String(p.operatorRef)} is not on record for this organization`, receivedAt }); return { inboundRef, status: "rejected" as const, refusals: [`Operator ${String(p.operatorRef)} is not on record for this organization`] }; }
+        // A duty status names its driver by `operatorRef`, today a name. A name is not an identity: it is looked up
+        // only among this client's organization's operators, and it resolves only when exactly one carries it.
+        // Two or more is refused as ambiguous — never the first row the database returns — and the event is
+        // kept as rejected, attributed to nobody. Interim rule: LISO-01 replaces name resolution with confirmed
+        // external identifiers (docs/lisos/LISO_00_ARCHITECTURE_LOCK.md §4), after which a name resolves nothing.
+        const named = await db.select({ id: operators.id }).from(operators)
+          .where(and(eq(operators.name, String(p.operatorRef)), ownershipScopeWhere("operator", operators.id, { tenantId: i.orgRef }))).limit(2);
+        // The one resolved row is confirmed with the canonical ownership predicate every other feed here uses.
+        const op = named.length === 1 && (await recordBelongsToOrganization(db, i.orgRef, "operator", named[0]!.id)) ? named[0]! : null;
+        if (!op) {
+          const reason = named.length === 0
+            ? `Operator ${String(p.operatorRef)} is not on record for this organization`
+            : `Operator ${String(p.operatorRef)} is ambiguous: more than one operator in this organization has that name, so the duty status was attributed to no one; send the driver's identifier instead of a name`;
+          await db.insert(inboundEvents).values({ orgRef: i.orgRef, inboundRef, clientId: i.clientId, feed: input.feed, idempotencyKey: input.idempotencyKey, payloadJson, payloadHash, status: "rejected", rejectionReason: reason.slice(0, 400), receivedAt });
+          return { inboundRef, status: "rejected" as const, refusals: [reason] };
+        }
         const ins = await db.insert(dutyRecords).values({ operatorId: op.id, dutyStatus: p.dutyStatus as never, startedAt: new Date(String(p.startedAt)), endedAt: typeof p.endedAt === "string" ? new Date(p.endedAt) : null, latitude: typeof p.latitude === "number" ? p.latitude : null, longitude: typeof p.longitude === "number" ? p.longitude : null, jurisdiction: typeof p.jurisdiction === "string" ? p.jurisdiction : null, source: `integration:${i.clientRef}` } as never);
         resultKind = "dutyRecord"; resultRef = String(Number(ins[0]?.insertId ?? 0));
       } else if (input.feed === "gps_position") { resultKind = "positionEvidence"; resultRef = inboundRef; }
