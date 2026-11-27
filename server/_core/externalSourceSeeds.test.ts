@@ -470,7 +470,7 @@ d("seeding into the database", () => {
   it("persists status, source URL, rate limit and retrieval date", async () => {
     await seedExternalDataSources();
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      "SELECT sourceKey, status, sourceUrl, rateLimitCalls, rateLimitWindowSeconds, requiresApiKey, retrievedAt, verifiedAt FROM externalDataSources WHERE sourceKey IN ('ab511','on511','osm','aer_st37')"
+      "SELECT sourceKey, status, sourceUrl, rateLimitCalls, rateLimitWindowSeconds, requiresApiKey, retrievedAt, verifiedAt FROM externalDataSources WHERE sourceKey IN ('ab511','on511','osm','aer_st37','tc_vehicle_recalls')"
     );
     const map = new Map(rows.map(r => [r.sourceKey, r]));
 
@@ -485,6 +485,7 @@ d("seeding into the database", () => {
     expect(map.get("osm")!.retrievedAt).not.toBeNull();
 
     expect(map.get("on511")!.sourceUrl).toBe("https://511on.ca/developers/doc");
+    expect(map.get("tc_vehicle_recalls")!.sourceUrl).toBe(byKey("tc_vehicle_recalls").sourceUrl);
 
     expect(map.get("aer_st37")!.status).toBe("unverified");
   });
@@ -501,6 +502,15 @@ d("seeding into the database", () => {
       "SELECT sourceUrl FROM externalDataSources WHERE sourceKey='on511'"
     );
     expect(rows[0].sourceUrl).toBe("https://511on.ca/developers/doc");
+    const reviewedUrl = "https://example.org/reviewed-source";
+    await pool.execute("UPDATE externalDataSources SET sourceUrl=? WHERE sourceKey='on511'", [reviewedUrl]);
+    try {
+      await seedExternalDataSources();
+      const [reviewed] = await pool.execute<mysql.RowDataPacket[]>("SELECT sourceUrl FROM externalDataSources WHERE sourceKey='on511'");
+      expect(reviewed[0].sourceUrl).toBe(reviewedUrl);
+    } finally {
+      await pool.execute("UPDATE externalDataSources SET sourceUrl=? WHERE sourceKey='on511'", [rows[0].sourceUrl]);
+    }
   });
 
   it("does not downgrade a row somebody has since verified", async () => {
