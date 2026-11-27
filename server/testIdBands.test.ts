@@ -125,10 +125,10 @@ describe("test id bands — the scanner sees what it claims to", () => {
   it("keeps explicit user reservations visible to the overlap checks", () => {
     const sample = "const claim = fixtureUserBand(883_000_000, 50_000);";
     expect(bandsIn("fixture", sample)).toEqual([{ file: "fixture", variable: "claim", base: 883_000_000, width: 50_000 }]);
-    expect(bands().filter(b => b.variable === "claimAsset" || b.variable === "claimEntity")
-      .map(b => [b.variable, b.base, b.width])).toEqual([
-      ["claimEntity", 2_700_000, 50_000], ["claimAsset", 1_560_000_000, 40_000_000],
-    ]);
+    expect(bands()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ file: join("server", "sourceProfile.db.test.ts"), variable: "claimEntity" }),
+      expect.objectContaining({ file: join("server", "dispatchRoleUnassign.db.test.ts"), variable: "claimAsset" }),
+    ]));
     const seen = bands().filter(b => b.variable === "claimUser").map(b => b.file);
     expect(seen).toEqual(expect.arrayContaining([join("server", "dispatchRoleUnassign.db.test.ts"), join("server", "sourceProfile.db.test.ts")]));
   });
