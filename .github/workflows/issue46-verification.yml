@@ -31,4 +31,6 @@ jobs:
       - name: Targeted fixture and widget suites
         run: bash scripts/verify-issue46-db.sh targeted
       - name: Two clean full gates
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
         run: bash scripts/verify-issue46-db.sh full
