@@ -87,7 +87,9 @@ gate "3b. Migration 0207 (formerly 0170) backfill, verified against this databas
 bash scripts/verify-migration-0207.sh
 
 gate "4. Typecheck"
-pnpm exec tsc --noEmit
+# Both TypeScript projects exceed Node 22's default 2 GiB heap on hosted runners.
+tsc_node_options="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4608"
+NODE_OPTIONS="$tsc_node_options" pnpm exec tsc --noEmit
 
 # --- test-file typecheck ratchet -------------------------------------------
 # tsconfig.json excludes **/*.test.ts, so no test file has ever been type-checked.
@@ -102,7 +104,7 @@ pnpm exec tsc --noEmit
 # The compiler's exit status is kept (scripts/test-file-ratchet.sh). The one-line version
 # piped tsc into `grep -c … || true`, which reported "clean" when tsc could not run at all —
 # reproduced 2026-09-30 with a missing tsconfig: tsc exit 1, count 0, gate clean.
-bash scripts/test-file-ratchet.sh tsconfig.tests.json 0
+NODE_OPTIONS="$tsc_node_options" bash scripts/test-file-ratchet.sh tsconfig.tests.json 0
 
 gate "5. Procedure census: no bare protectedProcedure, every ungated procedure pinned"
 # From the syntax tree, over all of server/, not a grep over a filename glob. The glob
