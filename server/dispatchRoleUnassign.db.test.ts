@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
-import { fixtureUserBand } from "./fixtures/fixtureUsers";
+import { fixtureRecordBand, fixtureUserBand } from "./fixtures/fixtureUsers";
 
 const DB_URL = process.env.DATABASE_URL;
 
@@ -56,18 +56,18 @@ async function job(orgRef: string) {
  * suite's work order invisible to its own mechanic. Explicit ids keep this suite out of the range
  * anyone hardcodes, without changing another suite to accommodate this one.
  */
-let assetId = 1_560_000_000 + Math.floor(Math.random() * 40_000_000);
-const nextAssetId = () => assetId++;
+const claimAsset = fixtureRecordBand(1_560_000_000, 40_000_000);
 
 async function unit(orgRef: string) {
-  const id = nextAssetId();
-  await pool.execute("INSERT INTO units (id, unitNumber, vehicleType, company, maintenanceStatus) VALUES (?, ?, 'vacuum_truck', 'ABC', 'clear')", [id, `U-${rnd()}`]);
+  const id = await claimAsset(pool, "units", candidate =>
+    pool.execute("INSERT INTO units (id, unitNumber, vehicleType, company, maintenanceStatus) VALUES (?, ?, 'vacuum_truck', 'ABC', 'clear')", [candidate, `U-${rnd()}`]));
   await pool.execute("INSERT INTO coreRecordOwnership (orgRef, recordType, recordId, assignedByUserId) VALUES (?, 'unit', ?, 1)", [orgRef, id]);
   return id;
 }
 async function operator(orgRef: string) {
-  const id = nextAssetId();
-  await pool.execute("INSERT INTO operators (id, userId, name, licenseExpiresAt) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 400 DAY))", [id, await claimUser(pool), `Op ${rnd()}`]);
+  const userId = await claimUser(pool);
+  const id = await claimAsset(pool, "operators", candidate =>
+    pool.execute("INSERT INTO operators (id, userId, name, licenseExpiresAt) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 400 DAY))", [candidate, userId, `Op ${rnd()}`]));
   await pool.execute("INSERT INTO coreRecordOwnership (orgRef, recordType, recordId, assignedByUserId) VALUES (?, 'operator', ?, 1)", [orgRef, id]);
   return id;
 }

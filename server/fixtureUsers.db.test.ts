@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
-import { fixtureUserBand } from "./fixtures/fixtureUsers";
+import { fixtureRecordBand, fixtureUserBand } from "./fixtures/fixtureUsers";
 
 const url = process.env.DATABASE_URL;
 const suite = url ? describe : describe.skip;
 
-// One connection per case. These four temporary tables shadow the real ones
+// One connection per case. Its temporary tables shadow the real ones
 // only on that connection, so even the deliberately exhausted windows are private.
 suite("user identity reservation on a reused fixture database", () => {
   let db: mysql.Connection;
@@ -47,5 +47,19 @@ suite("user identity reservation on a reused fixture database", () => {
   it("surfaces unexpected insert failures on their first occurrence", async () => {
     await db.query("ALTER TABLE users ADD CONSTRAINT refuse_fixture CHECK (id <> 1)");
     await expect(fixtureUserBand(1, 1)(db)).rejects.toMatchObject({ errno: 4025 });
+  });
+
+  it("preserves an existing entity and surfaces a duplicate business key", async () => {
+    await db.query("CREATE TEMPORARY TABLE financialEntities (id INT PRIMARY KEY, entityRef VARCHAR(32) UNIQUE)");
+    await db.query("INSERT INTO financialEntities VALUES (10, 'original')");
+    const slots = 2;
+    const claim = fixtureRecordBand(10, slots);
+    const insert = (ref: string) => (id: number) =>
+      db.execute("INSERT INTO financialEntities VALUES (?, ?)", [id, ref]);
+    await expect(claim(db, "financialEntities", insert("original"))).rejects.toMatchObject({ code: "ER_DUP_ENTRY" });
+    expect(await claim(db, "financialEntities", insert("new"))).toBe(11);
+    await expect(claim(db, "financialEntities", insert("another"))).rejects.toThrow("band exhausted");
+    const [rows] = await db.query<mysql.RowDataPacket[]>("SELECT entityRef FROM financialEntities ORDER BY id");
+    expect(rows.map(row => row.entityRef)).toEqual(["original", "new"]);
   });
 });

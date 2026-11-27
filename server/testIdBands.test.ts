@@ -62,8 +62,8 @@ import { describe, expect, it } from "vitest";
 /** `let <name> = 20_000_000 + Math.floor(Math.random() * 60_000)` → variable, base and width. */
 const BAND = /let\s+(\w+)\s*=\s*([0-9_]+)\s*\+\s*Math\.floor\(\s*Math\.random\(\)\s*\*\s*([0-9_]+)\s*\)/g;
 
-// Explicit user reservations use the same base/width contract as random-start bands.
-const USER_BAND = /const\s+(\w+)\s*=\s*fixtureUserBand\(\s*([0-9_]+)\s*,\s*([0-9_]+)\s*\)/g;
+// Explicit fixture reservations use the same base/width contract as random-start bands.
+const RESERVED_BAND = /const\s+(\w+)\s*=\s*fixture(?:User|Record)Band\(\s*([0-9_]+)\s*,\s*([0-9_]+)\s*\)/g;
 
 const num = (s: string) => Number(s.replace(/_/g, ""));
 
@@ -99,7 +99,7 @@ function testFiles(): string[] {
 /** The bands declared in one source text. Exported shape, tested below on fixtures. */
 function bandsIn(file: string, body: string): Band[] {
   const source = stripComments(body);
-  return [BAND, USER_BAND].flatMap(pattern =>
+  return [BAND, RESERVED_BAND].flatMap(pattern =>
     [...source.matchAll(pattern)].map(m => ({ file, variable: m[1]!, base: num(m[2]!), width: num(m[3]!) })));
 }
 
@@ -125,6 +125,10 @@ describe("test id bands — the scanner sees what it claims to", () => {
   it("keeps explicit user reservations visible to the overlap checks", () => {
     const sample = "const claim = fixtureUserBand(883_000_000, 50_000);";
     expect(bandsIn("fixture", sample)).toEqual([{ file: "fixture", variable: "claim", base: 883_000_000, width: 50_000 }]);
+    expect(bands().filter(b => b.variable === "claimAsset" || b.variable === "claimEntity")
+      .map(b => [b.variable, b.base, b.width])).toEqual([
+      ["claimEntity", 2_700_000, 50_000], ["claimAsset", 1_560_000_000, 40_000_000],
+    ]);
     const seen = bands().filter(b => b.variable === "claimUser").map(b => b.file);
     expect(seen).toEqual(expect.arrayContaining([join("server", "dispatchRoleUnassign.db.test.ts"), join("server", "sourceProfile.db.test.ts")]));
   });

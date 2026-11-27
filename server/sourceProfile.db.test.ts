@@ -18,7 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
-import { fixtureUserBand } from "./fixtures/fixtureUsers";
+import { fixtureRecordBand, fixtureUserBand } from "./fixtures/fixtureUsers";
 import { sourceProfileFacts, sourceProfiles } from "../drizzle/schema";
 import { FACT_CONFIDENCES, FACT_KEYS, FACT_SOURCE_KINDS, SOURCE_KINDS, VERIFICATION_STATUSES } from "../shared/sourceProfileVocabulary";
 
@@ -27,7 +27,7 @@ const d = DB_URL ? describe : describe.skip;
 let pool: mysql.Pool;
 const claimUser = fixtureUserBand(720_000_000, 50_000);
 /** Explicit financial-entity ids, in their own declared band (customerCommercial holds 2.2M). */
-let entitySeq = 2_700_000 + Math.floor(Math.random() * 50_000);
+const claimEntity = fixtureRecordBand(2_700_000, 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 beforeAll(() => { if (DB_URL) pool = mysql.createPool({ uri: DB_URL, connectionLimit: 6 }); });
 afterAll(async () => { await pool?.end(); });
@@ -41,9 +41,8 @@ async function member(orgRef: string, roles: string[]) {
   return userId;
 }
 async function entity(orgRef: string) {
-  const id = entitySeq++;
-  await pool.execute("INSERT INTO financialEntities (id, entityRef, legalName, taxpayerType, jurisdiction, fiscalYearEndMonth, fiscalYearEndDay, orgRef) VALUES (?,?,?,'corporation','AB',12,31,?)", [id, `FE-${rnd()}`, `entity ${rnd()}`, orgRef]);
-  return id;
+  return claimEntity(pool, "financialEntities", id =>
+    pool.execute("INSERT INTO financialEntities (id, entityRef, legalName, taxpayerType, jurisdiction, fiscalYearEndMonth, fiscalYearEndDay, orgRef) VALUES (?,?,?,'corporation','AB',12,31,?)", [id, `FE-${rnd()}`, `entity ${rnd()}`, orgRef]));
 }
 async function location() {
   const [r] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO locationIdentities (name, surfaceLsd, operator, lease) VALUES (?,?,?,?)", [`North Ridge ${rnd()}`, "04-12-034-05W5", "free text operator", "lease 12"]);
