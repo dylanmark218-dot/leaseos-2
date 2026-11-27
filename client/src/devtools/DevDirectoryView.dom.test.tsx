@@ -11,7 +11,7 @@ describe("the directory list", () => {
   it("lists every route with its preview label and access summary, and counts them", () => {
     render(<DevDirectoryView {...devDirectoryProps()} />);
     expect(screen.getByTestId("route-count").textContent).toBe(`${fixtureRoutes.length} of ${fixtureRoutes.length} routes`);
-    const billing = screen.getByRole("button", { name: /\/billing Billing dashboard/ });
+    const billing = screen.getByRole("button", { name: /\/billing\s*Billing dashboard/ });
     expect(billing.textContent).toContain("needs sign-in");
     expect(billing.textContent).toContain("1 gated · 1 ungated (publicProcedure) · 1 unknown · 1 not in router");
     expect(billing.textContent).toContain("2 tests");
