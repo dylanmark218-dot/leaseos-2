@@ -3871,6 +3871,7 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   /* ---- 0233: approved external source registry (server/sourceRegistryRouter.ts) ---- */
   "sourceRegistry.list": "source.directory.read",
   "sourceRegistry.get": "source.directory.read",
+  "sourceRegistry.usage": "source.directory.read",
   "sourceRegistry.health": "source.health.review",
   "sourceRegistry.seed": "source.registry.submit",
   "sourceRegistry.create": "source.registry.submit",

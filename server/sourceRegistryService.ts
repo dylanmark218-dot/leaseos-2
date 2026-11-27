@@ -30,6 +30,8 @@ import {
   type EndpointInput, type EndpointMethod, type RegistryAction, type RegistryDecision, type RegistryPurpose, type RegistryRefusalCode,
   type SourceLifecycle,
 } from "./_core/sourceRegistry";
+import { sourceLicenceLookup } from "./_core/externalSourceSeeds";
+import type { UsageIntent } from "./_core/externalDataRegistry";
 import { ENDPOINT_SEEDS, REVIEW_SEEDS } from "./_core/sourceRegistrySeeds";
 
 export type SourceRegistryErrorCode = RegistryRefusalCode | "not_found" | "conflict" | "invalid" | "separation_of_duties";
@@ -107,10 +109,20 @@ export async function listSources() {
   }));
 }
 
-export async function getSource(sourceKey: string) {
-  const db = await dbOrThrow();
+async function findSource(db: Db, sourceKey: string) {
   const s = (await db.select().from(externalDataSources).where(eq(externalDataSources.sourceKey, sourceKey)).limit(1))[0];
   if (!s) throw new SourceRegistryError("not_found", `No source ${sourceKey} in the registry`);
+  return s;
+}
+
+export async function getSourceUsage(sourceKey: string, intent: UsageIntent) {
+  const s = await findSource(await dbOrThrow(), sourceKey);
+  return { ...sourceLicenceLookup(s, intent), lifecycle: s.lifecycle };
+}
+
+export async function getSource(sourceKey: string) {
+  const db = await dbOrThrow();
+  const s = await findSource(db, sourceKey);
   const endpoints = await db.select().from(externalSourceEndpoints).where(eq(externalSourceEndpoints.externalDataSourceId, s.id)).orderBy(externalSourceEndpoints.endpointKey);
   const approvals = await db.select().from(externalSourceApprovals).where(eq(externalSourceApprovals.externalDataSourceId, s.id)).orderBy(desc(externalSourceApprovals.id)).limit(20);
   const events = await db.select().from(externalSourceEvents).where(eq(externalSourceEvents.externalDataSourceId, s.id)).orderBy(desc(externalSourceEvents.id)).limit(50);

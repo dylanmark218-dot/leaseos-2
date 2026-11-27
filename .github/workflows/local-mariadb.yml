@@ -1,0 +1,50 @@
+name: Local MariaDB recovery
+on:
+  pull_request:
+    paths:
+      - .github/workflows/local-mariadb.yml
+      - scripts/ci-gate.sh
+      - scripts/local-db-gate.sh
+      - scripts/test-local-db-gate.sh
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Exercise preflight and a mid-gate outage on the runner's own service
+        env:
+          DATABASE_URL: mysql://leaseos46@127.0.0.1:3306/leaseos46_preflight
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mariadb-server mariadb-client
+          sudo service mariadb start
+          sudo mariadb -e "CREATE USER 'leaseos46'@'127.0.0.1'; CREATE USER 'leaseos46'@'localhost';"
+          sudo service mariadb stop
+          if systemctl is-active --quiet mariadb; then exit 1; fi
+
+          sudo env DATABASE_URL="$DATABASE_URL" bash scripts/ci-gate.sh --local --check
+          pid=$(systemctl show --property=MainPID --value mariadb)
+          [[ $pid -gt 0 ]]
+          bash scripts/ci-gate.sh --local --check
+          [[ $pid == "$(systemctl show --property=MainPID --value mariadb)" ]]
+
+          fixture=$(mktemp -d)
+          mkdir -p "$fixture/scripts" "$fixture/logs"
+          cp scripts/local-db-gate.sh "$fixture/scripts/"
+          cat > "$fixture/scripts/ci-gate.sh" <<'GATE'
+          set -eu
+          echo invoked >> calls
+          service mariadb stop
+          exit 23
+          GATE
+          rc=0
+          sudo env DATABASE_URL="$DATABASE_URL" LEASEOS_DB_LOG_DIR="$fixture/logs" \
+            bash "$fixture/scripts/local-db-gate.sh" >"$fixture/run.log" 2>&1 || rc=$?
+          [[ $rc == 23 && $(wc -l < "$fixture/calls") == 1 ]]
+          grep -Fq 'gate failed; database unreachable' "$fixture/run.log"
+          sudo grep -Frq 'gate failed; database unreachable' "$fixture/logs"
+          if systemctl is-active --quiet mariadb; then exit 1; fi

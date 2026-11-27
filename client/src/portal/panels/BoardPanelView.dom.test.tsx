@@ -91,7 +91,7 @@ describe("acknowledgement is asked only of somebody who owes one", () => {
 
   it("counts a bulletin waiting on you on its tab", () => {
     render(<BoardPanelView {...boardProps()} />);
-    expect(screen.getByRole("button", { name: /Safety · 1/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Safety\s*· 1/ })).toBeInTheDocument();
   });
 });
 
