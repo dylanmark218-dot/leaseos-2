@@ -18,13 +18,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
+import { fixtureUserBand } from "./fixtures/fixtureUsers";
 import { sourceProfileFacts, sourceProfiles } from "../drizzle/schema";
 import { FACT_CONFIDENCES, FACT_KEYS, FACT_SOURCE_KINDS, SOURCE_KINDS, VERIFICATION_STATUSES } from "../shared/sourceProfileVocabulary";
 
 const DB_URL = process.env.DATABASE_URL;
 const d = DB_URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let seq = 720_000_000 + Math.floor(Math.random() * 50_000);
+const claimUser = fixtureUserBand(720_000_000, 50_000);
 /** Explicit financial-entity ids, in their own declared band (customerCommercial holds 2.2M). */
 let entitySeq = 2_700_000 + Math.floor(Math.random() * 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
@@ -34,7 +35,7 @@ afterAll(async () => { await pool?.end(); });
 const callerFor = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 async function org() { const orgRef = `ORG-${rnd()}`; await pool.execute("INSERT INTO organizations (orgRef, name, status) VALUES (?,?,'active')", [orgRef, `o ${orgRef}`]); return orgRef; }
 async function member(orgRef: string, roles: string[]) {
-  const userId = seq++;
+  const userId = await claimUser(pool);
   for (const role of roles) await pool.execute("INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?,'global',1,NOW())", [userId, role]);
   await pool.execute("INSERT INTO organizationMemberships (membershipRef, orgRef, userId, membershipType, status, effectiveFrom, createdByUserId) VALUES (?,?,?,'employee','active','2020-01-01',1)", [`MEM-${rnd()}`, orgRef, userId]);
   return userId;

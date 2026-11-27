@@ -62,6 +62,9 @@ import { describe, expect, it } from "vitest";
 /** `let <name> = 20_000_000 + Math.floor(Math.random() * 60_000)` → variable, base and width. */
 const BAND = /let\s+(\w+)\s*=\s*([0-9_]+)\s*\+\s*Math\.floor\(\s*Math\.random\(\)\s*\*\s*([0-9_]+)\s*\)/g;
 
+// Explicit user reservations use the same base/width contract as random-start bands.
+const USER_BAND = /const\s+(\w+)\s*=\s*fixtureUserBand\(\s*([0-9_]+)\s*,\s*([0-9_]+)\s*\)/g;
+
 const num = (s: string) => Number(s.replace(/_/g, ""));
 
 /** The largest value a signed MySQL INT holds; every id these bands produce lands in one. */
@@ -95,7 +98,9 @@ function testFiles(): string[] {
 
 /** The bands declared in one source text. Exported shape, tested below on fixtures. */
 function bandsIn(file: string, body: string): Band[] {
-  return [...stripComments(body).matchAll(BAND)].map(m => ({ file, variable: m[1]!, base: num(m[2]!), width: num(m[3]!) }));
+  const source = stripComments(body);
+  return [BAND, USER_BAND].flatMap(pattern =>
+    [...source.matchAll(pattern)].map(m => ({ file, variable: m[1]!, base: num(m[2]!), width: num(m[3]!) })));
 }
 
 function bands(): Band[] {
@@ -115,6 +120,13 @@ describe("test id bands — the scanner sees what it claims to", () => {
     expect(bandsIn("fixture", fixture).map(b => [b.variable, b.base, b.width])).toEqual([
       ["seq", 20_000_000, 60_000], ["userSeq", 380_000, 50_000], ["nextId", 910_000, 50_000], ["assetId", 1_400_000_000, 40_000_000],
     ]);
+  });
+
+  it("keeps explicit user reservations visible to the overlap checks", () => {
+    const sample = "const claim = fixtureUserBand(883_000_000, 50_000);";
+    expect(bandsIn("fixture", sample)).toEqual([{ file: "fixture", variable: "claim", base: 883_000_000, width: 50_000 }]);
+    const seen = bands().filter(b => b.variable === "claimUser").map(b => b.file);
+    expect(seen).toEqual(expect.arrayContaining([join("server", "dispatchRoleUnassign.db.test.ts"), join("server", "sourceProfile.db.test.ts")]));
   });
 
   it("walks nested directories, not only the top of server/", () => {
