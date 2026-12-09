@@ -27,7 +27,12 @@ async function org() { const orgRef = `ORG-${rnd()}`; await pool.execute("INSERT
 async function member(orgRef: string, roles: string[]) {
   const userId = seq++;
   await pool.execute("INSERT INTO organizationMemberships (membershipRef, orgRef, userId, membershipType, status, effectiveFrom, createdByUserId) VALUES (?,?,?,'employee','active','2020-01-01',1)", [`MEM-${rnd()}`, orgRef, userId]);
-  for (const role of roles) await pool.execute("INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?,'global',1,NOW())", [userId, role]);
+  for (const role of roles) await pool.execute("INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?, 'global',1,NOW())", [userId, role]);
+  return userId;
+}
+async function platformAdmin() {
+  const userId = seq++;
+  await pool.execute("INSERT INTO users (id, openId, role) VALUES (?,?,'admin')", [userId, `compliance-admin-${userId}-${rnd()}`]);
   return userId;
 }
 const future = (days: number, from = Date.now()) => new Date(from + days * 86_400_000);
@@ -324,41 +329,59 @@ d("source review", () => {
 
   it("18/19. two people make a source trusted, audited; a decided source is immutable and cannot be deleted", async () => {
     const A = await org();
-    const s1 = await member(A, ["safety"]), s2 = await member(A, ["safety"]), driver = await member(A, ["driver"]);
+    const s1 = await member(A, ["safety"]), driver = await member(A, ["driver"]);
+    const p1 = await platformAdmin(), p2 = await platformAdmin();
     const ref = await source();
     await expect(as(driver).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect((await as(s1).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note })).reviewStatus).toBe("under_review");
-    await expect(as(s1).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect((await as(s2).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note })).reviewStatus).toBe("reviewed");
+    await expect(as(s1).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(s1).academy.sourceReviewQueue()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await as(p1).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note })).reviewStatus).toBe("under_review");
+    await expect(as(p1).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await as(p2).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note })).reviewStatus).toBe("reviewed");
     const [trail] = await pool.execute<mysql.RowDataPacket[]>("SELECT eventType, actorUserId FROM academyAuditEvents WHERE subjectRef = ? ORDER BY id", [ref]);
-    expect(trail.map(t => [t.eventType, Number(t.actorUserId)])).toEqual([["source.review", s1], ["source.approve", s2]]);
+    expect(trail.map(t => [t.eventType, Number(t.actorUserId)])).toEqual([["source.review", p1], ["source.approve", p2]]);
     await expect(pool.execute("UPDATE academySourceRecords SET edition = '2099' WHERE sourceRef = ?", [ref])).rejects.toThrow();
     await expect(pool.execute("DELETE FROM academySourceRecords WHERE sourceRef = ?", [ref])).rejects.toThrow();
-    await expect(as(s2).academy.sourceAct({ sourceRef: ref, action: "REJECT", note })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-    const queue = await as(s1).academy.sourceReviewQueue();
-    expect(queue.find(x => x.sourceRef === ref)).toMatchObject({ reviewStatus: "reviewed", impactStatus: "SOURCE_CURRENT", firstReviewedByUserId: s1, lastReviewedByUserId: s2, fingerprintKind: "legacy-stableHash" });
+    await expect(as(p2).academy.sourceAct({ sourceRef: ref, action: "REJECT", note })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const queue = await as(p1).academy.sourceReviewQueue();
+    expect(queue.find(x => x.sourceRef === ref)).toMatchObject({ reviewStatus: "reviewed", impactStatus: "SOURCE_CURRENT", firstReviewedByUserId: p1, lastReviewedByUserId: p2, fingerprintKind: "legacy-stableHash" });
+  }, 60_000);
+
+  it("tenant safety reviewers cannot list or mutate the shared source queue, even across a two-person approval", async () => {
+    const A = await org(), B = await org();
+    const safetyA = await member(A, ["safety"]), safetyB = await member(B, ["safety"]);
+    const ref = await source();
+    await expect(as(safetyA).academy.sourceReviewQueue()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyB).academy.sourceReviewQueue()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyA).academy.sourceImpact({ sourceRef: ref })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyA).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyA).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyB).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyA).academy.sourceProposeVersion({ supersedesSourceRef: ref, edition: "2026", sourceUrl: "https://tc.canada.ca/tdg-2026", retrievedAt: new Date(), note: "Transport Canada published the 2026 consolidation" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(safetyA).academy.sourceConfirmRedistribution({ sourceRef: ref, note: "Reviewed the posted licence basis" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const [row] = await pool.execute<mysql.RowDataPacket[]>("SELECT reviewStatus FROM academySourceRecords WHERE sourceRef = ?", [ref]);
+    expect(row[0]!.reviewStatus).toBe("unreviewed");
   }, 60_000);
 
   it("20/21/22. a new edition is a new source; supersession reports impact and rewrites nothing; unreviewed stays UNKNOWN in the tutor", async () => {
-    const A = await org();
-    const s1 = await member(A, ["safety"]), s2 = await member(A, ["safety"]), s3 = await member(A, ["management"]);
+    const p1 = await platformAdmin(), p2 = await platformAdmin(), p3 = await platformAdmin();
     const ref = await source();
-    await as(s1).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note });
-    await as(s2).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note });
+    await as(p1).academy.sourceAct({ sourceRef: ref, action: "REVIEW", note });
+    await as(p2).academy.sourceAct({ sourceRef: ref, action: "APPROVE", note });
     const [before] = await pool.execute<mysql.RowDataPacket[]>("SELECT authority, title, edition, sourceUrl, snapshotHash FROM academySourceRecords WHERE sourceRef = ?", [ref]);
-    const next = await as(s1).academy.sourceProposeVersion({ supersedesSourceRef: ref, edition: "2026", sourceUrl: "https://tc.canada.ca/tdg-2026", retrievedAt: new Date(), note: "Transport Canada published the 2026 consolidation" });
+    const next = await as(p1).academy.sourceProposeVersion({ supersedesSourceRef: ref, edition: "2026", sourceUrl: "https://tc.canada.ca/tdg-2026", retrievedAt: new Date(), note: "Transport Canada published the 2026 consolidation" });
     expect(next).toMatchObject({ reviewStatus: "unreviewed" });
     const [n] = await pool.execute<mysql.RowDataPacket[]>("SELECT snapshotHash, supersedesSourceRef, proposedByUserId FROM academySourceRecords WHERE sourceRef = ?", [next.sourceRef]);
     expect(isSha256HexV1(n[0]!.snapshotHash)).toBe(true);
-    expect(n[0]).toMatchObject({ supersedesSourceRef: ref, proposedByUserId: s1 });
+    expect(n[0]).toMatchObject({ supersedesSourceRef: ref, proposedByUserId: p1 });
     // The proposer may not review their own version.
-    await expect(as(s1).academy.sourceAct({ sourceRef: next.sourceRef, action: "REVIEW", note })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(as(p1).academy.sourceAct({ sourceRef: next.sourceRef, action: "REVIEW", note })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     // Unreviewed: the tutor refers to it, never quotes it as the answer.
     const t = tutorAnswer({ mode: "explain", question: "When must dangerous goods be placarded?", at: new Date(), passages: [{ passageRef: "P1", sourceRef: next.sourceRef, sourceTitle: "TDG 2026", sourceUrl: null, sourceEdition: "2026", sourceReviewStatus: "unreviewed", section: "Placards", jurisdiction: "CA", text: "Dangerous goods must be placarded when the quantity exceeds the threshold." }] });
     expect(t.status).toBe("UNKNOWN_REFER_TO_AUTHORITY");
-    await as(s2).academy.sourceAct({ sourceRef: next.sourceRef, action: "REVIEW", note });
-    await as(s3).academy.sourceAct({ sourceRef: next.sourceRef, action: "APPROVE", note });
-    const sup = await as(s3).academy.sourceAct({ sourceRef: ref, action: "MARK_SUPERSEDED", note, successorRef: next.sourceRef });
+    await as(p2).academy.sourceAct({ sourceRef: next.sourceRef, action: "REVIEW", note });
+    await as(p3).academy.sourceAct({ sourceRef: next.sourceRef, action: "APPROVE", note });
+    const sup = await as(p3).academy.sourceAct({ sourceRef: ref, action: "MARK_SUPERSEDED", note, successorRef: next.sourceRef });
     expect(sup.reviewStatus).toBe("superseded");
     expect(sup.impact).toMatchObject({ status: "SOURCE_SUPERSEDED_REVIEW_REQUIRED" });
     expect(sup.impact!.notice).toMatch(/Nothing is rewritten/);
@@ -366,19 +389,18 @@ d("source review", () => {
     const { supersededBySourceRef, ...facts } = after[0]!;
     expect(facts).toEqual(before[0]);
     expect(supersededBySourceRef).toBe(next.sourceRef);
-    const impact = await as(s1).academy.sourceImpact({ sourceRef: ref });
+    const impact = await as(p1).academy.sourceImpact({ sourceRef: ref });
     expect(impact.impactStatus).toBe("SOURCE_SUPERSEDED_REVIEW_REQUIRED");
     // Superseded is final.
     await expect(pool.execute("UPDATE academySourceRecords SET reviewStatus = 'reviewed' WHERE sourceRef = ?", [ref])).rejects.toThrow();
   }, 60_000);
 
   it("23. the legacy single-step sourceReview is bound by the same two-person rule", async () => {
-    const A = await org();
-    const s1 = await member(A, ["safety"]), s2 = await member(A, ["safety"]);
+    const p1 = await platformAdmin(), p2 = await platformAdmin();
     const ref = await source();
-    expect((await as(s1).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).reviewStatus).toBe("under_review");
-    await expect(as(s1).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect((await as(s2).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).reviewStatus).toBe("reviewed");
+    expect((await as(p1).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).reviewStatus).toBe("under_review");
+    await expect(as(p1).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await as(p2).academy.sourceReview({ sourceRef: ref, decision: "reviewed", note: "Checked against authority" })).reviewStatus).toBe("reviewed");
   }, 60_000);
 });
 

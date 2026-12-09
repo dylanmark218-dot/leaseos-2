@@ -581,7 +581,8 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
         }
         // 0172 — verified wallet credentials through the canonical rule. Handoffs, bookings and practice
         // results are never read here; only a verified holding can change this answer.
-        const walletRows = await holdingRowsFor(db, [op.userId]);
+        const walletTenantId = (job as { orgRef?: string | null }).orgRef ?? SINGLE_TENANT_ID;
+        const walletRows = await holdingRowsFor(db, walletTenantId, [op.userId]);
         // 0187: open handoffs feed the explanation text only ("renewal requested — awaiting booking").
         const openHandoffs = await db.select({ qualificationCode: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(eq(externalTrainingHandoffs.userId, op.userId)).limit(100);
         const canonical = canonicalVerdicts(walletRows.map(asHolding), applicable, now, openHandoffs);

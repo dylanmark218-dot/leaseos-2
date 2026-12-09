@@ -21,7 +21,7 @@ import { assembleInspectorPackage, responseDeadline, inspectorRequestSummary } f
 import { allocateSerialBlock } from "./_core/sheetSerialAllocator";
 import { resolveSheetScan, ticketClassOf } from "./_core/sheetSerial";
 import { academyAssessmentSheets } from "../drizzle/schema";
-import { roleProcedure, router } from "./_core/trpc";
+import { platformAuthorityProcedure, roleProcedure, router } from "./_core/trpc";
 import { actingScopeFor, getDb, userInScope } from "./db";
 import { userKeyedWhere } from "./financeScope";
 import { financeScopeFor } from "./_core/entityScope";
@@ -509,7 +509,7 @@ export const trainingAcademyRouter = router({
    * The original single-step review, kept for callers, now bound by the two-person rule (0187): "reviewed"
    * takes an unreviewed source into review, and only a different person's second "reviewed" approves it.
    */
-  sourceReview: roleProcedure("academy.sourceReview")
+  sourceReview: platformAuthorityProcedure("academy.sourceReview", "the global Academy source registry")
     .input(z.object({ sourceRef: z.string().min(1).max(96), decision: z.enum(["reviewed", "rejected", "superseded"]), note: z.string().min(3).max(2000), supersededBy: z.string().min(1).max(96).optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
@@ -520,7 +520,7 @@ export const trainingAcademyRouter = router({
     }),
 
   /** 0187 — the Source Review queue: every source version with its state, reviewers, successor and what it governs. */
-  sourceReviewQueue: roleProcedure("academy.sourceReviewQueue").query(async () => {
+  sourceReviewQueue: platformAuthorityProcedure("academy.sourceReviewQueue", "the global Academy source review queue").query(async () => {
     const db = await dbOrThrow();
     const rows = await db.select().from(academySourceRecords).limit(500);
     const out = [];
@@ -539,12 +539,12 @@ export const trainingAcademyRouter = router({
   }),
 
   /** 0187 — REVIEW, APPROVE, REJECT or MARK_SUPERSEDED. Two people make a source trusted. */
-  sourceAct: roleProcedure("academy.sourceAct")
+  sourceAct: platformAuthorityProcedure("academy.sourceAct", "the global Academy source registry")
     .input(z.object({ sourceRef: z.string().min(1).max(96), action: z.enum(["REVIEW", "APPROVE", "REJECT", "MARK_SUPERSEDED"]), note: z.string().min(10).max(2000), successorRef: z.string().min(1).max(96).nullable().optional() }).strict())
     .mutation(async ({ ctx, input }) => applySourceAction(await dbOrThrow(), ctx.user.id, { sourceRef: input.sourceRef, action: input.action, note: input.note, successorRef: input.successorRef ?? null })),
 
   /** 0187 — a new edition is a new source version; the old one is never edited. It starts unreviewed. */
-  sourceProposeVersion: roleProcedure("academy.sourceProposeVersion")
+  sourceProposeVersion: platformAuthorityProcedure("academy.sourceProposeVersion", "the global Academy source registry")
     .input(z.object({ supersedesSourceRef: z.string().min(1).max(96), edition: z.string().min(2).max(120), sourceUrl: z.string().url().max(1024), retrievedAt: z.coerce.date(), contentHash: z.string().regex(/^[0-9a-f]{64}$/).nullable().optional(), note: z.string().min(10).max(2000) }).strict())
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
@@ -562,7 +562,7 @@ export const trainingAcademyRouter = router({
     }),
 
   /** 0187 — what a source governs. Nothing is rewritten; each item is told the source's status. */
-  sourceImpact: roleProcedure("academy.sourceImpact").input(z.object({ sourceRef: z.string().min(1).max(96) }).strict()).query(async ({ input }) => {
+  sourceImpact: platformAuthorityProcedure("academy.sourceImpact", "global Academy source impact data").input(z.object({ sourceRef: z.string().min(1).max(96) }).strict()).query(async ({ input }) => {
     const db = await dbOrThrow();
     const src = (await db.select().from(academySourceRecords).where(eq(academySourceRecords.sourceRef, input.sourceRef)).limit(1))[0];
     if (!src) throw new TRPCError({ code: "NOT_FOUND", message: "Source not found" });
@@ -1196,7 +1196,7 @@ export const trainingAcademyRouter = router({
   }),
 
   /** A reviewer confirms the redistribution basis. Required before any offline copy; not implied by a stated licence. */
-  sourceConfirmRedistribution: roleProcedure("academy.sourceConfirmRedistribution").input(z.object({ sourceRef: z.string().min(1).max(96), note: z.string().min(10).max(1000) }).strict()).mutation(async ({ ctx, input }) => {
+  sourceConfirmRedistribution: platformAuthorityProcedure("academy.sourceConfirmRedistribution", "the global Academy source registry").input(z.object({ sourceRef: z.string().min(1).max(96), note: z.string().min(10).max(1000) }).strict()).mutation(async ({ ctx, input }) => {
     const db = await dbOrThrow();
     const src = (await db.select().from(academySourceRecords).where(eq(academySourceRecords.sourceRef, input.sourceRef)).limit(1))[0];
     if (!src) throw new TRPCError({ code: "NOT_FOUND", message: "Source not found" });
@@ -1252,7 +1252,7 @@ export const trainingAcademyRouter = router({
       }
       // 0172 — verified wallet credentials, through the canonical rule (with Q's parent licence and a
       // Class 1's provincial restriction read against the requirement's own scope).
-      const canonical = canonicalVerdicts((await holdingRowsFor(db, [input.userId])).map(asHolding), reqs, now);
+      const canonical = canonicalVerdicts((await holdingRowsFor(db, scope.tenantId, [input.userId])).map(asHolding), reqs, now);
       return trainingDispatchDecision(reqs.map(r => ({ code: r.requirementCode, title: r.title, qualificationCode: r.qualificationCode, enforcement: r.enforcement, recoveryPath: r.recoveryPath, requiresInterprovincial: scopeOf(r.conditionsJson).interprovincial })), accepted, now, canonical);
     }),
 });

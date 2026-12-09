@@ -84,8 +84,8 @@ const recordInput = z.object({
 
 /** The one open handoff for this person and code that is waiting on a certificate, if exactly one is. */
 const AWAITING_CERTIFICATE: HandoffStatus[] = ["TRAINING_COMPLETED", "DOCUMENT_PENDING", "DOCUMENT_UPLOADED_UNVERIFIED"];
-async function awaitingCertificate(db: Db, userId: number, code: string) {
-  const open = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.userId, userId), eq(externalTrainingHandoffs.qualificationCode, code), inArray(externalTrainingHandoffs.status, AWAITING_CERTIFICATE))).limit(5);
+async function awaitingCertificate(db: Db, tenantId: string, userId: number, code: string) {
+  const open = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, userId), eq(externalTrainingHandoffs.qualificationCode, code), inArray(externalTrainingHandoffs.status, AWAITING_CERTIFICATE))).limit(5);
   return open.length === 1 ? open[0]! : null;
 }
 
@@ -100,12 +100,12 @@ const dayOf = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) 
  * Handoff completion alone never creates or verifies a credential; this runs
  * only after the wallet verified one.
  */
-async function closeHandoffForVerified(db: Db, actorUserId: number, row: typeof workerQualifications.$inferSelect, now: Date) {
+async function closeHandoffForVerified(db: Db, actorUserId: number, tenantId: string, row: typeof workerQualifications.$inferSelect, now: Date) {
   const h = row.handoffRef
-    ? (await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, row.handoffRef), eq(externalTrainingHandoffs.userId, row.userId))).limit(1))[0]
-    : await awaitingCertificate(db, row.userId, row.code);
+    ? (await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, row.handoffRef), eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, row.userId))).limit(1))[0]
+    : await awaitingCertificate(db, tenantId, row.userId, row.code);
   if (!h || !AWAITING_CERTIFICATE.includes(h.status)) return null;
-  const heldNow = heldForWork((await holdingRowsFor(db, [row.userId])).map(asHolding), h.qualificationCode, now).held;
+  const heldNow = heldForWork((await holdingRowsFor(db, tenantId, [row.userId])).map(asHolding), h.qualificationCode, now).held;
   const linkedHolding = { verificationState: "verified", code: row.code };
   const path: HandoffStatus[] = [...(h.status === "DOCUMENT_UPLOADED_UNVERIFIED" ? [] : ["DOCUMENT_UPLOADED_UNVERIFIED" as const]), "VERIFIED", ...(heldNow ? ["ACTIVE" as const] : [])];
   let from = h.status;
@@ -130,7 +130,7 @@ async function recordHolding(db: Db, args: { callerId: number; subjectId: number
   const now = new Date();
   // 0187: an upload for a code with exactly one handoff waiting on its certificate links to it,
   // so the credential can be traced back to the request that produced it.
-  const handoffRef = args.input.handoffRef ?? (await awaitingCertificate(db, args.subjectId, args.input.code))?.handoffRef;
+  const handoffRef = args.input.handoffRef ?? (await awaitingCertificate(db, args.tenantId, args.subjectId, args.input.code))?.handoffRef;
   await db.insert(workerQualifications).values({
     holdingRef, tenantId: args.tenantId, userId: args.subjectId, code: args.input.code, certificateNumber: args.input.certificateNumber ?? null,
     issuedAt: args.input.issuedAt ?? null, expiresAt: args.input.expiresAt ?? null, verificationState: "unverified",
@@ -144,7 +144,7 @@ async function recordHolding(db: Db, args: { callerId: number; subjectId: number
   });
   await academyAudit(db, args.callerId, "wallet_holding", holdingRef, "holding.recorded_unverified", { userId: args.subjectId, code: args.input.code, boundary, evidenceKind: args.input.evidenceKind, documentRef: args.input.documentRef ?? null, handoffRef: handoffRef ?? null, correctsHoldingRef: args.correctsHoldingRef ?? null });
   if (handoffRef) {
-    const h = (await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, handoffRef), eq(externalTrainingHandoffs.userId, args.subjectId))).limit(1))[0];
+    const h = (await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, handoffRef), eq(externalTrainingHandoffs.tenantId, args.tenantId), eq(externalTrainingHandoffs.userId, args.subjectId))).limit(1))[0];
     if (h && !TERMINAL.has(h.status) && ["TRAINING_COMPLETED", "DOCUMENT_PENDING"].includes(h.status)) {
       await db.update(externalTrainingHandoffs).set({ status: "DOCUMENT_UPLOADED_UNVERIFIED", linkedHoldingRef: holdingRef, lastTransitionAt: now }).where(eq(externalTrainingHandoffs.id, h.id));
       await academyAudit(db, args.callerId, "training_handoff", h.handoffRef, "handoff.document_uploaded_unverified", { holdingRef });
@@ -154,9 +154,8 @@ async function recordHolding(db: Db, args: { callerId: number; subjectId: number
 }
 
 /** The wallet as its owner or a manager sees it. `includePrivate` only for safety/HR/management. */
-async function walletFor(db: Db, userId: number, includePrivate: boolean, now: Date) {
-  const tenantId = await tenantOf(db, userId);
-  const rows = await holdingRowsFor(db, [userId]);
+async function walletFor(db: Db, tenantId: string, userId: number, includePrivate: boolean, now: Date) {
+  const rows = await holdingRowsFor(db, tenantId, [userId]);
   const holdings = rows.map(asHolding);
   const settings = await tenantSettings(db, tenantId);
   const codes = Array.from(new Set([...rows.map(r => r.code)]));
@@ -207,7 +206,7 @@ export const trainingWalletRouter = router({
   /** Your own wallet: all five answers, never your private HR/safety notes. */
   myWallet: roleProcedure("trainingWallet.myWallet").query(async ({ ctx }) => {
     const db = await dbOrThrow();
-    return walletFor(db, ctx.user.id, false, new Date());
+    return walletFor(db, await tenantOf(db, ctx.user.id), ctx.user.id, false, new Date());
   }),
 
   /** Upload your own certificate/licence. Always recorded UNVERIFIED. */
@@ -240,7 +239,9 @@ export const trainingWalletRouter = router({
     }).strict())
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
-      const row = (await db.select().from(workerQualifications).where(eq(workerQualifications.holdingRef, input.holdingRef)).limit(1))[0];
+      const tenantId = await tenantOf(db, ctx.user.id);
+      const tenantWhere = tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, tenantId)) : eq(workerQualifications.tenantId, tenantId);
+      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), tenantWhere)).limit(1))[0];
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may verify their own credential" });
@@ -261,7 +262,7 @@ export const trainingWalletRouter = router({
       });
       if (!decision.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: decision.blockers.join("; ") });
       const now = new Date();
-      const all = (await holdingRowsFor(db, [row.userId])).map(asHolding);
+      const all = (await holdingRowsFor(db, tenantId, [row.userId])).map(asHolding);
       const plan = supersedePlan(all, { ...asHolding(row), verificationState: "verified" });
       await db.update(workerQualifications).set({
         verificationState: "verified", verifiedByUserId: ctx.user.id, verifiedAt: now, issuedAt: input.issuedAt, expiresAt: input.expiresAt,
@@ -275,7 +276,7 @@ export const trainingWalletRouter = router({
       }
       await academyAudit(db, ctx.user.id, "wallet_holding", row.holdingRef, "holding.verified", { userId: row.userId, code: row.code, method: input.method, issuedAt: input.issuedAt, expiresAt: input.expiresAt, superseded: plan.map(p => p.holdingRef) });
       // A linked handoff may now close — through the same transition rule, never by assertion.
-      const handoff = await closeHandoffForVerified(db, ctx.user.id, { ...row, verificationState: "verified" }, now);
+      const handoff = await closeHandoffForVerified(db, ctx.user.id, tenantId, { ...row, verificationState: "verified" }, now);
       return { holdingRef: row.holdingRef, verificationState: "verified" as const, superseded: plan.map(p => p.holdingRef), handoff };
     }),
 
@@ -304,7 +305,7 @@ export const trainingWalletRouter = router({
     const pending = await db.select().from(workerQualifications).where(and(tenantWhere, inArray(workerQualifications.verificationState, ["unverified", "extracted"]))).orderBy(workerQualifications.recordedAt).limit(300);
     const userIds = Array.from(new Set(pending.map(r => r.userId)));
     const people = userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, userIds)) : [];
-    const all = await holdingRowsFor(db, userIds);
+    const all = await holdingRowsFor(db, tenantId, userIds);
     const handoffRefs = Array.from(new Set(pending.map(r => r.handoffRef).filter((x): x is string => !!x)));
     const handoffs = handoffRefs.length ? await db.select().from(externalTrainingHandoffs).where(inArray(externalTrainingHandoffs.handoffRef, handoffRefs)) : [];
     const codes = Array.from(new Set(pending.map(r => r.code)));
@@ -382,7 +383,8 @@ export const trainingWalletRouter = router({
   /** Safety/HR/management view of one person, including private notes. */
   personWallet: roleProcedure("trainingWallet.personWallet").input(z.object({ userId: z.number().int().positive() })).query(async ({ ctx, input }) => {
     await requirePerson(ctx.user.id, input.userId);
-    return walletFor(await dbOrThrow(), input.userId, true, new Date());
+    const db = await dbOrThrow();
+    return walletFor(db, await tenantOf(db, ctx.user.id), input.userId, true, new Date());
   }),
 
   /**
@@ -394,7 +396,8 @@ export const trainingWalletRouter = router({
     .query(async ({ ctx, input }) => {
       await requirePerson(ctx.user.id, input.userId);
       const db = await dbOrThrow();
-      const holdings = (await holdingRowsFor(db, [input.userId])).map(asHolding);
+      const tenantId = await tenantOf(db, ctx.user.id);
+      const holdings = (await holdingRowsFor(db, tenantId, [input.userId])).map(asHolding);
       const open = await db.select({ code: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.userId, input.userId), inArray(externalTrainingHandoffs.qualificationCode, input.codes))).limit(100);
       const results = operationalView({ holdings, codes: input.codes, at: input.at ?? new Date(), scope: { interprovincial: !!input.interprovincial } });
       // 0187: the renewal in motion is explanation only; `state` is the canonical rule's answer, unchanged.
@@ -496,12 +499,12 @@ export const trainingWalletRouter = router({
       const db = await dbOrThrow();
       const policy = policyFor(input.qualificationCode);
       if (!policy?.handoffCapabilities?.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `${input.qualificationCode} is not an external credential LeaseOS hands off; internal training is assigned through the Academy` });
-      const tenantId = await tenantOf(db, subject);
+      const tenantId = await tenantOf(db, ctx.user.id);
       const existing = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.userId, subject), eq(externalTrainingHandoffs.qualificationCode, input.qualificationCode))).limit(50);
       const dup = openDuplicate(existing, subject, input.qualificationCode);
       if (dup) return { handoffRef: dup.handoffRef, status: dup.status, reused: true };
       const now = new Date();
-      const holdings = (await holdingRowsFor(db, [subject])).map(asHolding);
+      const holdings = (await holdingRowsFor(db, tenantId, [subject])).map(asHolding);
       const facts = lifecycleFacts({ code: input.qualificationCode, holdings, policy, now });
       const bound = await db.select({ code: academyRequirements.requirementCode, title: academyRequirements.title }).from(academyRequirements).where(and(eq(academyRequirements.qualificationCode, input.qualificationCode), eq(academyRequirements.active, true))).limit(20);
       const handoffRef = ref("HANDOFF");
@@ -551,7 +554,7 @@ export const trainingWalletRouter = router({
     const userIds = Array.from(new Set(rows.map(r => r.userId)));
     const people = userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, userIds)) : [];
     const holdingsByUser = new Map<number, ReturnType<typeof asHolding>[]>();
-    for (const r of await holdingRowsFor(db, userIds)) holdingsByUser.set(r.userId, [...(holdingsByUser.get(r.userId) ?? []), asHolding(r)]);
+    for (const r of await holdingRowsFor(db, tenantId, userIds)) holdingsByUser.set(r.userId, [...(holdingsByUser.get(r.userId) ?? []), asHolding(r)]);
     const sources = await db.select().from(academySourceRecords).where(eq(academySourceRecords.sourceKind, "provider_directory")).limit(100);
     const caps = await db.select({ vendorRef: vendors.vendorRef, vendorId: vendors.id, name: vendors.name, phone: vendors.phone, email: vendors.email, bookOrgRef: vendors.bookOrgRef, capabilityCode: trainingProviderCapabilities.capabilityCode, preferred: trainingProviderCapabilities.preferred, bookingUrl: trainingProviderCapabilities.bookingUrl, active: trainingProviderCapabilities.active })
       .from(trainingProviderCapabilities).innerJoin(vendors, eq(vendors.id, trainingProviderCapabilities.vendorId)).where(eq(trainingProviderCapabilities.bookOrgRef, tenantId)).limit(500);
@@ -608,7 +611,7 @@ export const trainingWalletRouter = router({
       if (to && to !== h.status) {
         const linkedRef = input.linkedHoldingRef ?? h.linkedHoldingRef;
         const linked = linkedRef ? (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, linkedRef), eq(workerQualifications.userId, h.userId))).limit(1))[0] : null;
-        const heldNow = heldForWork((await holdingRowsFor(db, [h.userId])).map(asHolding), h.qualificationCode, now).held;
+        const heldNow = heldForWork((await holdingRowsFor(db, tenantId, [h.userId])).map(asHolding), h.qualificationCode, now).held;
         const t = handoffTransition({ from: h.status, to, actor: "admin", linkedHolding: linked ? { verificationState: linked.verificationState, code: linked.code } : null, qualificationCode: h.qualificationCode, heldNow });
         if (!t.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: t.blockers.join("; ") });
         patch.status = to; patch.lastTransitionAt = now;
@@ -677,7 +680,7 @@ export const trainingWalletRouter = router({
       if (input?.userId) people = people.filter(p => p === input.userId);
       if (input?.crewRef) { const m = await db.select({ u: crewMembers.userId }).from(crewMembers).where(eq(crewMembers.crewRef, input.crewRef)).limit(500); const set = new Set(m.map(x => x.u)); people = people.filter(p => set.has(p)); }
       if (input?.role) { const keep: number[] = []; for (const p of people) if ((await listRoleNamesAnyScope(p)).includes(input.role)) keep.push(p); people = keep; }
-      const rows = (await holdingRowsFor(db, people)).filter(r => r.tenantId === tenantId || r.tenantId == null);
+      const rows = await holdingRowsFor(db, tenantId, people);
       const byUser = new Map<number, WalletHolding[]>();
       for (const r of rows) byUser.set(r.userId, [...(byUser.get(r.userId) ?? []), asHolding(r)]);
       const matchesCode = (c: string) => !input?.qualificationCode || c === input.qualificationCode;
@@ -735,7 +738,7 @@ export const trainingWalletRouter = router({
   pathway: roleProcedure("trainingWallet.pathway").input(z.object({ pathwayCode: z.string().max(60).optional() }).optional()).query(async ({ ctx, input }) => {
     const db = await dbOrThrow();
     const now = new Date();
-    const holdings = (await holdingRowsFor(db, [ctx.user.id])).map(asHolding);
+    const holdings = (await holdingRowsFor(db, await tenantOf(db, ctx.user.id), [ctx.user.id])).map(asHolding);
     const studied = await db.select({ courseCode: academyCourses.courseCode, status: academyAssignments.status }).from(academyAssignments).innerJoin(academyCourseVersions, eq(academyCourseVersions.id, academyAssignments.courseVersionId)).innerJoin(academyCourses, eq(academyCourses.id, academyCourseVersions.courseId)).where(eq(academyAssignments.userId, ctx.user.id)).limit(200);
     const competent = (await db.select().from(academyPracticalEvaluations).where(and(eq(academyPracticalEvaluations.userId, ctx.user.id), eq(academyPracticalEvaluations.status, "competent"))).limit(200)).map(p => p.competencyCode);
     const roles = await listRoleNamesAnyScope(ctx.user.id);

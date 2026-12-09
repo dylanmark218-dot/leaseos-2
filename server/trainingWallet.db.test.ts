@@ -22,6 +22,14 @@ async function member(orgRef: string, roles: string[]) {
   for (const role of roles) await pool.execute("INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?,'global',1,NOW())", [userId, role]);
   return userId;
 }
+async function addMembership(orgRef: string, userId: number) {
+  await pool.execute("INSERT INTO organizationMemberships (membershipRef, orgRef, userId, membershipType, status, effectiveFrom, createdByUserId) VALUES (?,?,?,'employee','active','2020-01-01',1)", [`MEM-${rnd()}`, orgRef, userId]);
+}
+async function platformAdmin() {
+  const userId = seq++;
+  await pool.execute("INSERT INTO users (id, openId, role) VALUES (?,?,'admin')", [userId, `wallet-admin-${userId}-${rnd()}`]);
+  return userId;
+}
 const future = (days: number) => new Date(Date.now() + days * 86_400_000);
 async function verifiedH2S(worker: number, recorder: number, verifier: number, expiresInDays: number) {
   const r = await as(recorder).trainingWallet[recorder === worker ? "recordOwn" : "recordFor"]({ ...(recorder === worker ? {} : { userId: worker }), code: "H2S_ALIVE", boundary: "external_provider", documentRef: `DOC-${rnd()}`, certificateNumber: `H2S-${rnd()}`, issuedAt: future(-900), expiresAt: future(expiresInDays) } as never) as { holdingRef: string };
@@ -188,7 +196,7 @@ d("study never becomes a credential", () => {
 
   it("18/19. the re-published v2 track leaves v1 and its bank intact; an unreviewed source cannot be kept offline and the tutor will not quote it", async () => {
     const A = await org();
-    const worker = await member(A, ["driver"]), safety = await member(A, ["safety"]);
+    const worker = await member(A, ["driver"]), platform = await platformAdmin();
     const enrol = await as(worker).academy.studyEnroll({ courseCode: "CLASS1" });
     const [v] = await pool.execute<mysql.RowDataPacket[]>("SELECT v.versionRef, v.status, (SELECT COUNT(*) FROM academyQuestions q WHERE q.courseVersionId = v.id) qs FROM academyCourseVersions v WHERE v.versionRef IN ('CLASS1:1','CLASS1:2') ORDER BY v.versionNumber");
     const byRef = Object.fromEntries(v.map(r => [r.versionRef, r]));
@@ -199,7 +207,7 @@ d("study never becomes a credential", () => {
     const cdg = lib.find(s => s.sourceRef === "SRC-AB-COMMERCIAL-GUIDE")!;
     expect(cdg).toMatchObject({ licenceStatus: "open_licence_stated", authoritative: false });
     expect(cdg.offline.permitted).toBe(false);
-    await expect(as(safety).academy.sourceConfirmRedistribution({ sourceRef: "SRC-AB-COMMERCIAL-GUIDE", note: "Open Government Licence read" })).rejects.toThrow(/Review the source/);
+    await expect(as(platform).academy.sourceConfirmRedistribution({ sourceRef: "SRC-AB-COMMERCIAL-GUIDE", note: "Open Government Licence read" })).rejects.toThrow(/Review the source/);
     const t = await as(worker).academy.tutor({ assignmentRef: enrol.assignmentRef, mode: "explain", question: "What removes the provincial restriction from a Class 1 licence?" });
     // SRC-AB-C1LP is seeded unreviewed — UNLESS an earlier run of this database reviewed it.
     const c1lp = lib.find(s => s.sourceRef === "SRC-AB-C1LP")!;
@@ -247,4 +255,25 @@ d("tenant isolation and dispatch view", () => {
     const dashB = await as(safetyB).trainingWallet.complianceDashboard();
     expect(dashB.views.renewalRequested.some(x => x.handoffRef === h.handoffRef)).toBe(false);
   }, 120_000);
+
+  it("a shared worker's tenant-A holding is not read by tenant B's wallet or dispatch check", async () => {
+    const A = await org(), B = await org();
+    const worker = await member(A, ["driver"]);
+    await addMembership(B, worker);
+    const safetyA = await member(A, ["safety"]), safetyA2 = await member(A, ["safety"]), dispatcherB = await member(B, ["dispatcher"]), safetyB = await member(B, ["safety"]);
+    const requirementCode = `REQ-CROSS-TENANT-${rnd()}`;
+    await as(safetyB).academy.requirementUpsert({ requirementCode, title: "H2S Alive for tenant B", qualificationCode: "H2S_ALIVE", enforcement: "block" });
+    const holding = await as(safetyA).trainingWallet.recordFor({ userId: worker, code: "H2S_ALIVE", boundary: "external_provider", documentRef: `DOC-${rnd()}`, issuedAt: future(-20), expiresAt: future(1000) });
+    await expect(as(safetyB).trainingWallet.verify({ holdingRef: holding.holdingRef, method: "document_inspection", verificationSource: "Wrong tenant", issuedAt: future(-20), expiresAt: future(1000) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await as(safetyA2).trainingWallet.verify({ holdingRef: holding.holdingRef, method: "document_inspection", verificationSource: "Tenant A card inspection", issuedAt: future(-20), expiresAt: future(1000) });
+    const [stored] = await pool.execute<mysql.RowDataPacket[]>("SELECT tenantId FROM workerQualifications WHERE holdingRef = ?", [holding.holdingRef]);
+    expect(stored[0]!.tenantId).toBe(A);
+    const check = await as(dispatcherB).academy.dispatchCheck({ userId: worker, requirementCodes: [requirementCode] });
+    expect(check.status).toBe("blocked");
+    expect(check.blocking[0]).toMatchObject({ state: "never held" });
+    const op = await as(dispatcherB).trainingWallet.operationalView({ userId: worker, codes: ["H2S_ALIVE"] });
+    expect(op.results[0]!.state).toBe("unknown");
+    const wallet = await as(safetyB).trainingWallet.personWallet({ userId: worker });
+    expect(wallet.credentials.some(c => c.holdingRef === holding.holdingRef)).toBe(false);
+  }, 90_000);
 });
