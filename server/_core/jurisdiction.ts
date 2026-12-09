@@ -91,18 +91,88 @@ export function provinceAt(p: LngLat, boundaries: readonly BoundaryPolygon[]): s
   return null;
 }
 
+function provincesAt(p: LngLat, boundaries: readonly BoundaryPolygon[]): string[] {
+  return Array.from(new Set(boundaries.filter(b => pointInPolygon(p, b)).map(b => b.province)));
+}
+
 const midpoint = (a: LngLat, b: LngLat): LngLat => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
-/**
- * Sample a polyline: every vertex, plus the midpoint of every edge. The
- * midpoints matter because two vertices can sit in the same province while the
- * road between them clips a third — the same reason a radius exclusion needed
- * edge interiors rather than endpoints.
- */
-function samplesOf(path: readonly LngLat[]): LngLat[] {
-  const out: LngLat[] = [...path];
-  for (let i = 0; i < path.length - 1; i++) out.push(midpoint(path[i], path[i + 1]));
-  return out;
+/** Split a straight [longitude, latitude] segment at every polygon-ring edge. */
+const GEOMETRY_EPSILON = 1e-10;
+const cross = (a: LngLat, b: LngLat): number => a[0] * b[1] - a[1] * b[0];
+const subtract = (a: LngLat, b: LngLat): LngLat => [a[0] - b[0], a[1] - b[1]];
+function segmentBoundaryParameters(a: LngLat, b: LngLat, c: LngLat, d: LngLat): number[] {
+  const r = subtract(b, a);
+  const s = subtract(d, c);
+  const q = subtract(c, a);
+  const denominator = cross(r, s);
+  const scale = Math.max(1, Math.abs(r[0] * s[1]), Math.abs(r[1] * s[0]));
+  const epsilon = GEOMETRY_EPSILON * scale;
+  const lengthSquared = r[0] * r[0] + r[1] * r[1];
+  if (lengthSquared <= GEOMETRY_EPSILON * GEOMETRY_EPSILON) return [];
+
+  if (Math.abs(denominator) > epsilon) {
+    const t = cross(q, s) / denominator;
+    const u = cross(q, r) / denominator;
+    if (t < -GEOMETRY_EPSILON || t > 1 + GEOMETRY_EPSILON || u < -GEOMETRY_EPSILON || u > 1 + GEOMETRY_EPSILON) return [];
+    return [Math.max(0, Math.min(1, t))];
+  }
+
+  // Parallel, non-collinear edges do not meet. For a collinear overlap, split
+  // at both overlap ends so the covered interval is never skipped.
+  if (Math.abs(cross(q, r)) > GEOMETRY_EPSILON * Math.max(1, Math.abs(q[0] * r[1]), Math.abs(q[1] * r[0]))) return [];
+  const t0 = (q[0] * r[0] + q[1] * r[1]) / lengthSquared;
+  const da = subtract(d, a);
+  const t1 = (da[0] * r[0] + da[1] * r[1]) / lengthSquared;
+  const start = Math.max(0, Math.min(t0, t1));
+  const end = Math.min(1, Math.max(t0, t1));
+  return end < start - GEOMETRY_EPSILON ? [] : [Math.max(0, Math.min(1, start)), Math.max(0, Math.min(1, end))];
+}
+function pointOnBoundary(p: LngLat, boundaries: readonly BoundaryPolygon[]): boolean {
+  for (const boundary of boundaries) {
+    for (const ring of boundary.rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!;
+        const b = ring[(i + 1) % ring.length]!;
+        const ab = subtract(b, a);
+        const ap = subtract(p, a);
+        const tolerance = GEOMETRY_EPSILON * Math.max(1, Math.abs(ab[0]), Math.abs(ab[1]));
+        if (Math.abs(cross(ab, ap)) <= tolerance
+          && p[0] >= Math.min(a[0], b[0]) - GEOMETRY_EPSILON
+          && p[0] <= Math.max(a[0], b[0]) + GEOMETRY_EPSILON
+          && p[1] >= Math.min(a[1], b[1]) - GEOMETRY_EPSILON
+          && p[1] <= Math.max(a[1], b[1]) + GEOMETRY_EPSILON) return true;
+      }
+    }
+  }
+  return false;
+}
+function partitionedSamples(path: readonly LngLat[], boundaries: readonly BoundaryPolygon[]): { samples: LngLat[]; touchesBoundary: boolean } {
+  if (path.length === 1) return { samples: [...path], touchesBoundary: pointOnBoundary(path[0]!, boundaries) };
+  const samples: LngLat[] = [path[0]!];
+  let touchesBoundary = path.some(point => pointOnBoundary(point, boundaries));
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const parameters = [0, 1];
+    for (const boundary of boundaries) {
+      for (const ring of boundary.rings) {
+        for (let j = 0; j < ring.length; j++) {
+          const contacts = segmentBoundaryParameters(a, b, ring[j]!, ring[(j + 1) % ring.length]!);
+          if (contacts.length) touchesBoundary = true;
+          parameters.push(...contacts);
+        }
+      }
+    }
+    parameters.sort((left, right) => left - right);
+    const unique = parameters.filter((value, index) => index === 0 || Math.abs(value - parameters[index - 1]!) > GEOMETRY_EPSILON);
+    for (let j = 0; j < unique.length - 1; j++) {
+      const t = (unique[j]! + unique[j + 1]!) / 2;
+      samples.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+    samples.push(b);
+  }
+  return { samples, touchesBoundary };
 }
 
 /**
@@ -138,23 +208,28 @@ export function decideJurisdiction(args: {
     return fallbackAnswer("layer_unverified", [`A boundary layer is loaded from ${live[0].sourceCitation} but nobody has verified it — an unverified polygon is evidence, not proof`]);
   }
 
-  const samples = samplesOf(path);
-  const found = samples.map(s => provinceAt(s, verified));
-  if (found.some(p => p === null)) {
-    const n = found.filter(p => p === null).length;
+  const { samples, touchesBoundary } = partitionedSamples(path, verified);
+  const found = samples.map(s => provincesAt(s, verified));
+  if (found.some(provinces => provinces.length === 0)) {
+    const n = found.filter(provinces => provinces.length === 0).length;
     return {
       province: null, confidence: "unknown", authorizationEligible: false, crossing: null,
       reason: "outside_all_boundaries",
-      evidence: [`${n} of ${samples.length} sampled points on this road fall outside every loaded boundary — the layer does not cover this road, and a road cannot be assumed into the nearest province`],
+      evidence: [`${n} of ${samples.length} route intervals or vertices fall outside every loaded boundary — the layer does not cover this road, and a road cannot be assumed into the nearest province`],
     };
   }
 
-  const distinct = Array.from(new Set(found as string[]));
+  const distinct = Array.from(new Set(found.flat()));
   if (distinct.length === 1) {
+    if (touchesBoundary) {
+      return fallbackAnswer("unsupported_geometry", [
+        "This road touches or follows a verified jurisdiction boundary, so the layer cannot prove that it stays wholly inside one jurisdiction",
+      ]);
+    }
     return {
       province: distinct[0], confidence: "confirmed", authorizationEligible: true, crossing: null,
       reason: "wholly_inside",
-      evidence: [`Every sampled point on this road lies inside ${distinct[0]}, from a verified boundary layer (${verified[0].sourceCitation})`],
+      evidence: [`Every interval between verified boundary intersections lies inside ${distinct[0]}, from a verified boundary layer (${verified[0].sourceCitation})`],
     };
   }
 
@@ -162,8 +237,8 @@ export function decideJurisdiction(args: {
   // geometry was given in, and the moment it crossed is not a fact here.
   return {
     province: null, confidence: "ambiguous", authorizationEligible: false,
-    crossing: { detected: true, fromProvince: found[0] ?? null, toProvince: found[path.length - 1] ?? null },
+    crossing: { detected: true, fromProvince: distinct[0] ?? null, toProvince: distinct[1] ?? null },
     reason: "boundary_crossing",
-    evidence: [`This road crosses a provincial boundary — sampled points fall in ${distinct.join(" and ")}. No single jurisdiction governs it, and the crossing time is not established by geometry alone.`],
+    evidence: [`This road crosses a provincial boundary — verified intervals fall in ${distinct.join(" and ")}. No single jurisdiction governs it, and the crossing time is not established by geometry alone.`],
   };
 }

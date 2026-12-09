@@ -140,6 +140,14 @@ export const SECRETARY_TOOLS: readonly ToolDefinition[] = [
     requiresIdempotencyKey: false,
   },
 
+  {
+    key: "read.sourceUsage",
+    category: "read",
+    procedure: "sourceRegistry.usage",
+    description: "Look up a registered source by sourceKey and intent. Returns the licence decision, attribution, caveats and registry lifecycle.",
+    requiresIdempotencyKey: false,
+  },
+
   /* --- propose (all land pending, each pinned to one form) ------------- */
   {
     key: "propose.unloadStop",
@@ -236,6 +244,12 @@ export const LOAD_UNLOAD_NARRATION: TaskAllowlist = {
     "propose.unloadStop",
   ],
   stepBudget: 8,
+};
+
+export const SOURCE_LICENCE_LOOKUP: TaskAllowlist = {
+  taskKey: "source_licence_lookup",
+  toolKeys: ["read.sourceUsage"],
+  stepBudget: 1,
 };
 
 export const BILL_SCAN: TaskAllowlist = {

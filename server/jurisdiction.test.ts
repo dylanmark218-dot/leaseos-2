@@ -72,10 +72,52 @@ describe("a crossing is ambiguous, and names both sides", () => {
     expect(decideJurisdiction({ path: outAndBack, boundaries: [EAST, WEST] }).confidence).toBe("ambiguous");
   });
 
-  it("keeps a segment wholly inside one province confirmed when its edge midpoints are sampled too", () => {
-    // Both vertices and every sampled midpoint lie in AB (x = -113.0 / -113.5): sampling midpoints
-    // adds no false crossing. (A crossing *between* vertices is the out-and-back case above; with
-    // convex test boundaries a straight segment between two points in one province cannot leave it.)
+  it("finds a third-province crossing between endpoints and the old edge midpoint", () => {
+    const AB_WITH_A_GAP: BoundaryPolygon = {
+      ...EAST,
+      // Two AB outer rings leave a narrow gap containing the synthetic BC polygon.
+      rings: [
+        [[-114, 49], [-113.3, 49], [-113.3, 60], [-114, 60], [-114, 49]],
+        [[-113.1, 49], [-110, 49], [-110, 60], [-113.1, 60], [-113.1, 49]],
+      ],
+    };
+    const BC_IN_GAP = square("BC", -113.3, -113.1, 49, 60);
+    const path: [number, number][] = [[-113.8, 53], [-112, 53]];
+    // Both ends and the single midpoint used by the old resolver are in AB.
+    expect([path[0], path[1], [-112.9, 53]].map(p => provinceAt(p, [AB_WITH_A_GAP, BC_IN_GAP])))
+      .toEqual(["AB", "AB", "AB"]);
+    const decision = decideJurisdiction({ path, boundaries: [AB_WITH_A_GAP, BC_IN_GAP] });
+    expect(decision).toMatchObject({
+      province: null,
+      confidence: "ambiguous",
+      authorizationEligible: false,
+      reason: "boundary_crossing",
+      crossing: { detected: true, fromProvince: "AB", toProvince: "BC" },
+    });
+  });
+
+  it("does not let polygon input order hide overlapping verified jurisdictions", () => {
+    const BC_OVERLAP = square("BC", -113.25, -112.9, 49, 60);
+    const path: [number, number][] = [[-113.8, 53], [-112.4, 53]];
+    expect([path[0], path[1], [-113.1, 53]].map(p => provinceAt(p, [EAST, BC_OVERLAP])))
+      .toEqual(["AB", "AB", "AB"]);
+    expect(decideJurisdiction({ path, boundaries: [EAST, BC_OVERLAP] })).toMatchObject({
+      province: null,
+      confidence: "ambiguous",
+      authorizationEligible: false,
+      reason: "boundary_crossing",
+      crossing: { detected: true, fromProvince: "AB", toProvince: "BC" },
+    });
+  });
+
+  it("does not authorize a road that follows a verified boundary", () => {
+    const decision = decideJurisdiction({ path: [[-114, 52], [-114, 54]], boundaries: [EAST, WEST], fallbackProvince: "AB" });
+    expect(decision.authorizationEligible).toBe(false);
+    expect(decision.confidence).not.toBe("confirmed");
+  });
+
+  it("keeps segments wholly inside one province confirmed after exact interval partitioning", () => {
+    // Both edges stay away from every boundary intersection, so interval partitioning adds no crossing.
     const spanning: [number, number][] = [[-113.0, 53.0], [-113.0, 53.1]];
     expect(decideJurisdiction({ path: spanning, boundaries: [EAST, WEST] }).confidence).toBe("confirmed");
     const wide: [number, number][] = [[-113.5, 53.0], [-113.5, 53.1]];

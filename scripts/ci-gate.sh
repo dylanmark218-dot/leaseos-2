@@ -3,6 +3,7 @@
 # has passed this sequence; until now it was a habit rather than a script.
 #
 # Usage: DATABASE_URL=mysql://user:pass@host:port/db bash scripts/ci-gate.sh
+# For a service-managed local MariaDB, use --local. Add --check to probe only.
 #
 # The database named in DATABASE_URL is DROPPED and recreated. Point this at a
 # disposable database. It fails at the first gate that fails, and prints which.
@@ -22,6 +23,11 @@
 # If you are debugging one suite, re-run gate 1 first or expect to chase a
 # refusal that belongs to the database rather than to the code.
 set -euo pipefail
+
+if [[ ${1:-} == --local ]]; then
+  shift
+  exec bash "$(dirname "${BASH_SOURCE[0]}")/local-db-gate.sh" "$@"
+fi
 
 : "${DATABASE_URL:?DATABASE_URL is required}"
 proto="${DATABASE_URL#mysql://}"
@@ -87,7 +93,9 @@ gate "3b. Migration 0207 (formerly 0170) backfill, verified against this databas
 bash scripts/verify-migration-0207.sh
 
 gate "4. Typecheck"
-pnpm exec tsc --noEmit
+# Both TypeScript projects exceed Node 22's default 2 GiB heap on hosted runners.
+tsc_node_options="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4608"
+NODE_OPTIONS="$tsc_node_options" pnpm exec tsc --noEmit
 
 # --- test-file typecheck ratchet -------------------------------------------
 # tsconfig.json excludes **/*.test.ts, so no test file has ever been type-checked.
@@ -102,7 +110,7 @@ pnpm exec tsc --noEmit
 # The compiler's exit status is kept (scripts/test-file-ratchet.sh). The one-line version
 # piped tsc into `grep -c … || true`, which reported "clean" when tsc could not run at all —
 # reproduced 2026-09-30 with a missing tsconfig: tsc exit 1, count 0, gate clean.
-bash scripts/test-file-ratchet.sh tsconfig.tests.json 0
+NODE_OPTIONS="$tsc_node_options" bash scripts/test-file-ratchet.sh tsconfig.tests.json 0
 
 gate "5. Procedure census: no bare protectedProcedure, every ungated procedure pinned"
 # From the syntax tree, over all of server/, not a grep over a filename glob. The glob
@@ -164,6 +172,7 @@ pnpm exec tsx scripts/verify-gate-run.ts "$VITEST_JSON"
 # in a scratch database, so the class cannot come back silently.
 gate "6b. Fixture isolation: no suite depends on a record id it did not create"
 bash scripts/verify-fixture-isolation.sh
+bash scripts/test-local-db-gate.sh
 
 gate "7. Production build"
 pnpm build

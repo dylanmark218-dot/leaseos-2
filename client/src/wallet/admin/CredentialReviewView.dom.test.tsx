@@ -85,9 +85,9 @@ describe("requirements", () => {
   it("changes enforcement as a successor, and retires only with a reason", () => {
     const onChange = vi.fn(), onRetire = vi.fn();
     render(<CredentialReviewView {...reviewProps({ tab: "requirements", onChangeEnforcement: onChange, onRetire })} />);
-    fireEvent.click(screen.getByRole("button", { name: /Make informational — H2S Alive/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Make informational\s*— H2S Alive/ }));
     expect(onChange).toHaveBeenCalledWith("DRB-1001", "informational");
-    fireEvent.click(screen.getByRole("button", { name: /Retire… H2S Alive/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Retire…\s*H2S Alive/ }));
     const retire = screen.getByRole("button", { name: "Retire" });
     expect(retire).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Why it is retired"), { target: { value: "contract ended" } });
