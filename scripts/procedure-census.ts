@@ -131,7 +131,7 @@ export function censusOf(root: string): Census {
     const visit = (node: ts.Node) => {
       if (ts.isIdentifier(node) && constructors.has(node.text) && isExpressionUse(node)) {
         sites.push({
-          file: path.relative(root, file),
+          file: path.relative(root, file).split(path.sep).join("/"),
           line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
           kind: constructors.get(node.text)!,
           procedure: assignedProperty(node),

@@ -251,7 +251,7 @@ d("the deadline is enforced by the clock, not by the row's state", () => {
     const past = await callerFor(clientOffice).marketplace.postingCreate({ ...POSTING, biddingClosesAt: new Date(Date.now() - 60_000) });
     await expect(callerFor(clientOffice).marketplace.postingPublish({ postingRef: past.postingRef })).rejects.toThrow(/already in the past/);
 
-    const soon = await callerFor(clientOffice).marketplace.postingCreate({ ...POSTING, biddingClosesAt: new Date(Date.now() + 2_500) });
+    const soon = await callerFor(clientOffice).marketplace.postingCreate({ ...POSTING, biddingClosesAt: new Date(Date.now() + 3_600_000) });
     await callerFor(clientOffice).marketplace.postingPublish({ postingRef: soon.postingRef });
     await callerFor(clientOffice).marketplace.postingOpenBidding({ postingRef: soon.postingRef });
     const inTime = await callerFor(bidderOffice).marketplace.bidDraftSave({ postingRef: soon.postingRef, content: fixedBid(1_000_000) });
@@ -260,7 +260,13 @@ d("the deadline is enforced by the clock, not by the row's state", () => {
     await callerFor(bidderOffice).marketplace.bidWithdraw({ bidRef: inTime.bidRef });
     await callerFor(bidderOffice).marketplace.bidDraftSave({ postingRef: soon.postingRef, content: fixedBid(990_000) });
 
-    await new Promise(r => setTimeout(r, 2_600));
+    // The deadline passes. The window is the clock measured against the stored deadline, so the stored
+    // deadline is moved behind the clock rather than the test waiting for the clock to reach it: a
+    // 2.5 s deadline made the in-time submission above depend on how fast four transactions ran, and
+    // a 2.6 s sleep then waited for the clock. The service makes the same comparison at 18:00:01
+    // against an 18:00 close; the column has no fractional seconds, so the moved deadline is a whole
+    // minute behind.
+    await pool.execute("UPDATE marketplacePostings SET biddingClosesAt = ? WHERE postingRef = ?", [new Date(Date.now() - 60_000), soon.postingRef]);
     const view = await callerFor(bidderOffice).marketplace.postingGet({ postingRef: soon.postingRef });
     expect(view.state).toBe("bidding");
     expect(view.biddingWindow).toEqual({ open: false, reason: "closed_by_deadline" });
@@ -271,7 +277,7 @@ d("the deadline is enforced by the clock, not by the row's state", () => {
     const trail = await callerFor(clientOffice).marketplace.postingEvents({ postingRef: soon.postingRef });
     const close = trail.find(e => e.eventType === "posting_close_bidding")!;
     expect(JSON.parse(close.detailJson!)).toMatchObject({ closedEarly: false });
-  }, 20_000);
+  });
 });
 
 d("invite-only tenders and tenant isolation", () => {

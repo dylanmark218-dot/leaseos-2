@@ -27,6 +27,7 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import DispatchReadiness from "./DispatchReadiness";
+import OperatorQualification from "./OperatorQualification";
 import { invalidateAfterSlotMutation } from "./assignmentRefresh";
 import {
   DispatchJobDetailView,
@@ -175,7 +176,11 @@ export default function DispatchJobDetail({ jobId }: { jobId: number }) {
       unitChoices={(units.data ?? []).map(u => ({ id: u.id, label: u.unitNumber }))}
       mutation={mutation}
       canAssign={!forbidden}
-      readiness={<DispatchReadiness jobId={jobId} as="panel" />}
+      readiness={<>
+        <DispatchReadiness jobId={jobId} as="panel" />
+        {/* The driver's requirements for this job, restricted: ticks and crosses, no documents. */}
+        <OperatorQualification jobId={jobId} operatorName={operatorName} />
+      </>}
       onAssign={onAssign}
       onUnassign={onUnassign}
       onRefresh={refresh}

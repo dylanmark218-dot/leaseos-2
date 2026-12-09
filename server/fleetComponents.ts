@@ -16,12 +16,18 @@ export async function componentStatesFor(db: DbOrTx, parentUnitId: number): Prom
   if (!rows.length) return [];
   const childIds = rows.map(r => r.child.id);
   const [critical, safety] = await Promise.all([
-    db.select({ unitId: maintenanceDefects.unitId }).from(maintenanceDefects)
+    db.select({ unitId: maintenanceDefects.unitId, defectRef: maintenanceDefects.defectRef }).from(maintenanceDefects)
       .where(and(inArray(maintenanceDefects.unitId, childIds), eq(maintenanceDefects.severity, "critical"), inArray(maintenanceDefects.status, ["open", "in_progress"]))),
-    db.select({ unitId: unitHolds.unitId }).from(unitHolds)
+    db.select({ unitId: unitHolds.unitId, sourceKind: unitHolds.sourceKind, sourceRef: unitHolds.sourceRef }).from(unitHolds)
       .where(and(inArray(unitHolds.unitId, childIds), eq(unitHolds.status, "active"), eq(unitHolds.dispatchEffect, "out_of_service"))),
   ]);
-  const crit = new Set(critical.map(r => r.unitId)), oos = new Set(safety.map(r => r.unitId));
+  const crit = new Set(critical.map(r => r.unitId));
+  // A still-open critical defect is already the component's maintenance hold. CP2a also records its
+  // independent safety hold on that defect; do not double-count that same hold as the parent's OOS
+  // projection. Once the defect is resolved, its active hold continues to hold the parent OOS until
+  // the independent return to service (or a recorded detach) clears it. Other OOS holds always count.
+  const openCriticalRefs = new Set(critical.map(r => r.defectRef).filter((ref): ref is string => ref !== null));
+  const oos = new Set(safety.filter(h => !(h.sourceKind === "defect" && h.sourceRef !== null && openCriticalRefs.has(h.sourceRef))).map(r => r.unitId));
   return rows.map(r => ({
     componentRef: r.c.componentRef, childUnitId: r.child.id, childUnitNumber: r.child.unitNumber,
     relationship: r.c.relationship, removable: r.c.removable, criticalDefectOpen: crit.has(r.child.id), safetyHold: oos.has(r.child.id),

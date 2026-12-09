@@ -9,7 +9,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
-import { grantUserRole } from "./db";
+import { grantUserRole, seedExternalDataSources } from "./db";
 import { composeReadiness } from "./readinessComposer";
 import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
 import { getDb } from "./db";
@@ -21,7 +21,18 @@ const d = URL ? describe : describe.skip;
 let pool: mysql.Pool;
 let seq = 7_300_000 + Math.floor(Math.random() * 60_000);
 const key = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
-beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, connectionLimit: 4 }); });
+beforeAll(async () => {
+  if (!URL) return;
+  pool = mysql.createPool({ uri: URL, connectionLimit: 4 });
+  // The fixture road names `ats_road_allowance` as its source, and the resolver places it in AB
+  // only from that source's registry row: verified, jurisdiction CA-AB. No migration writes the
+  // row; it reaches the database only through seedExternalDataSources, so this suite loads it
+  // itself. It used to read the row other suites had seeded (in the gate's size order the last
+  // to write it is _core/externalSourceSeeds.test.ts, which deletes and re-seeds the registry);
+  // alone on a clean database the province came back null and three cases failed. The seed only
+  // inserts what is missing and never changes an existing row.
+  await seedExternalDataSources();
+});
 const caller = (id: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id, role: "user" } as never });
 async function withRole(role: DomainRole) { const id = seq++; await grantUserRole({ userId: id, role, scopeType: "global", grantedByUserId: 1, grantedAt: new Date() }); return id; }
 

@@ -6,7 +6,13 @@
  * over this server (`./vite.ts`). This file is not part of the production build.
  */
 import "dotenv/config";
+import { registerDevDirectory } from "./devDirectory/index";
 import { reportStartupFailure, startServer } from "./startup";
 import { setupVite } from "./vite";
 
-startServer((app, server) => setupVite(app, server)).catch(reportStartupFailure);
+// The Developer Directory's endpoints go on before Vite, whose catch-all would otherwise answer them
+// with index.html. Registered here, not in startup.ts, so the production entrypoint cannot reach them.
+startServer((app, server) => {
+  registerDevDirectory(app);
+  return setupVite(app, server);
+}).catch(reportStartupFailure);
