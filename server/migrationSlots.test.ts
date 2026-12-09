@@ -80,6 +80,13 @@ describe("the real tree", () => {
     // the first slot free on main and on all 131 remote branches at the scan.
     expect(files).toContain("0228_safety_program_builder.sql");
     expect(files.filter(f => f.startsWith("0182_"))).toEqual([]);
+    // Payroll P3 was drafted as 0228 and moved to 0234 on merging main: the Safety Program Builder took 0228 on main,
+    // integration hub holds 0229–0232 and three open branches hold 0233. No environment had applied it.
+    expect(files).toContain("0234_payroll_time_candidates_exceptions.sql");
+    expect(files.filter(f => f.startsWith("0228_payroll"))).toEqual([]);
+    // Payroll P4 took 0235 (employee expenses and reimbursements): scanned immediately before it was written. Main
+    // then reserved 0234–0235 for payroll P4 and went on above them (0236–0241); the ledger applies by name.
+    expect(files).toContain("0235_payroll_expense_reimbursements.sql");
     // The Integration Hub took 0220–0223 (connectors/contracts, sync, dead letters, conflicts + the nullable
     // connector links); renumbered 2026-10-03 to 0229–0232 when main took 0221/0222 and 0226/0227 and other
     // branches held 0220 and 0228 (0228 is now #99's, on main).

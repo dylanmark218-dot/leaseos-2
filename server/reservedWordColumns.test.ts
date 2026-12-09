@@ -153,35 +153,58 @@ beforeAll(async () => {
 d("the reserved set is derived from the server, not from memory", () => {
   it("matches exactly the grandfathered list across every column in the schema", async () => {
     const [cols] = await pool.execute<mysql.RowDataPacket[]>(
-      `SELECT DISTINCT table_name AS t, column_name AS c
+      `SELECT table_name AS t, column_name AS c
        FROM information_schema.columns
-       WHERE table_schema = DATABASE()`
+       WHERE table_schema = DATABASE()
+       ORDER BY table_name, ordinal_position`
     );
 
-    const found: Record<string, string> = {};
-    const tested = new Set<string>();
-
+    // One statement per table, not one per column. The schema is past 500 tables and 8,000 columns
+    // (3,200 distinct names), and a round trip per name put this case at 3.5–4.7 s on an idle machine
+    // against vitest's 5 s ceiling; it timed out in two of four loaded full runs. A table whose
+    // columns all parse unquoted answers in one SELECT, and only a table the parser refuses is then
+    // asked column by column — so the reserved names are still the server's answer, never a list
+    // from memory.
+    const byTable = new Map<string, string[]>();
     for (const row of cols) {
-      const col = String(row.c);
-      const tbl = String(row.t);
-      if (tested.has(col)) continue;
-      tested.add(col);
-      try {
-        // Ask the parser directly. A keyword list transcribed by hand is
-        // exactly the sort of thing that is subtly wrong.
-        await pool.execute(`SELECT ${col} FROM \`${tbl}\` LIMIT 0`);
-      } catch (e) {
-        const msg = (e as { message?: string }).message ?? "";
-        if (/syntax/i.test(msg)) found[col] = tbl;
+      const t = String(row.t), c = String(row.c);
+      if (!byTable.has(t)) byTable.set(t, []);
+      byTable.get(t)!.push(c);
+    }
+    const isSyntax = (e: unknown) => /syntax/i.test((e as { message?: string }).message ?? "");
+    const reserved = new Set<string>();
+    const tested = new Set<string>();
+    for (const [tbl, names] of byTable) {
+      const untested = names.filter(c => !tested.has(c));
+      if (untested.length === 0) continue;
+      for (const c of untested) tested.add(c);
+      let whole: unknown = null;
+      try { await pool.execute(`SELECT ${untested.join(", ")} FROM \`${tbl}\` LIMIT 0`); continue; } catch (e) { whole = e; }
+      if (!isSyntax(whole)) throw whole;
+      for (const col of untested) {
+        try {
+          // Ask the parser directly. A keyword list transcribed by hand is
+          // exactly the sort of thing that is subtly wrong.
+          await pool.execute(`SELECT ${col} FROM \`${tbl}\` LIMIT 0`);
+        } catch (e) {
+          if (isSyntax(e)) reserved.add(col);
+        }
       }
     }
 
+    // The names, not name→table pairs: `separator` is carried by two tables now
+    // (commercialNumberingPolicies and trackingSequences), and which one the parser was asked
+    // through used to follow information_schema's row order. The grandfathered table of each
+    // name is checked below.
     expect(
-      found,
+      Array.from(reserved).sort(),
       "A column name is a MariaDB reserved word. Rename it before release — " +
         "once it ships in a migration it is grandfathered and every raw query " +
         "against that table has to remember the backticks forever."
-    ).toEqual(GRANDFATHERED_RESERVED_COLUMNS);
+    ).toEqual(Object.keys(GRANDFATHERED_RESERVED_COLUMNS).sort());
+    for (const [col, tbl] of Object.entries(GRANDFATHERED_RESERVED_COLUMNS)) {
+      expect(byTable.get(tbl) ?? [], `${tbl} still carries \`${col}\``).toContain(col);
+    }
   });
 
   it("audits a meaningful number of columns", async () => {

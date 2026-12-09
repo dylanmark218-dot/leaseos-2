@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
+import { fixtureRecordBand, fixtureUserBand } from "./fixtures/fixtureUsers";
 
 const DB_URL = process.env.DATABASE_URL;
 
@@ -20,7 +21,7 @@ describe("role unassignment — preconditions", () => {
 
 const d = DB_URL ? describe : describe.skip;
 let pool: mysql.Pool;
-let seq = 883_000_000 + Math.floor(Math.random() * 50_000);   // its own band (testIdBands): the four dispatchRole suites shared 880M
+const claimUser = fixtureUserBand(883_000_000, 50_000);
 const rnd = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 const caller = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 
@@ -33,7 +34,7 @@ async function org() {
   return orgRef;
 }
 async function member(orgRef: string, role: string) {
-  const userId = seq++;
+  const userId = await claimUser(pool);
   await pool.execute("INSERT INTO organizationMemberships (membershipRef, orgRef, userId, membershipType, status, effectiveFrom, createdByUserId) VALUES (?,?,?,'employee','active','2020-01-01',1)", [`MEM-${rnd()}`, orgRef, userId]);
   await pool.execute("INSERT INTO userRoleAssignments (userId, role, scopeType, grantedByUserId, grantedAt) VALUES (?,?,'global',1,NOW())", [userId, role]);
   return userId;
@@ -55,18 +56,18 @@ async function job(orgRef: string) {
  * suite's work order invisible to its own mechanic. Explicit ids keep this suite out of the range
  * anyone hardcodes, without changing another suite to accommodate this one.
  */
-let assetId = 1_560_000_000 + Math.floor(Math.random() * 40_000_000);
-const nextAssetId = () => assetId++;
+const claimAsset = fixtureRecordBand(1_560_000_000, 40_000_000);
 
 async function unit(orgRef: string) {
-  const id = nextAssetId();
-  await pool.execute("INSERT INTO units (id, unitNumber, vehicleType, company, maintenanceStatus) VALUES (?, ?, 'vacuum_truck', 'ABC', 'clear')", [id, `U-${rnd()}`]);
+  const id = await claimAsset(pool, "units", candidate =>
+    pool.execute("INSERT INTO units (id, unitNumber, vehicleType, company, maintenanceStatus) VALUES (?, ?, 'vacuum_truck', 'ABC', 'clear')", [candidate, `U-${rnd()}`]));
   await pool.execute("INSERT INTO coreRecordOwnership (orgRef, recordType, recordId, assignedByUserId) VALUES (?, 'unit', ?, 1)", [orgRef, id]);
   return id;
 }
 async function operator(orgRef: string) {
-  const id = nextAssetId();
-  await pool.execute("INSERT INTO operators (id, userId, name, licenseExpiresAt) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 400 DAY))", [id, seq++, `Op ${rnd()}`]);
+  const userId = await claimUser(pool);
+  const id = await claimAsset(pool, "operators", candidate =>
+    pool.execute("INSERT INTO operators (id, userId, name, licenseExpiresAt) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 400 DAY))", [candidate, userId, `Op ${rnd()}`]));
   await pool.execute("INSERT INTO coreRecordOwnership (orgRef, recordType, recordId, assignedByUserId) VALUES (?, 'operator', ?, 1)", [orgRef, id]);
   return id;
 }

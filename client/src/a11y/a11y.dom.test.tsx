@@ -38,6 +38,12 @@ import { BillingJobView, type BillingJobViewProps, type Workspace } from "../pag
 import { InvoiceView, type InvoiceDetail, type InvoiceViewProps } from "../pages/InvoiceView";
 import { ReceivablesView, type Receivables, type ReceivablesViewProps } from "../pages/ReceivablesView";
 import { FileManagerView } from "../records/FileManagerView";
+import { DriverWalletView } from "../wallet/DriverWalletView";
+import { CredentialDetailView } from "../wallet/CredentialDetailView";
+import { CredentialReviewView } from "../wallet/admin/CredentialReviewView";
+import { EmployeePortfolioView } from "../wallet/admin/EmployeePortfolioView";
+import { OperatorQualificationView } from "../dispatch/OperatorQualificationView";
+import { AT as WALLET_AT, auditEvents, card as walletCard, history as walletHistory, notReady, operatorReadiness, portfolio as driverPortfolio, reviewProps, wallet as walletFixture } from "../test/walletFixtures";
 import { counts as fileCounts, detail as fileDetail, fileManagerProps } from "../test/fileManagerFixtures";
 import { BoardPanelView, type BoardPanelViewProps } from "../portal/panels/BoardPanelView";
 import { presentOpenWork } from "../portal/boardModel";
@@ -46,6 +52,9 @@ import { HOS_SCENARIOS, scenarioByKey, type HosScenarioKey } from "../showcase/h
 import { buildHosShowcase } from "../showcase/hos/hosShowcaseModel";
 import { SourceProfilesView } from "../pages/SourceProfilesView";
 import { sourceProfileProps } from "../test/sourceProfileFixtures";
+import { DevDirectoryView } from "../devtools/DevDirectoryView";
+import { devDirectoryProps, fixtureCoverage } from "../devtools/devDirectoryFixtures";
+import { BackendCoverageView } from "../devtools/BackendCoverageView";
 
 /** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
 const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
@@ -523,6 +532,27 @@ const surfaces = [
   { name: "analytics — drill-down open", render: () => render(<AnalyticsDashboardView {...analyticsProps({ drill: { metricId: "maintenance.defects.open", name: "Open defects", unit: "count", state: { kind: "loaded", answer: metricAnswer(), truncated: false, rows: [{ key: "defect:1", record: { table: "maintenanceDefects", id: 1, ref: null }, label: "Brake chamber leak", at: new Date("2026-09-20T14:00:00Z"), fields: { unitId: 7, severity: "critical", status: "open" } }] } } })} />) },
   { name: "analytics — a driver's own numbers, none linked", render: () => render(<AnalyticsDashboardView {...analyticsProps({ mode: "mine", onMode: null, cards: [], hiddenCount: 0, emptyReason: "No operator record is linked to your login" })} />) },
   { name: "analytics — could not be read", render: () => render(<AnalyticsDashboardView {...analyticsProps({ failure: "Database unavailable" })} />) },
+  // Driver Portfolio / Credential Wallet — read on a phone in a cab, often with no signal, so the
+  // live, saved, stale and not-ready states each go through the rules; then the Safety screens and
+  // the dispatcher's restricted panel.
+  { name: "wallet — baseline met, live", render: () => render(<DriverWalletView state={{ kind: "loaded", source: { kind: "live", wallet: walletFixture() } }} now={WALLET_AT} online refreshing={false} onRefresh={() => {}} onOpenCredential={() => {}} />) },
+  { name: "wallet — saved copy gone stale, offline", render: () => render(<DriverWalletView state={{ kind: "loaded", source: { kind: "cached", wallet: walletFixture(), savedAt: WALLET_AT, reason: "offline" } }} now={new Date(WALLET_AT.getTime() + 2 * 86_400_000)} online={false} refreshing={false} onRefresh={() => {}} onOpenCredential={() => {}} />) },
+  { name: "wallet — not ready, with warnings", render: () => render(<DriverWalletView state={{ kind: "loaded", source: { kind: "live", wallet: notReady() } }} now={WALLET_AT} online refreshing={false} onRefresh={() => {}} onOpenCredential={() => {}} />) },
+  { name: "wallet — offline with no saved copy", render: () => render(<DriverWalletView state={{ kind: "failed", message: "offline", offline: true }} now={WALLET_AT} online={false} refreshing={false} onRefresh={() => {}} onOpenCredential={() => {}} />) },
+  { name: "wallet — one credential with its history", render: () => render(<CredentialDetailView code="h2s_alive" card={walletCard()} cardIsCached={false} stale={false} history={{ kind: "loaded", data: walletHistory() }} onBack={() => {}} />) },
+  { name: "wallet — one credential, offline", render: () => render(<CredentialDetailView code="h2s_alive" card={walletCard({ identifier: "••••4411" })} cardIsCached stale={false} history={{ kind: "offline" }} onBack={() => {}} />) },
+  { name: "credential review — verification queue", render: () => render(<CredentialReviewView {...reviewProps()} />) },
+  { name: "credential review — expiry dashboard", render: () => render(<CredentialReviewView {...reviewProps({ tab: "expiry", onExpiryMore: () => {} })} />) },
+  { name: "credential review — requirements, with a refusal", render: () => render(<CredentialReviewView {...reviewProps({ tab: "requirements", notice: { tone: "error", text: "A requirement must end after it starts" } })} />) },
+  { name: "credential review — not permitted", render: () => render(<CredentialReviewView {...reviewProps({ queue: { kind: "unauthorized" } })} />) },
+  { name: "driver portfolio — Safety's view", render: () => render(<EmployeePortfolioView portfolio={{ kind: "loaded", data: driverPortfolio() }} audit={{ kind: "loaded", data: auditEvents() }} onAuditMore={() => {}} onBack={() => {}} />) },
+  { name: "dispatch — driver qualifications, blocked", render: () => render(<OperatorQualificationView operatorName="Dana Reyes" state={{ kind: "loaded", data: operatorReadiness() }} onRefresh={() => {}} refreshing={false} />) },
+  { name: "dispatch — driver qualifications, check failed", render: () => render(<OperatorQualificationView operatorName={null} state={{ kind: "failed", message: "Database unavailable" }} onRefresh={() => {}} refreshing={false} />) },
+  // Developer Directory (`/dev`, development builds only) — list with a route open, filtered to nothing, and failed to load.
+  { name: "developer directory — route details open", render: () => render(<DevDirectoryView {...devDirectoryProps({ selectedKey: "/billing" })} />) },
+  { name: "developer directory — nothing matches", render: () => render(<DevDirectoryView {...devDirectoryProps({ query: "no such screen" })} />) },
+  { name: "developer directory — could not be read", render: () => render(<DevDirectoryView {...devDirectoryProps({ report: null, env: null, error: "/__dev/api/routes answered 403", envError: "/__dev/api/env answered 403" })} />) },
+  { name: "developer directory — backend coverage", render: () => render(<BackendCoverageView coverage={fixtureCoverage} error={null} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {

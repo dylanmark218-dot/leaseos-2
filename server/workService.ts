@@ -23,7 +23,7 @@ import {
   type CalendarEventRow, type RecurrenceRuleRow, type ReminderRow, type WorkTaskRow,
 } from "../drizzle/schema";
 import { SINGLE_TENANT_ID, type ActingScope } from "./_core/actingScope";
-import type { DbOrTx } from "./_core/dbTypes";
+import type { Db, DbOrTx } from "./_core/dbTypes";
 import type { NotificationState } from "./_core/escalation";
 import { createHash } from "node:crypto";
 import { type RecurrenceRule } from "./_core/recurrence";
@@ -80,11 +80,11 @@ export async function loadRule(d: DbOrTx, ruleRef: string | null): Promise<Recur
   return row ? ruleFromRow(row) : null;
 }
 
-export async function loadRules(d: DbOrTx, refs: readonly (string | null)[]): Promise<Map<string, RecurrenceRule>> {
+export async function loadRules(d: DbOrTx, refs: readonly (string | null)[], acting?: ActingScope): Promise<Map<string, RecurrenceRule>> {
   const wanted = Array.from(new Set(refs.filter((r): r is string => !!r)));
   const out = new Map<string, RecurrenceRule>();
   if (!wanted.length) return out;
-  for (const row of await d.select().from(recurrenceRules).where(inArray(recurrenceRules.ruleRef, wanted))) out.set(row.ruleRef, ruleFromRow(row));
+  for (const row of await d.select().from(recurrenceRules).where(and(inArray(recurrenceRules.ruleRef, wanted), acting ? orgWhere(recurrenceRules.orgRef, acting) : undefined))) out.set(row.ruleRef, ruleFromRow(row));
   return out;
 }
 
@@ -248,12 +248,17 @@ const actingFor = (orgRef: string | null): ActingScope => ({ tenantId: orgRef ??
  * What the worker runs each heartbeat. Everything is keyed, so running it twice over the same
  * minute changes nothing the second time. Bounded per pass; the next pass picks up the rest.
  */
-export async function sweepWork(d: DbOrTx, now: Date, limit = 500): Promise<SweepResult> {
+export async function sweepWork(d: Db, now: Date, limit = 500, acting?: ActingScope): Promise<SweepResult> {
+  // One bounded DB transaction makes reminder actions, state transitions, recurrence advancement,
+  // audit rows and queued notifications commit or roll back together. A failed heartbeat is safe to retry.
+  return d.transaction((tx: DbOrTx) => sweepWorkTransaction(tx, now, Math.max(1, Math.min(500, Math.trunc(limit))), acting));
+}
+async function sweepWorkTransaction(d: DbOrTx, now: Date, limit: number, acting?: ActingScope): Promise<SweepResult> {
   const result: SweepResult = { fired: 0, notified: 0, missed: 0, advanced: 0, escalated: 0, tasksEscalated: 0 };
 
   // 1. Fire what is due.
-  const due = await d.select().from(reminders).where(and(inArray(reminders.state, ["scheduled", "snoozed"]), lte(reminders.fireAt, now))).orderBy(asc(reminders.fireAt)).limit(limit);
-  const rules = await loadRules(d, due.map(r => r.recurrenceRuleRef));
+  const due = await d.select().from(reminders).where(and(inArray(reminders.state, ["scheduled", "snoozed"]), lte(reminders.fireAt, now), acting ? orgWhere(reminders.orgRef, acting) : undefined)).orderBy(asc(reminders.fireAt)).limit(limit);
+  const rules = await loadRules(d, due.map(r => r.recurrenceRuleRef), acting);
   for (const row of due) {
     const acting = actingFor(row.orgRef);
     const loaded: LoadedReminder = { ...row, shape: reminderShape(row, rules.get(row.recurrenceRuleRef ?? "") ?? null) };
@@ -271,8 +276,8 @@ export async function sweepWork(d: DbOrTx, now: Date, limit = 500): Promise<Swee
   }
 
   // 2. Mark missed what was fired, required an answer, and got none in time; a recurring one moves on.
-  const fired = await d.select().from(reminders).where(and(eq(reminders.state, "fired"), eq(reminders.requiresAcknowledgement, true))).limit(limit);
-  const firedRules = await loadRules(d, fired.map(r => r.recurrenceRuleRef));
+  const fired = await d.select().from(reminders).where(and(eq(reminders.state, "fired"), eq(reminders.requiresAcknowledgement, true), acting ? orgWhere(reminders.orgRef, acting) : undefined)).limit(limit);
+  const firedRules = await loadRules(d, fired.map(r => r.recurrenceRuleRef), acting);
   for (const row of fired) {
     const shape = reminderShape(row, firedRules.get(row.recurrenceRuleRef ?? "") ?? null);
     if (!isMissed(shape, now)) continue;
@@ -290,7 +295,7 @@ export async function sweepWork(d: DbOrTx, now: Date, limit = 500): Promise<Swee
 
   // 3. Climb the ladder for company reminders that carry one. Personal reminders are never here:
   //    the engine returns null for them whatever they carry, and the validator refused a policy.
-  const climbing = await d.select().from(reminders).where(and(eq(reminders.kind, "company"), inArray(reminders.state, ["fired", "missed"]), sql`${reminders.escalationPolicyJson} IS NOT NULL`)).limit(limit);
+  const climbing = await d.select().from(reminders).where(and(eq(reminders.kind, "company"), inArray(reminders.state, ["fired", "missed"]), sql`${reminders.escalationPolicyJson} IS NOT NULL`, acting ? orgWhere(reminders.orgRef, acting) : undefined)).limit(limit);
   for (const row of climbing) {
     const shape = reminderShape(row, null);
     const outcome = escalationFor(shape, await notificationsForReminder(d, row.reminderRef), now);
@@ -312,7 +317,7 @@ export async function sweepWork(d: DbOrTx, now: Date, limit = 500): Promise<Swee
   }
 
   // 4. Overdue company tasks with a policy climb from their due date. A personal task carries no policy (refused at creation).
-  const overdue = await d.select().from(workTasks).where(and(eq(workTasks.kind, "company"), sql`${workTasks.escalationPolicyJson} IS NOT NULL`, lte(workTasks.dueAt, now), inArray(workTasks.status, ["inbox", "todo", "in_progress", "waiting", "blocked"]))).limit(limit);
+  const overdue = await d.select().from(workTasks).where(and(eq(workTasks.kind, "company"), sql`${workTasks.escalationPolicyJson} IS NOT NULL`, lte(workTasks.dueAt, now), inArray(workTasks.status, ["inbox", "todo", "in_progress", "waiting", "blocked"]), acting ? orgWhere(workTasks.orgRef, acting) : undefined)).limit(limit);
   for (const t of overdue) {
     const policy = parseEscalationPolicy(t.escalationPolicyJson);
     if (!policy || !t.dueAt) continue;

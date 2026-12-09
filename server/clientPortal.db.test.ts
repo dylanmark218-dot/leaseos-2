@@ -111,7 +111,13 @@ d("the authenticated client portal", () => {
     expect((await p1.clientJobs({ bucket: "scheduled" })).jobs.map(j => j.jobReference)).toEqual([scheduled.jobCode]);
     expect((await p2.clientJobs({ bucket: "all" })).jobs.map(j => j.jobReference)).toEqual([other.jobCode]);
     const text = JSON.stringify(jobs1);
-    for (const forbidden of [other.jobCode, jobB.jobCode, String(assigned.id), "Internal cost basis"]) expect(text, forbidden).not.toContain(forbidden);
+    for (const forbidden of [other.jobCode, jobB.jobCode, "Internal cost basis"]) expect(text, forbidden).not.toContain(forbidden);
+    // The internal id is looked for as a value, not as a digit string: on a fresh database the first
+    // job is id 1, and "1" is in every timestamp, so the substring check failed there and proved
+    // nothing where ids were large. A leaf walk finds the id wherever the response carried it.
+    const leaves = (v: unknown, out: unknown[] = []): unknown[] => { if (v && typeof v === "object") { for (const x of Object.values(v as object)) leaves(x, out); } else out.push(v); return out; };
+    expect(leaves(jobs1), "the job's internal id").not.toContain(assigned.id);
+    expect(leaves(jobs1), "the job's internal id as text").not.toContain(String(assigned.id));
 
     // (2) Job detail: by reference, scoped; another account's reference is "no such job on this account"; location follows the account's setting.
     const detail = await p1.clientJob({ jobReference: assigned.jobCode });

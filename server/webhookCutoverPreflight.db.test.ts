@@ -285,10 +285,12 @@ d("the representative backfill — a production-shaped mix, bounded batches, not
   it("the run to completion migrates every legacy row it can, reports the one it cannot, and stops", async () => {
     /*
      * A whole-table run in a shared database. Other suites leave legacy rows encrypted under their
-     * own test keys, which fail under this suite's; a small batch made only of those would trip the
-     * per-batch no-progress break before this suite's rows were reached (seen with batchSize 3
-     * after a gateway suite left fifteen revoked rows). A wide batch keeps the property under test
-     * — "my rows migrate, the corrupt one is reported" — independent of what else is in the table,
+     * own test keys, which fail under this suite's. The backfill used to stop at the first batch
+     * that migrated nothing, so a small batch made only of those rows ended the run before this
+     * suite's rows were reached (seen with batchSize 3 after a gateway suite left fifteen revoked
+     * rows); it now excludes the rows it has failed on and reads the rest in id order, which
+     * webhookSecretMigrationWall.db.test.ts pins. The wide batch stays so the property under test
+     * — "my rows migrate, the corrupt one is reported" — does not wait on the failures' count,
      * the same way E2/E9 use batchSize 50/500.
      */
     const result = await migrateWebhookSecrets({ ...K, batchSize: 500 });

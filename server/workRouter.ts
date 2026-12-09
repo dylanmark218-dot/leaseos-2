@@ -20,13 +20,13 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, asc, eq, inArray, desc } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb, operatorForUserInScope } from "./db";
-import { calendarEventParticipants, calendarEvents, crewMembers, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators } from "../drizzle/schema";
+import { evidenceInScope, getDb, jobInScope, operatorForUserInScope, operatorInScope, unitInScope } from "./db";
+import { calendarEventParticipants, calendarEvents, commercialDocuments, crews, crewMembers, evidenceRecords, jobs, organizationMemberships, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators } from "../drizzle/schema";
 // One rule for "is this resource booked over this window" (SPINE item 2) and one reader for a
 // person's qualifications (C1b-3): this router asks both and defines neither.
 import { bookingHoldsResource, conflictingBookingsWhere } from "./_core/bookingConflict";
 import { effectiveQualifications } from "./qualificationReads";
-import { resolveActingScope, type ActingScope } from "./_core/actingScope";
+import { resolveActingScope, SINGLE_TENANT_ID, type ActingScope } from "./_core/actingScope";
 import type { Db, Tx } from "./_core/dbTypes";
 import { permissionsFor } from "./_core/recordsAuthorization";
 import { buildEvents } from "./calendarRouter";
@@ -53,6 +53,34 @@ import {
 } from "./workService";
 
 async function db(): Promise<Db> { const d = await getDb(); if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return d; }
+type ResourceBookingRow = typeof resourceBookings.$inferSelect;
+async function bookingsInActingScope(d: Db, rows: ResourceBookingRow[], acting: ActingScope): Promise<ResourceBookingRow[]> {
+  if (!rows.length) return rows;
+  const postingIds = Array.from(new Set(rows.flatMap((row) => row.postingId == null ? [] : [row.postingId])));
+  const postingRows = postingIds.length
+    ? await d.select({ id: dispatchPostings.id, jobId: dispatchPostings.jobId }).from(dispatchPostings).where(inArray(dispatchPostings.id, postingIds))
+    : [];
+  const postingJobs = new Map(postingRows.map((row) => [row.id, row.jobId]));
+  const referencedJobIds = Array.from(new Set([
+    ...rows.flatMap((row) => row.jobId == null ? [] : [row.jobId]),
+    ...postingRows.flatMap((row) => row.jobId == null ? [] : [row.jobId]),
+  ]));
+  const scopedJobs = referencedJobIds.length
+    ? await d.select({ id: jobs.id }).from(jobs).where(and(inArray(jobs.id, referencedJobIds), orgWhere(jobs.orgRef, acting)))
+    : [];
+  const scopedJobIds = new Set(scopedJobs.map((row) => row.id));
+  return rows.filter((row) => {
+    if (row.jobId != null && row.postingId != null && postingJobs.get(row.postingId) !== row.jobId) return false;
+    const jobId = row.jobId ?? (row.postingId == null ? null : postingJobs.get(row.postingId) ?? null);
+    if (jobId == null) {
+      // An unlinked booking has no trustworthy tenant key. Keep the legacy single-tenant
+      // fallback; in a company tenant, do not turn an unscoped record into availability.
+      if (acting.tenantId !== SINGLE_TENANT_ID) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Resource booking scope could not be verified for this tenant" });
+      return true;
+    }
+    return scopedJobIds.has(jobId);
+  });
+}
 
 /**
  * The engine's refusals (`WorkRefusal`, workService.ts) carry a status code without the service
@@ -124,6 +152,50 @@ async function caller(d: Db, ctx: { user: { id: number }; roles?: readonly strin
   return { userId: ctx.user.id, acting: await resolveActingScope(d, ctx.user.id), mayAssign: held.has("work.assign"), mayVerify: held.has("work.verify"), maySchedule: held.has("work.scheduling") };
 }
 
+/** User references in company records must belong to the actor's resolved organization. */
+async function assertUsersInActingScope(d: Db | Tx, acting: ActingScope, userIds: readonly number[]): Promise<void> {
+  const ids = Array.from(new Set(userIds));
+  if (!ids.length) return;
+  const memberships = await d.select({ userId: organizationMemberships.userId, orgRef: organizationMemberships.orgRef })
+    .from(organizationMemberships).where(and(inArray(organizationMemberships.userId, ids), eq(organizationMemberships.status, "active")));
+  for (const userId of ids) {
+    const belongs = acting.tenantId === SINGLE_TENANT_ID
+      ? !memberships.some(m => m.userId === userId)
+      : memberships.some(m => m.userId === userId && m.orgRef === acting.tenantId);
+    if (!belongs) throw new TRPCError({ code: "NOT_FOUND", message: "No such member in this organization" });
+  }
+}
+
+async function documentInActingScope(d: Db | Tx, documentRef: string, acting: ActingScope): Promise<boolean> {
+  const bookScopeKey = acting.tenantId === SINGLE_TENANT_ID ? "default" : acting.tenantId;
+  return (await d.select({ id: commercialDocuments.id }).from(commercialDocuments).where(and(
+    eq(commercialDocuments.documentRef, documentRef), eq(commercialDocuments.bookScopeKey, bookScopeKey),
+    eq(commercialDocuments.status, "current"), inArray(commercialDocuments.controlState, ["confirmed", "issued"]),
+  )).limit(1)).length > 0;
+}
+
+async function taskEvidenceIsAttachedAndVisible(d: Db | Tx, taskRef: string, evidenceRef: string, acting: ActingScope, requireVerified: boolean): Promise<boolean> {
+  const evidenceMatch = /^evidence:(\d+)$/.exec(evidenceRef);
+  const documentMatch = /^document:([^\s:][^\s]*)$/.exec(evidenceRef);
+  if (evidenceMatch) {
+    const id = Number(evidenceMatch[1]);
+    const attached = (await d.select({ id: workTaskAttachments.id }).from(workTaskAttachments).where(and(
+      eq(workTaskAttachments.taskRef, taskRef), eq(workTaskAttachments.evidenceRecordId, id),
+    )).limit(1)).length > 0;
+    if (!attached || !(await evidenceInScope(id, { tenantId: acting.tenantId }))) return false;
+    const row = (await d.select({ status: evidenceRecords.status }).from(evidenceRecords).where(eq(evidenceRecords.id, id)).limit(1))[0];
+    return !!row && (!requireVerified || row.status === "verified");
+  }
+  if (documentMatch) {
+    const ref = documentMatch[1]!;
+    const attached = (await d.select({ id: workTaskAttachments.id }).from(workTaskAttachments).where(and(
+      eq(workTaskAttachments.taskRef, taskRef), eq(workTaskAttachments.documentRef, ref),
+    )).limit(1)).length > 0;
+    return attached && await documentInActingScope(d, ref, acting);
+  }
+  return false;
+}
+
 /** The merged calendar for one person: the v22.20 projections plus the rows this subsystem owns. */
 async function calendarFor(d: Db, args: { forUserId: number; acting: ActingScope; from: Date; to: Date; audience: Audience; now: Date }): Promise<{ entries: (CalendarEntry & { redacted: boolean })[]; redactedCount: number }> {
   const projected = await buildEvents(d, { tenantId: args.acting.tenantId, forUserId: args.forUserId, from: args.from, to: args.to });
@@ -131,9 +203,10 @@ async function calendarFor(d: Db, args: { forUserId: number; acting: ActingScope
   // The person's operator record through its one resolver (organization-scoped; two rows refuse), and
   // their dispatch bookings over the window through the one booking-conflict rule.
   const resolved = await operatorForUserInScope(args.forUserId, args.acting, d);
-  const bookings = resolved.kind === "resolved"
+  const bookingCandidates = resolved.kind === "resolved"
     ? await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "operator", ref: String(resolved.operatorId) }, { startsAt: args.from, endsAt: args.to })).limit(200)
     : [];
+  const bookings = await bookingsInActingScope(d, bookingCandidates, args.acting);
   const own: CalendarEntry[] = [
     ...projected.map(p => fromProjection(p)),
     // A stored event is on this person's calendar because they own it or are on it, so the entry is
@@ -152,9 +225,10 @@ async function calendarFor(d: Db, args: { forUserId: number; acting: ActingScope
   return { entries, redactedCount: entries.filter(e => e.redacted).length };
 }
 
-async function rotationOnFor(d: Db, userId: number, at: Date): Promise<boolean | null> {
-  const memberships = await d.select().from(crewMembers).where(eq(crewMembers.userId, userId)).limit(20);
-  const live = memberships.filter(m => !m.leftAt && m.rotationOnDays && m.rotationAnchor);
+async function rotationOnFor(d: Db, userId: number, at: Date, acting: ActingScope): Promise<boolean | null> {
+  const memberships = await d.select({ member: crewMembers }).from(crewMembers).innerJoin(crews, eq(crewMembers.crewRef, crews.crewRef))
+    .where(and(eq(crewMembers.userId, userId), eq(crews.tenantId, acting.tenantId))).limit(20);
+  const live = memberships.map(({ member }) => member).filter(m => m.joinedAt <= at && (!m.leftAt || m.leftAt > at) && m.rotationOnDays && m.rotationAnchor);
   if (!live.length) return null;
   return live.some(m => isOnShift({ onDays: m.rotationOnDays!, offDays: m.rotationOffDays ?? 0, anchor: m.rotationAnchor!, label: "" }, at));
 }
@@ -186,6 +260,7 @@ export const workRouter = router({
     .query(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
+      await assertUsersInActingScope(d, c.acting, [input.userId]);
       const { from, to } = window(input.from, input.days);
       const { entries, redactedCount } = await calendarFor(d, { forUserId: input.userId, acting: c.acting, from, to, audience: { kind: "operational", userId: c.userId }, now: input.now });
       const shown = filterForView(entries, input.view);
@@ -199,8 +274,9 @@ export const workRouter = router({
       const d = await db();
       const c = await caller(d, ctx);
       if (input.to.getTime() <= input.from.getTime() || input.to.getTime() - input.from.getTime() > MAX_DAYS * DAY) throw new TRPCError({ code: "BAD_REQUEST", message: `The window must be ahead of its start and at most ${MAX_DAYS} days` });
+      await assertUsersInActingScope(d, c.acting, [input.userId]);
       const { entries } = await calendarFor(d, { forUserId: input.userId, acting: c.acting, from: input.from, to: input.to, audience: { kind: "operational", userId: c.userId }, now: input.now });
-      const result = availabilityFor({ userId: input.userId, from: input.from, to: input.to, entries: entries as VisibleEvent[], rotationOn: await rotationOnFor(d, input.userId, input.from) });
+      const result = availabilityFor({ userId: input.userId, from: input.from, to: input.to, entries: entries as VisibleEvent[], rotationOn: await rotationOnFor(d, input.userId, input.from, c.acting) });
       return { ...result, windows: result.windows.map(w => ({ from: w.from, to: w.to, status: w.status, basis: w.basis })) };
     }),
 
@@ -229,7 +305,10 @@ export const workRouter = router({
     .mutation(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
-      return d.transaction((tx: Tx) => createEvent(tx, c, { ...input, kind: "company", ownerUserId: input.ownerUserId ?? c.userId, requiresAcknowledgement: input.state === "required" }));
+      return d.transaction(async (tx: Tx) => {
+        await assertUsersInActingScope(tx, c.acting, [input.ownerUserId ?? c.userId, ...input.participants]);
+        return createEvent(tx, c, { ...input, kind: "company", ownerUserId: input.ownerUserId ?? c.userId, requiresAcknowledgement: input.state === "required" });
+      });
     }),
 
   eventGet: roleProcedure("work.eventGet")
@@ -343,7 +422,10 @@ export const workRouter = router({
     .mutation(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
-      return d.transaction((tx: Tx) => createTask(tx, c, { ...input, kind: "company", assigneeUserId: input.assigneeUserId ?? null, visibility: "operational", escalationPolicy: input.escalationPolicy ?? null, driverUserId: input.driverUserId ?? null, dispatchRef: input.dispatchRef ?? null, sourceType: input.sourceType ?? null, sourceRef: input.sourceRef ?? null, teamRef: input.teamRef ?? null }));
+      return d.transaction(async (tx: Tx) => {
+        await assertUsersInActingScope(tx, c.acting, [input.assigneeUserId, input.driverUserId].filter((id): id is number => id != null));
+        return createTask(tx, c, { ...input, kind: "company", assigneeUserId: input.assigneeUserId ?? null, visibility: "operational", escalationPolicy: input.escalationPolicy ?? null, driverUserId: input.driverUserId ?? null, dispatchRef: input.dispatchRef ?? null, sourceType: input.sourceType ?? null, sourceRef: input.sourceRef ?? null, teamRef: input.teamRef ?? null });
+      });
     }),
 
   /** Hand company work to somebody, or to somebody else. */
@@ -353,6 +435,7 @@ export const workRouter = router({
       const d = await db();
       const c = await caller(d, ctx);
       return d.transaction(async (tx: Tx) => {
+        await assertUsersInActingScope(tx, c.acting, [input.assigneeUserId]);
         const t = await loadTask(tx, input.taskRef, c.acting);
         if (!t || t.kind !== "company") throw new TRPCError({ code: "NOT_FOUND", message: "No such company task" });
         if (["completed", "verified", "cancelled"].includes(t.status)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The task is ${t.status}` });
@@ -473,13 +556,18 @@ export const workRouter = router({
     .mutation(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
-      if (!input.evidenceRecordId && !input.documentRef) throw new TRPCError({ code: "BAD_REQUEST", message: "An attachment points at an evidence record or a document" });
-      const t = await loadTask(d, input.taskRef, c.acting);
-      if (!t || (t.assigneeUserId !== c.userId && t.createdByUserId !== c.userId)) throw new TRPCError({ code: "NOT_FOUND", message: "No such task" });
-      const attachmentRef = workRef("TAT");
-      await d.insert(workTaskAttachments).values({ attachmentRef, taskRef: t.taskRef, evidenceRecordId: input.evidenceRecordId ?? null, documentRef: input.documentRef ?? null, label: input.label, addedByUserId: c.userId, addedAt: input.at });
-      await audit(d, { acting: c.acting, subjectKind: "task", subjectRef: t.taskRef, action: "attached", actorUserId: c.userId, visibility: t.visibility, detail: { evidenceRecordId: input.evidenceRecordId ?? null, documentRef: input.documentRef ?? null }, at: input.at });
-      return { attachmentRef, completionEvidenceRef: input.evidenceRecordId ? `evidence:${input.evidenceRecordId}` : `document:${input.documentRef}` };
+      const hasEvidence = input.evidenceRecordId != null, hasDocument = input.documentRef != null;
+      if (hasEvidence === hasDocument) throw new TRPCError({ code: "BAD_REQUEST", message: "Attach exactly one evidence record or document" });
+      return d.transaction(async (tx: Tx) => {
+        const t = await loadTask(tx, input.taskRef, c.acting);
+        if (!t || (t.assigneeUserId !== c.userId && t.createdByUserId !== c.userId)) throw new TRPCError({ code: "NOT_FOUND", message: "No such task" });
+        if (hasEvidence && !(await evidenceInScope(input.evidenceRecordId!, { tenantId: c.acting.tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: "Evidence record not found" });
+        if (hasDocument && !(await documentInActingScope(tx, input.documentRef!, c.acting))) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+        const attachmentRef = workRef("TAT");
+        await tx.insert(workTaskAttachments).values({ attachmentRef, taskRef: t.taskRef, evidenceRecordId: input.evidenceRecordId ?? null, documentRef: input.documentRef ?? null, label: input.label, addedByUserId: c.userId, addedAt: input.at });
+        await audit(tx, { acting: c.acting, subjectKind: "task", subjectRef: t.taskRef, action: "attached", actorUserId: c.userId, visibility: t.visibility, detail: { evidenceRecordId: input.evidenceRecordId ?? null, documentRef: input.documentRef ?? null }, at: input.at });
+        return { attachmentRef, completionEvidenceRef: input.evidenceRecordId != null ? `evidence:${input.evidenceRecordId}` : `document:${input.documentRef}` };
+      });
     }),
 
   taskDependencyAdd: roleProcedure("work.taskDependencyAdd")
@@ -526,7 +614,10 @@ export const workRouter = router({
     .mutation(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
-      return d.transaction((tx: Tx) => createReminder(tx, c, { ...input, kind: "company", requiresAcknowledgement: input.requiresAcknowledgement || input.level === "compliance", escalationPolicy: input.escalationPolicy ?? null, sourceType: input.sourceType ?? null, sourceRef: input.sourceRef ?? null }));
+      return d.transaction(async (tx: Tx) => {
+        await assertUsersInActingScope(tx, c.acting, [input.ownerUserId]);
+        return createReminder(tx, c, { ...input, kind: "company", requiresAcknowledgement: input.requiresAcknowledgement || input.level === "compliance", escalationPolicy: input.escalationPolicy ?? null, sourceType: input.sourceType ?? null, sourceRef: input.sourceRef ?? null });
+      });
     }),
 
   /**
@@ -690,6 +781,9 @@ export const workRouter = router({
       // The posting, when one is named: its job, its pool, its window and its requirements.
       const posting = input.postingId ? (await d.select().from(dispatchPostings).where(eq(dispatchPostings.id, input.postingId)).limit(1))[0] ?? null : null;
       if (input.postingId && !posting) throw new TRPCError({ code: "NOT_FOUND", message: "No such posting" });
+      const scope = { tenantId: c.acting.tenantId };
+      if (posting && (!(await jobInScope(posting.jobId, scope)) || (input.jobId != null && input.jobId !== posting.jobId))) throw new TRPCError({ code: "NOT_FOUND", message: "No such posting" });
+      if (input.jobId != null && !(await jobInScope(input.jobId, scope))) throw new TRPCError({ code: "NOT_FOUND", message: "No such job" });
       const jobId = input.jobId ?? posting?.jobId ?? null;
       let requirements: JobRequirements | null = null;
       if (posting?.requirementsJson) {
@@ -711,10 +805,12 @@ export const workRouter = router({
         const ops = await d.select({ id: operators.id, userId: operators.userId }).from(operators).where(inArray(operators.id, ids));
         for (const id of ids) {
           const op = ops.find(o => o.id === id);
+          if (op && !(await operatorInScope(id, scope))) throw new TRPCError({ code: "NOT_FOUND", message: "No such operator" });
           if (op?.userId) userIds.add(op.userId); else skipped.push(`operator ${id} has no user`);
         }
       }
       if (!userIds.size) throw new TRPCError({ code: "BAD_REQUEST", message: skipped.length ? `Nobody to assess: ${skipped.join("; ")}` : "Name at least one candidate" });
+      await assertUsersInActingScope(d, c.acting, Array.from(userIds));
       // The window: given, or the job's own bookings, or the next twelve hours — and the answer says which.
       let from = input.from ?? null, to = input.to ?? null;
       let basis: string;
@@ -744,17 +840,19 @@ export const workRouter = router({
       if (duration == null) { duration = 8 * 60; basis += "; an eight-hour job was assumed"; }
       else if (input.estimatedDurationMinutes == null && !posting?.scheduledStart) basis += "; the duration is the booking's length";
       if (to.getTime() <= from.getTime() || to.getTime() - from.getTime() > 14 * DAY) throw new TRPCError({ code: "BAD_REQUEST", message: "The window must be ahead of its start and at most 14 days" });
-      const unit = input.unitId ? (await d.select({ id: units.id, unitNumber: units.unitNumber, vehicleType: units.vehicleType }).from(units).where(eq(units.id, input.unitId)).limit(1))[0] ?? null : null;
-      if (input.unitId && !unit) throw new TRPCError({ code: "NOT_FOUND", message: "No such unit" });
+      const scopedUnit = input.unitId ? await unitInScope(input.unitId, scope) : null;
+      if (input.unitId && !scopedUnit) throw new TRPCError({ code: "NOT_FOUND", message: "No such unit" });
+      const unit = scopedUnit ? (await d.select({ id: units.id, unitNumber: units.unitNumber, vehicleType: units.vehicleType }).from(units).where(eq(units.id, scopedUnit.id)).limit(1))[0] ?? null : null;
       // The unit's own bookings, from dispatch: taken for the unit the way a person's booking is taken for them.
-      const unitBookings = unit
-        ? (await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "unit", ref: String(unit.id) }, { startsAt: from, endsAt: to })).limit(200))
-            .map(b => ({ from: b.startsAt, to: b.endsAt, ref: String(b.id) }))
+      const unitBookingCandidates = unit
+        ? await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "unit", ref: String(unit.id) }, { startsAt: from, endsAt: to })).limit(200)
         : [];
+      const unitBookings = (await bookingsInActingScope(d, unitBookingCandidates, c.acting)).filter(b => bookingHoldsResource(b.bookingState))
+        .map(b => ({ from: b.startsAt, to: b.endsAt, ref: String(b.id) }));
       const assessments: ScheduleAssessment[] = [];
       for (const userId of Array.from(userIds)) {
         const { entries } = await calendarFor(d, { forUserId: userId, acting: c.acting, from, to, audience: { kind: "operational", userId: c.userId }, now: input.now });
-        const availability = availabilityFor({ userId, from, to, entries: entries as VisibleEvent[], rotationOn: await rotationOnFor(d, userId, from) });
+        const availability = availabilityFor({ userId, from, to, entries: entries as VisibleEvent[], rotationOn: await rotationOnFor(d, userId, from, c.acting) });
         const resolved = await operatorForUserInScope(userId, c.acting, d);
         if (resolved.kind === "ambiguous") skipped.push(`user ${userId} has two operator records in this organization`);
         const op = resolved.kind === "resolved" ? (await d.select({ id: operators.id, name: operators.name }).from(operators).where(eq(operators.id, resolved.operatorId)).limit(1))[0] ?? null : null;
@@ -810,9 +908,10 @@ export const workRouter = router({
   /** What the worker runs each heartbeat, on demand. Idempotent: run it twice and the second pass changes nothing. */
   sweep: roleProcedure("work.sweep")
     .input(z.object({ now: AT }).optional())
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
       const d = await db();
-      return sweepWork(d, input?.now ?? new Date());
+      const c = await caller(d, ctx);
+      return sweepWork(d, input?.now ?? new Date(), 500, c.acting);
     }),
 });
 
@@ -915,11 +1014,17 @@ async function createTask(tx: Tx, c: Caller, input: TaskCreateInput) {
 async function moveTask(tx: Tx, c: Caller, taskRef: string, action: TaskAction, opts: { reason: string | null; evidenceRef: string | null; at: Date }) {
   const t = await loadTask(tx, taskRef, c.acting);
   if (!t || !mayViewTask(t, { userId: c.userId, maySchedule: c.maySchedule })) throw new TRPCError({ code: "NOT_FOUND", message: "No such task" });
+  const completionEvidenceRef = opts.evidenceRef ?? t.completionEvidenceRef;
+  const evidenceBoundary = action === "submit" || action === "complete" || action === "verify";
   const outcome = transitionTask(taskShape(t), action, {
     actor: { userId: c.userId, mayVerify: c.mayVerify, mayAssign: c.mayAssign }, now: opts.at,
-    checklistOpen: await openChecklistCount(tx, t.taskRef), dependenciesOpen: await openDependencies(tx, t.taskRef), reason: opts.reason, evidenceRef: opts.evidenceRef,
+    checklistOpen: await openChecklistCount(tx, t.taskRef), dependenciesOpen: await openDependencies(tx, t.taskRef), reason: opts.reason, evidenceRef: completionEvidenceRef,
   });
   if (!outcome.ok) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outcome.reason });
+  if (evidenceBoundary && t.requiresCompletionEvidence && !completionEvidenceRef) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This task requires completion evidence" });
+  if (evidenceBoundary && completionEvidenceRef && !(await taskEvidenceIsAttachedAndVisible(tx, t.taskRef, completionEvidenceRef, c.acting, t.requiresCompletionEvidence))) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Completion evidence must be an attached, tenant-visible record or confirmed document for this task" });
+  }
   await tx.update(workTasks).set({ ...outcome.changes, version: t.version + 1, updatedAt: opts.at, acknowledgedAt: action === "accept" ? opts.at : t.acknowledgedAt }).where(eq(workTasks.id, t.id));
   await audit(tx, { acting: c.acting, subjectKind: "task", subjectRef: t.taskRef, action: outcome.auditAction, actorUserId: c.userId, visibility: t.visibility, detail: { from: t.status, to: outcome.changes.status, reason: opts.reason }, at: opts.at });
   let remindersClosed = 0;
@@ -1019,10 +1124,11 @@ async function commandContext(d: Db, c: Caller, now: Date, when: ReminderCommand
     // The caller's own operator record through its one resolver, and the bookings that hold it over the
     // next sixty days through the one booking-conflict rule; the first to start after now is the next shift.
     const resolved = await operatorForUserInScope(c.userId, c.acting, d);
-    const next = resolved.kind === "resolved"
-      ? (await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "operator", ref: String(resolved.operatorId) }, { startsAt: now, endsAt: new Date(now.getTime() + 60 * DAY) })).limit(200))
-          .filter(b => b.startsAt.getTime() > now.getTime()).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())[0]
-      : undefined;
+    const bookingCandidates = resolved.kind === "resolved"
+      ? await d.select().from(resourceBookings).where(conflictingBookingsWhere({ type: "operator", ref: String(resolved.operatorId) }, { startsAt: now, endsAt: new Date(now.getTime() + 60 * DAY) })).limit(200)
+      : [];
+    const next = (await bookingsInActingScope(d, bookingCandidates, c.acting))
+      .filter(b => b.startsAt.getTime() > now.getTime()).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())[0];
     ctx.nextShiftStartAt = next?.startsAt ?? null;
   }
   if (when.kind === "before_source") {

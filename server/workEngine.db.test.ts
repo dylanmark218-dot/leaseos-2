@@ -46,6 +46,13 @@ async function notificationsLike(prefix: string) {
   const [rows] = await pool.execute<mysql.RowDataPacket[]>("SELECT notificationKey, recipientUserId, recipientRole, channel, title FROM workflowNotifications WHERE notificationKey LIKE ? ORDER BY id", [`${prefix}%`]);
   return rows;
 }
+async function verifiedEvidence(capturedBy: number): Promise<number> {
+  const [result] = await pool.execute<mysql.ResultSetHeader>(
+    "INSERT INTO evidenceRecords (title, category, capturedAt, capturedBy, status, recordType) VALUES (?, 'inspection', ?, ?, 'verified', 'other')",
+    [`Test evidence ${rnd()}`, T0, capturedBy],
+  );
+  return Number(result.insertId);
+}
 
 /* ================================================================== */
 
@@ -78,6 +85,46 @@ d("the tenant is derived, and another organization's private records do not exis
     const board = await caller(dispatcherB).work.taskList({ scope: "team", now: T0 });
     expect(board.tasks.map(x => x.taskRef)).not.toContain(t.taskRef);
     await expect(caller(dispatcherB).work.taskAssign({ taskRef: t.taskRef, assigneeUserId: dispatcherB, at: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("company owners, assignees, calendar readers, jobs, and postings cannot cross the acting organization", async () => {
+    const [a, b] = await Promise.all([org(), org()]);
+    const dispatcherA = await person("dispatcher", a);
+    const driverA = await person("driver", a);
+    const driverB = await person("driver", b);
+    const ownTask = await caller(dispatcherA).work.companyTaskCreate({ title: "A-owned task", timezone: TZ, at: T0 });
+    await expect(caller(dispatcherA).work.companyTaskCreate({ title: "Foreign assignee", assigneeUserId: driverB, driverUserId: driverB, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.taskAssign({ taskRef: ownTask.taskRef, assigneeUserId: driverB, at: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.companyReminderCreate({ ownerUserId: driverB, title: "Foreign owner", timezone: TZ, at: minutes(5), now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.companyEventCreate({ title: "Foreign participant", startsAt: minutes(10), timezone: TZ, participants: [driverB], at: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.calendarFor({ userId: driverB, from: T0, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.availability({ userId: driverB, from: T0, to: minutes(60), now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverB], from: T0, to: minutes(60), estimatedDurationMinutes: 60, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const [job] = await pool.execute<mysql.ResultSetHeader>(
+      "INSERT INTO jobs (orgRef, jobCode, type, mode, customer, location, status, progress) VALUES (?, ?, 'water_haul', 'transport', 'Acme', 'Site B', 'dispatched', 0)",
+      [b, `JOB-${rnd()}`.slice(0, 40)],
+    );
+    const jobId = Number(job.insertId);
+    const [posting] = await pool.execute<mysql.ResultSetHeader>(
+      "INSERT INTO dispatchPostings (postingNumber, jobId, distribution, planningState, priority, crewSize) VALUES (?, ?, 'invite_only', 'invite_only', 'normal', 1)",
+      [`DSP-${rnd()}`.slice(0, 40), jobId],
+    );
+    await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], jobId, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], postingId: Number(posting.insertId), now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("a dispatcher sweep is limited to its own tenant", async () => {
+    const [a, b] = await Promise.all([org(), org()]);
+    const dispatcherA = await person("dispatcher", a);
+    const dispatcherB = await person("dispatcher", b);
+    const driverB = await person("driver", b);
+    const reminder = await caller(dispatcherB).work.companyReminderCreate({ ownerUserId: driverB, title: "Tenant B due reminder", timezone: TZ, at: minutes(5), now: T0 });
+    await caller(dispatcherA).work.sweep({ now: minutes(5) });
+    const [afterA] = await pool.execute<mysql.RowDataPacket[]>("SELECT state FROM reminders WHERE reminderRef = ?", [reminder.reminderRef]);
+    expect(afterA[0]?.state).toBe("scheduled");
+    await caller(dispatcherB).work.sweep({ now: minutes(5) });
+    const [afterB] = await pool.execute<mysql.RowDataPacket[]>("SELECT state FROM reminders WHERE reminderRef = ?", [reminder.reminderRef]);
+    expect(afterB[0]?.state).toBe("fired");
   });
 });
 
@@ -218,7 +265,8 @@ d("the task board", () => {
     for (const item of detail.checklist) await caller(driver).work.taskChecklistTick({ itemRef: item.itemRef, done: true, at: minutes(4) });
     await expect(caller(driver).work.taskTransition({ taskRef: t.taskRef, action: "submit", at: minutes(5) })).rejects.toMatchObject({ message: expect.stringMatching(/requires completion evidence/) });
     await expect(caller(driver).work.taskTransition({ taskRef: t.taskRef, action: "complete", at: minutes(5) })).rejects.toMatchObject({ message: expect.stringMatching(/requires evidence and a verifier/) });
-    const att = await caller(driver).work.taskAttach({ taskRef: t.taskRef, label: "Post-trip photo", evidenceRecordId: 1, at: minutes(6) });
+    const evidenceId = await verifiedEvidence(driver);
+    const att = await caller(driver).work.taskAttach({ taskRef: t.taskRef, label: "Post-trip photo", evidenceRecordId: evidenceId, at: minutes(6) });
     expect((await caller(driver).work.taskTransition({ taskRef: t.taskRef, action: "submit", evidenceRef: att.completionEvidenceRef, at: minutes(7) })).status).toBe("submitted");
     // The assignee cannot verify their own work even through the verify procedure; a safety officer can.
     await expect(caller(driver).work.taskVerify({ taskRef: t.taskRef, decision: "verify", at: minutes(8) })).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -231,6 +279,20 @@ d("the task board", () => {
     expect(trail.events.map(e => e.action)).toEqual(["verified", "submitted", "attached", "started", "accepted", "assigned", "created"]);
     const [outbox] = await pool.execute<mysql.RowDataPacket[]>("SELECT eventType FROM domainEventOutbox WHERE aggregateType='workTask' AND aggregateId=? ORDER BY id", [t.taskRef]);
     expect(outbox.map(r => r.eventType)).toEqual(["work.task.assigned", "work.task.accepted", "work.task.started", "work.task.submitted", "work.task.verified"]);
+  });
+
+  it("task completion cannot cite another tenant's evidence or an unattached record", async () => {
+    const [a, b] = await Promise.all([org(), org()]);
+    const dispatcherA = await person("dispatcher", a);
+    const driverA = await person("driver", a);
+    const driverB = await person("driver", b);
+    const task = await caller(dispatcherA).work.companyTaskCreate({ title: "Evidence must belong", assigneeUserId: driverA, timezone: TZ, requiresCompletionEvidence: true, at: T0 });
+    const foreignEvidenceId = await verifiedEvidence(driverB);
+    await expect(caller(driverA).work.taskAttach({ taskRef: task.taskRef, label: "Foreign evidence", evidenceRecordId: foreignEvidenceId, at: minutes(1) })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const ownUnattachedEvidenceId = await verifiedEvidence(driverA);
+    await caller(driverA).work.taskTransition({ taskRef: task.taskRef, action: "accept", at: minutes(1) });
+    await caller(driverA).work.taskTransition({ taskRef: task.taskRef, action: "start", at: minutes(2) });
+    await expect(caller(driverA).work.taskTransition({ taskRef: task.taskRef, action: "submit", evidenceRef: `evidence:${ownUnattachedEvidenceId}`, at: minutes(3) })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringMatching(/attached, tenant-visible/) });
   });
 
   it("a task waits on its predecessor, by name", async () => {
@@ -260,8 +322,9 @@ d("the task board", () => {
 
 d("reminders: fire, acknowledge, snooze, cancel — each once", () => {
   it("a sweep fires what is due and a second sweep over the same minute delivers nothing twice", async () => {
-    const driver = await person("driver");
-    const dispatcher = await person("dispatcher");
+    const tenant = await org();
+    const driver = await person("driver", tenant);
+    const dispatcher = await person("dispatcher", tenant);
     const r = await caller(driver).work.reminderCreate({ title: "Bring respirator", level: "alarm", timezone: TZ, at: local(2027, 4, 11, 6), now: T0 });
     const early = await caller(dispatcher).work.sweep({ now: local(2027, 4, 11, 5, 59) });
     expect(await notificationsLike(`reminder:${r.reminderRef}:`)).toHaveLength(0);
@@ -278,6 +341,36 @@ d("reminders: fire, acknowledge, snooze, cancel — each once", () => {
     const state = (await caller(driver).work.reminderList()).reminders.find(x => x.reminderRef === r.reminderRef)!;
     expect(state.state).toBe("fired");
     expect(state.lastFiredAt!.toISOString()).toBe(due.toISOString());
+  });
+
+  it("rolls back all sweep writes on delivery failure, then retries idempotently", async () => {
+    const tenant = await org();
+    const dispatcher = await person("dispatcher", tenant);
+    const driver = await person("driver", tenant);
+    const reminder = await caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "PR106 atomic rollback injection", timezone: TZ, at: minutes(5), now: T0 });
+    await pool.query(`CREATE TRIGGER pr106_sweep_failure BEFORE INSERT ON workflowNotifications FOR EACH ROW BEGIN IF NEW.title = 'PR106 atomic rollback injection' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected notification failure'; END IF; END`);
+    try {
+      let failure: unknown;
+      try { await caller(dispatcher).work.sweep({ now: minutes(5) }); } catch (error) { failure = error; }
+      const causalMessage = (error: unknown): string => error && typeof error === "object"
+        ? `${String((error as { message?: unknown }).message ?? "")} ${causalMessage((error as { cause?: unknown }).cause)}`
+        : String(error ?? "");
+      expect(failure).toBeDefined();
+      expect(causalMessage(failure)).toContain("injected notification failure");
+      const [state] = await pool.execute<mysql.RowDataPacket[]>("SELECT state FROM reminders WHERE reminderRef = ?", [reminder.reminderRef]);
+      expect(state[0]?.state).toBe("scheduled");
+      const [actions] = await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM reminderActions WHERE reminderRef = ? AND action = 'fired'", [reminder.reminderRef]);
+      expect(Number(actions[0]?.n)).toBe(0);
+      const [audits] = await pool.execute<mysql.RowDataPacket[]>("SELECT COUNT(*) AS n FROM workAuditEvents WHERE subjectKind = 'reminder' AND subjectRef = ? AND action = 'fired'", [reminder.reminderRef]);
+      expect(Number(audits[0]?.n)).toBe(0);
+    } finally {
+      await pool.query("DROP TRIGGER IF EXISTS pr106_sweep_failure");
+    }
+    const retried = await caller(dispatcher).work.sweep({ now: minutes(5) });
+    expect(retried.fired).toBe(1);
+    const [state] = await pool.execute<mysql.RowDataPacket[]>("SELECT state FROM reminders WHERE reminderRef = ?", [reminder.reminderRef]);
+    expect(state[0]?.state).toBe("fired");
+    expect(await notificationsLike(`reminder:${reminder.reminderRef}:`)).toHaveLength(2); // one in-app and one push delivery
   });
 
   it("snooze moves the time and counts; acknowledge closes a one-off and advances a recurring one; cancel is final", async () => {

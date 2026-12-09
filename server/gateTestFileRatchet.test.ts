@@ -71,9 +71,16 @@ describe("gate 4 test-file ratchet", () => {
     expect(r.out).toMatch(/prod\.ts\(1,14\)/);
   });
 
-  it("honours a non-zero pin exactly (the ratchet, not a switch)", () => {
+  // One compiler run per case. These two were one case running tsc twice: 3 s on an idle runner
+  // against the 5 s ceiling, and a timeout in both shuffled full runs on a loaded one. Split, each
+  // costs what its four siblings cost, and the ratchet is still pinned from both sides.
+  it("honours a non-zero pin exactly: one error against a pin of one is clean (the ratchet, not a switch)", () => {
     const dir = fixture({ "one.test.ts": "export const n: number = \"x\";\n" });
     expect(run(path.join(dir, "tsconfig.json"), "1").code).toBe(0);
+  });
+
+  it("honours a non-zero pin exactly: one error against a pin of zero fails", () => {
+    const dir = fixture({ "one.test.ts": "export const n: number = \"x\";\n" });
     expect(run(path.join(dir, "tsconfig.json"), "0").code).not.toBe(0);
   });
 });

@@ -17,6 +17,7 @@ import {
   ENDPOINT_AUTH_SCHEMES, ENDPOINT_CONTENT_TYPES, ENDPOINT_METHODS, ENDPOINT_PATH_MATCHES, ENDPOINT_SERVICE_TYPES, REGISTRY_PURPOSES,
   RISK_CLASSES, SENSITIVITY_CLASSES, SOURCE_CLASSES,
 } from "./_core/sourceRegistry";
+import { USAGE_INTENTS } from "./_core/externalDataRegistry";
 import { externalDataSources } from "../drizzle/schema";
 import * as reg from "./sourceRegistryService";
 
@@ -81,10 +82,13 @@ const endpointFields = {
 export const sourceRegistryRouter = router({
   list: roleProcedure("sourceRegistry.list").query(() => run(() => reg.listSources())),
   get: roleProcedure("sourceRegistry.get").input(z.object({ sourceKey: SOURCE_KEY })).query(({ input }) => run(() => reg.getSource(input.sourceKey))),
+  usage: roleProcedure("sourceRegistry.usage")
+    .input(z.object({ sourceKey: SOURCE_KEY, intent: z.enum(USAGE_INTENTS) }))
+    .query(({ input }) => run(() => reg.getSourceUsage(input.sourceKey, input.intent))),
   health: roleProcedure("sourceRegistry.health").input(z.object({ sourceKey: SOURCE_KEY.optional() }).optional())
     .query(({ input }) => run(() => reg.health(input?.sourceKey))),
 
-  /** Insert the repository's seeds that the database lacks. Changes no existing row; approves nothing. */
+  /** Insert the repository's seeds that the database lacks. Also fills missing publisher URLs on existing seeds. */
   seed: roleProcedure("sourceRegistry.seed").mutation(() => run(() => reg.seedRegistry())),
 
   create: roleProcedure("sourceRegistry.create")

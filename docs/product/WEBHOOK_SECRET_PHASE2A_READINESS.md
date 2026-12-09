@@ -61,7 +61,7 @@ legacy present), 1 corrupt legacy ciphertext (active).
 |---|---|
 | bounded run (`batchSize 2, maxBatches 1`) | scans exactly 2 rows, `complete: false` |
 | run to completion (`batchSize 3`) | 5 legacy rows migrated (active, paused and revoked alike); the corrupt row reported by reference; `complete: false` because of it |
-| per-batch no-progress break | a batch of only failing rows stops (E24, "never spins") |
+| failed rows excluded from later batches | a batch of only failing rows no longer ends the run (it used to: `batchSize` unreadable rows at the lowest ids walled off every healthy row behind them); the run ends when no unseen legacy row remains, and still "never spins" (E24, wall test) |
 | legacy ciphertext | `secretEnc` byte-identical on all 11 rows after both runs |
 | migrated plaintext | byte-identical on every migrated row (S2E2-T8) |
 | HMAC over the same (timestamp, body) | byte-identical before and after on every row with a secret (S2E2-T9) |

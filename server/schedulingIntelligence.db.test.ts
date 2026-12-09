@@ -97,6 +97,25 @@ d("one answer for dispatch, composed and cited", () => {
     expect(Number(rows[0]!.n)).toBe(1);
   });
 
+  it("does not use or expose a resource booking whose job belongs to another tenant", async () => {
+    const dispatcher = await person("dispatcher");
+    const driver = await person("driver");
+    const operatorId = await operatorFor(driver, "Local operator");
+    const orgRef = `ORG-${rnd()}`;
+    await pool.execute("INSERT INTO organizations (orgRef, name, status) VALUES (?, ?, 'active')", [orgRef, `Foreign ${orgRef}`]);
+    const [job] = await pool.execute<mysql.ResultSetHeader>(
+      "INSERT INTO jobs (orgRef, jobCode, type, mode, customer, location, status, progress) VALUES (?, ?, 'water_haul', 'transport', 'Acme', 'Foreign site', 'dispatched', 0)",
+      [orgRef, `JOB-${rnd()}`.slice(0, 40)],
+    );
+    await pool.execute("INSERT INTO resourceBookings (resourceType, resourceRef, jobId, startsAt, endsAt, bookingState) VALUES ('operator', ?, ?, ?, ?, 'confirmed')", [String(operatorId), Number(job.insertId), FROM, TO]);
+    const result = await caller(dispatcher).work.scheduleAssess({ userIds: [driver], from: FROM, to: TO, estimatedDurationMinutes: 60, now: NOW });
+    const assessment = result.ranked[0]!;
+    expect(assessment.findings.some(f => f.engine === "dispatch" && /Already booked/.test(f.line))).toBe(false);
+    expect(assessment.verdict).not.toBe("NOT_FEASIBLE");
+    expect(assessment.findings.some(f => f.ref === `job:${Number(job.insertId)}`)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("Foreign site");
+  });
+
   it("is a scheduler's read: a driver may not ask it, and a window that ends before it begins is refused", async () => {
     const driver = await person("driver");
     const dispatcher = await person("dispatcher");

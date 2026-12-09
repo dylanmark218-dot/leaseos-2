@@ -115,7 +115,13 @@ d("the customer-safe tracking API", () => {
     expect(s.location).toMatchObject({ mode: "live", position: { latitude: 53.123456, longitude: -116.654321, precision: "exact" }, heading: 270, speedKmh: 82, stale: false });
     // Nothing private crossed: the event detail, the safety title, the licence, the contacts, the VIN, the trip notes, the other organization's job.
     const text = JSON.stringify(s);
-    for (const forbidden of ["wireline", "Davis", "Hydraulic", "Smith", "wrist", "AB-12345", "780-555", "John Doe", "corrective", "VIN-SECRET", "PLATE-SECRET", "long way", "412", "Doe", jobB.jobCode, String(jobA.id)]) expect(text, forbidden).not.toContain(forbidden);
+    for (const forbidden of ["wireline", "Davis", "Hydraulic", "Smith", "wrist", "AB-12345", "780-555", "John Doe", "corrective", "VIN-SECRET", "PLATE-SECRET", "long way", "412", "Doe", jobB.jobCode]) expect(text, forbidden).not.toContain(forbidden);
+    // The internal id is looked for as a value, not as a digit string: on a fresh database the first
+    // job is id 1, and "1" is in every timestamp, so the substring check failed there and proved
+    // nothing where ids were large. A leaf walk finds the id wherever the response carried it.
+    const leaves = (v: unknown, out: unknown[] = []): unknown[] => { if (v && typeof v === "object") { for (const x of Object.values(v as object)) leaves(x, out); } else out.push(v); return out; };
+    expect(leaves(s), "the job's internal id").not.toContain(jobA.id);
+    expect(leaves(s), "the job's internal id as text").not.toContain(String(jobA.id));
     // With the safety event resolved, the open site work decides.
     await pool.execute("UPDATE safetyEvents SET status = 'resolved' WHERE jobId = ?", [jobA.id]);
     expect((await trackingCaller(live.token).tracking.status()).status).toMatchObject({ label: "In Progress", basis: "Ticket event site work in progress" });
