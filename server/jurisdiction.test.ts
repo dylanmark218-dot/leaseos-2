@@ -84,7 +84,8 @@ describe("a crossing is ambiguous, and names both sides", () => {
     const BC_IN_GAP = square("BC", -113.3, -113.1, 49, 60);
     const path: [number, number][] = [[-113.8, 53], [-112, 53]];
     // Both ends and the single midpoint used by the old resolver are in AB.
-    expect([path[0], path[1], [-112.9, 53]].map(p => provinceAt(p, [AB_WITH_A_GAP, BC_IN_GAP])))
+    const oldSamples: [number, number][] = [path[0]!, path[1]!, [-112.9, 53]];
+    expect(oldSamples.map(p => provinceAt(p, [AB_WITH_A_GAP, BC_IN_GAP])))
       .toEqual(["AB", "AB", "AB"]);
     const decision = decideJurisdiction({ path, boundaries: [AB_WITH_A_GAP, BC_IN_GAP] });
     expect(decision).toMatchObject({
@@ -99,7 +100,8 @@ describe("a crossing is ambiguous, and names both sides", () => {
   it("does not let polygon input order hide overlapping verified jurisdictions", () => {
     const BC_OVERLAP = square("BC", -113.25, -112.9, 49, 60);
     const path: [number, number][] = [[-113.8, 53], [-112.4, 53]];
-    expect([path[0], path[1], [-113.1, 53]].map(p => provinceAt(p, [EAST, BC_OVERLAP])))
+    const oldSamples: [number, number][] = [path[0]!, path[1]!, [-113.1, 53]];
+    expect(oldSamples.map(p => provinceAt(p, [EAST, BC_OVERLAP])))
       .toEqual(["AB", "AB", "AB"]);
     expect(decideJurisdiction({ path, boundaries: [EAST, BC_OVERLAP] })).toMatchObject({
       province: null,
