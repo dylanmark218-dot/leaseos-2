@@ -40,6 +40,38 @@ describe("what rings with no service", () => {
     expect(await queue.due(at("2027-04-11T07:00:00Z"))).toEqual([]);
   });
 
+  it("does not invent a due time for tonight/tomorrow or fall back to the old schedule", async () => {
+    const { queue } = rig();
+    await queue.replaceSchedule([entry()], T0);
+    await queue.record({ reminderRef: "RMD-1", action: "snoozed", snoozeChoice: { kind: "tonight" }, at: at("2027-04-11T06:01:00Z") });
+    expect(await queue.due(at("2027-04-11T07:00:00Z"))).toEqual([]);
+    expect((await queue.pending())[0]!.localFireAt).toBeNull();
+  });
+
+  it("waits for a newer server schedule after a zone-relative snooze is accepted", async () => {
+    const { queue } = rig();
+    await queue.replaceSchedule([entry()], T0);
+    const action = await queue.record({ reminderRef: "RMD-1", action: "snoozed", snoozeChoice: { kind: "tonight" }, at: at("2027-04-11T06:01:00Z") });
+    const transport: ReplayTransport = { applyDeviceActions: async () => ({ results: [{ actionRef: action.actionRef, outcome: "applied" }] }) };
+    await queue.replay(transport);
+    expect(await queue.due(at("2027-04-11T07:00:00Z"))).toEqual([]);
+    expect((await queue.status(at("2027-04-11T07:00:00Z"))).pendingReplay).toBe(0);
+    await queue.replaceSchedule([entry({ version: 2, fireAt: "2027-04-12T08:00:00.000Z" })], at("2027-04-11T07:01:00Z"));
+    expect(await queue.pending()).toEqual([]);
+    expect(await queue.due(at("2027-04-12T09:00:00Z"))).toMatchObject([{ reminderRef: "RMD-1", fireAt: "2027-04-12T08:00:00.000Z" }]);
+  });
+
+  it("does not re-ring an accepted acknowledgement from the stale schedule", async () => {
+    const { queue } = rig();
+    await queue.replaceSchedule([entry()], T0);
+    const action = await queue.record({ reminderRef: "RMD-1", action: "acknowledged", at: at("2027-04-11T06:01:00Z") });
+    await queue.replay({ applyDeviceActions: async () => ({ results: [{ actionRef: action.actionRef, outcome: "applied" }] }) });
+    expect(await queue.due(at("2027-04-11T07:00:00Z"))).toEqual([]);
+    await queue.replaceSchedule([], at("2027-04-11T07:01:00Z"));
+    expect(await queue.pending()).toEqual([]);
+    expect(await queue.due(at("2027-04-11T08:00:00Z"))).toEqual([]);
+  });
+
   it("a snooze without a choice is refused on the device, before anything is recorded", async () => {
     const { queue } = rig();
     await expect(queue.record({ reminderRef: "RMD-1", action: "snoozed" })).rejects.toThrow(/names its choice/);
@@ -70,11 +102,13 @@ describe("replay, once", () => {
     const c = await queue.record({ reminderRef: "RMD-2", action: "acknowledged", at: at("2027-04-11T06:07:00Z") });
     const server = transport(actions => actions.map(x => x.actionRef === a.actionRef ? { actionRef: x.actionRef, outcome: "applied" as const } : x.actionRef === b.actionRef ? { actionRef: x.actionRef, outcome: "duplicate" as const } : { actionRef: x.actionRef, outcome: "refused" as const, reason: "already completed" }));
     const r = await queue.replay(server);
-    expect(r).toMatchObject({ sent: 3, applied: 1, duplicates: 1, kept: 1 });
+    expect(r).toMatchObject({ sent: 3, applied: 1, duplicates: 1, kept: 3 });
     expect(r.refused.map(x => x.actionRef)).toEqual([c.actionRef]);
     const left = await queue.pending();
-    expect(left).toHaveLength(1);
-    expect(left[0]).toMatchObject({ actionRef: c.actionRef, lastError: "already completed" });
+    expect(left).toHaveLength(3);
+    expect(left.find(x => x.actionRef === a.actionRef)).toMatchObject({ serverAccepted: true });
+    expect(left.find(x => x.actionRef === b.actionRef)).toMatchObject({ serverAccepted: true });
+    expect(left.find(x => x.actionRef === c.actionRef)).toMatchObject({ lastError: "already completed" });
     // A refusal is the server's answer; it is not sent again.
     const again = await queue.replay(server);
     expect(again.sent).toBe(0);
@@ -92,6 +126,8 @@ describe("replay, once", () => {
     // The same reference goes out on the retry — which is what lets the server say "duplicate" instead of acting twice.
     const alive = transport(actions => actions.map(x => ({ actionRef: x.actionRef, outcome: "applied" as const })));
     await queue.replay(alive);
+    expect(await queue.pending()).toMatchObject([{ actionRef: a.actionRef, serverAccepted: true }]);
+    await queue.replaceSchedule([], at("2027-04-11T07:00:00Z"));
     expect(await queue.pending()).toEqual([]);
   });
 

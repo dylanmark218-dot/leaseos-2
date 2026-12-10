@@ -41,6 +41,9 @@ export type PendingAction = {
   snoozeChoice?: LocalSnoozeChoice | null;
   /** What the phone believes the reminder's time became, so a snooze re-arms locally before the server confirms. */
   localFireAt?: string | null;
+  /** Cached server version when tapped; accepted actions wait for a newer schedule. */
+  baseVersion?: number | null;
+  serverAccepted?: boolean;
   attempts: number;
   lastError: string | null;
 };
@@ -64,6 +67,10 @@ export class ReminderQueue {
   /** The server's schedule replaces the copy. Pending actions are kept: they are the device's own record. */
   async replaceSchedule(entries: readonly ScheduleEntry[], fetchedAt: Date): Promise<void> {
     await this.store.setMeta(SCHEDULE_KEY, JSON.stringify({ fetchedAt: fetchedAt.toISOString(), entries }));
+    const pending = await this.pending();
+    const versions = new Map(entries.map(e => [e.reminderRef, e.version]));
+    const remaining = pending.filter(p => !p.serverAccepted || (versions.has(p.reminderRef) && (p.baseVersion == null || versions.get(p.reminderRef)! <= p.baseVersion)));
+    if (remaining.length !== pending.length) await this.savePending(remaining);
   }
 
   async schedule(): Promise<{ fetchedAt: string | null; entries: ScheduleEntry[] }> {
@@ -95,8 +102,12 @@ export class ReminderQueue {
       const mine = pending.filter(p => p.reminderRef === e.reminderRef).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
       const last = mine[mine.length - 1];
       if (last && (last.action === "acknowledged" || last.action === "completed")) continue;
-      const fireAt = last?.action === "snoozed" && last.localFireAt ? last.localFireAt : e.fireAt;
-      if (new Date(fireAt).getTime() <= now.getTime()) out.push({ ...e, fireAt });
+      // A zone-relative snooze has no safe local instant. Do not fall back to the old due time:
+      // that would ring while the person is waiting for tonight/tomorrow.
+      const fireAt = last?.action === "snoozed"
+        ? last.localFireAt ?? (last.serverAccepted && last.baseVersion != null && e.version > last.baseVersion ? e.fireAt : null)
+        : e.fireAt;
+      if (fireAt != null && new Date(fireAt).getTime() <= now.getTime()) out.push({ ...e, fireAt });
     }
     return out.sort((a, b) => a.fireAt.localeCompare(b.fireAt));
   }
@@ -110,9 +121,10 @@ export class ReminderQueue {
       if (input.snoozeChoice.kind === "preset") localFireAt = new Date(at.getTime() + PRESET_MINUTES[input.snoozeChoice.preset] * 60_000).toISOString();
       else if (input.snoozeChoice.kind === "custom") localFireAt = input.snoozeChoice.at;
       // tonight / tomorrow: the zone decides; the phone waits for the server's answer and does not ring meanwhile.
-      else localFireAt = new Date(at.getTime() + 12 * 3_600_000).toISOString();
     }
-    const action: PendingAction = { actionRef: uid(), reminderRef: input.reminderRef, action: input.action, occurredAt: at.toISOString(), snoozeChoice: input.snoozeChoice ?? null, localFireAt, attempts: 0, lastError: null };
+    const { entries } = await this.schedule();
+    const baseVersion = entries.find(e => e.reminderRef === input.reminderRef)?.version ?? null;
+    const action: PendingAction = { actionRef: uid(), reminderRef: input.reminderRef, action: input.action, occurredAt: at.toISOString(), snoozeChoice: input.snoozeChoice ?? null, localFireAt, baseVersion, attempts: 0, lastError: null };
     const list = await this.pending();
     list.push(action);
     await this.savePending(list);
@@ -120,13 +132,13 @@ export class ReminderQueue {
   }
 
   /**
-   * Send the record. Applied and duplicate both mean the server has it and the entry is dropped
-   * here; refused is kept with its reason for the person to see, and never retried blindly — the
+   * Send the record. Applied and duplicate both mean the server has it; local actions remain until a
+   * newer schedule confirms them. Refused actions are never retried blindly — the
    * reason is the server's and retrying does not change it. A transport failure keeps everything.
    */
   async replay(transport: ReplayTransport): Promise<{ sent: number; applied: number; duplicates: number; refused: PendingAction[]; kept: number }> {
     const list = await this.pending();
-    const toSend = list.filter(p => p.lastError === null || p.attempts < 5);
+    const toSend = list.filter(p => !p.serverAccepted && (p.lastError === null || p.attempts < 5));
     if (!toSend.length) return { sent: 0, applied: 0, duplicates: 0, refused: [], kept: list.length };
     let results: ReplayResult[];
     try {
@@ -138,15 +150,22 @@ export class ReminderQueue {
       return { sent: toSend.length, applied: 0, duplicates: 0, refused: [], kept: list.length };
     }
     const byRef = new Map(results.map(r => [r.actionRef, r]));
+    const schedule = await this.schedule();
+    const versionByReminder = new Map(schedule.entries.map(e => [e.reminderRef, e.version]));
     const refused: PendingAction[] = [];
     const remaining: PendingAction[] = [];
     let applied = 0, duplicates = 0;
     for (const p of list) {
       const r = byRef.get(p.actionRef);
       if (!r) { remaining.push(p); continue; }
-      if (r.outcome === "applied") applied++;
-      else if (r.outcome === "duplicate") duplicates++;
-      else { p.attempts = 5; p.lastError = r.reason ?? "refused"; refused.push(p); remaining.push(p); }
+      if (r.outcome === "applied" || r.outcome === "duplicate") {
+        if (p.baseVersion != null && (versionByReminder.get(p.reminderRef) ?? p.baseVersion) <= p.baseVersion) {
+          p.serverAccepted = true;
+          remaining.push(p);
+        }
+        if (r.outcome === "applied") applied++;
+        else duplicates++;
+      } else { p.attempts = 5; p.lastError = r.reason ?? "refused"; refused.push(p); remaining.push(p); }
     }
     await this.savePending(remaining);
     return { sent: toSend.length, applied, duplicates, refused, kept: remaining.length };
@@ -158,7 +177,7 @@ export class ReminderQueue {
     const pending = await this.pending();
     const due = await this.due(now);
     return {
-      scheduled: entries.length, dueNow: due.length, pendingReplay: pending.filter(p => p.attempts < 5).length, refused: pending.filter(p => p.attempts >= 5).length, fetchedAt,
+      scheduled: entries.length, dueNow: due.length, pendingReplay: pending.filter(p => !p.serverAccepted && p.attempts < 5).length, refused: pending.filter(p => !p.serverAccepted && p.attempts >= 5).length, fetchedAt,
       // A copy older than a day is a copy that may be missing a reminder somebody set this morning.
       stale: !fetchedAt || now.getTime() - new Date(fetchedAt).getTime() > 86_400_000,
     };

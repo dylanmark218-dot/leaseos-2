@@ -7,12 +7,10 @@ import { describe, expect, it } from "vitest";
 import { describeRule, nextOccurrenceAfter, occurrencesBetween, validateRule, zonedParts, zonedToUtc, type RecurrenceRule } from "./recurrence";
 
 const TZ = "America/Edmonton";
-// The clock-change cases need a zone that still changes its clocks. Under tzdata 2026c, which the
-// pinned Node build carries, Alberta stays on daylight time the year round from late 2026 (05:30 in
-// January 2027 is MDT, and 02:30 on 14 March 2027 exists), so those cases run in Manitoba's zone,
-// which still springs forward on 14 March 2027. The engine reads whatever the zone says; the cases
-// prove that a wall clock is kept across a change, wherever one happens.
-const DST_TZ = "America/Winnipeg";
+// The clock-change cases need a zone with a seasonal transition. Manitoba moved to permanent
+// daylight time on November 1, 2026; use Chicago for the explicit 2027 jump. Runtime behavior stays
+// zone-driven, including Winnipeg's new rules.
+const DST_TZ = "America/Chicago";
 const local = (y: number, m: number, d: number, hh: number, mm = 0) => zonedToUtc({ year: y, month: m, day: d, hour: hh, minute: mm, second: 0 }, TZ);
 const localDst = (y: number, m: number, d: number, hh: number, mm = 0) => zonedToUtc({ year: y, month: m, day: d, hour: hh, minute: mm, second: 0 }, DST_TZ);
 const shownIn = (zone: string) => (at: Date) => { const p = zonedParts(at, zone); return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`; };
@@ -23,14 +21,14 @@ describe("wall clock in a zone", () => {
   it("round-trips a wall clock through an instant", () => {
     const at = localDst(2027, 1, 15, 5, 30);
     expect(shownDst(at)).toBe("2027-01-15 05:30");
-    // Winnipeg is UTC-6 in January.
+    // Chicago is UTC-6 in January.
     expect(at.toISOString()).toBe("2027-01-15T11:30:00.000Z");
     // And Edmonton round-trips too, whatever offset its zone holds that day.
     expect(shown(local(2027, 1, 15, 5, 30))).toBe("2027-01-15 05:30");
   });
 
   it("resolves a wall clock inside the spring-forward gap to the instant after it", () => {
-    // 2027-03-14 02:30 does not exist in Winnipeg (clocks go 01:59 → 03:00).
+    // 2027-03-14 02:30 does not exist in Chicago (clocks go 01:59 → 03:00).
     const at = zonedToUtc({ year: 2027, month: 3, day: 14, hour: 2, minute: 30, second: 0 }, DST_TZ);
     expect(shownDst(at)).toBe("2027-03-14 03:30");
   });

@@ -81,10 +81,11 @@ describe("the calendar", () => {
     expect(JSON.stringify(fits)).not.toMatch(/Dentist/);
     const tooLong = assessSchedule(base({ availability: availability("UNAVAILABLE", [{ from: T(6), to: T(8), status: "UNAVAILABLE", basis: "calendarEvent" }]), estimatedDurationMinutes: 11 * 60 }));
     expect(tooLong.verdict).toBe("NOT_FEASIBLE");
-    expect(tooLong.summary).toMatch(/are free from 08:00Z, but free from 08:00Z, but a 660 min job does not fit before 18:00Z \(the end of the window\)/);
+    expect(tooLong.summary).toMatch(/No uninterrupted 660 min gap fits in the requested window/);
     const between = assessSchedule(base({ availability: availability("UNAVAILABLE", [{ from: T(6), to: T(7), status: "UNAVAILABLE", basis: "calendarEvent" }, { from: T(10), to: T(12), status: "ASSIGNED", basis: "resourceBooking" }]), estimatedDurationMinutes: 4 * 60 }));
-    expect(between.verdict).toBe("NOT_FEASIBLE");
-    expect(between.findings.find(f => f.state === "block")).toMatchObject({ engine: "dispatch", line: expect.stringMatching(/does not fit before 10:00Z \(resourceBooking\)/) });
+    expect(between.verdict).toBe("FEASIBLE_WITH_REVIEW");
+    expect(between.availableFrom).toEqual(T(12));
+    expect(between.findings.find(f => f.state === "block")).toBeUndefined();
   });
 
   it("a booking is dispatch's, and a whole window taken says so", () => {
@@ -139,7 +140,7 @@ describe("the unit, and where a finding goes", () => {
     expect(fits.findings[0]).toMatchObject({ engine: "dispatch", state: "review", line: "Unit 147 is already booked 06:00Z–09:00Z (resourceBooking:unit:RB-U1).", deepLink: "/work" });
     const blocked = assessSchedule(base({ unitBookings: [{ from: T(11), to: T(13), ref: "RB-U1" }], estimatedDurationMinutes: 8 * 60 }));
     expect(blocked.verdict).toBe("NOT_FEASIBLE");
-    expect(blocked.findings.find(f => f.state === "block")!.line).toMatch(/does not fit before 11:00Z \(resourceBooking:unit:RB-U1\)/);
+    expect(blocked.findings.find(f => f.state === "block")!.line).toMatch(/No uninterrupted 480 min gap fits in the requested window/);
     // A booking outside the window is not a finding at all.
     expect(assessSchedule(base({ unitBookings: [{ from: T(19), to: T(21), ref: "RB-U2" }] })).findings.some(f => /RB-U2/.test(f.line))).toBe(false);
   });

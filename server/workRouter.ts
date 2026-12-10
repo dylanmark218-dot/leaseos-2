@@ -100,6 +100,36 @@ function refusing(procedure: ReturnType<typeof roleProcedure>) {
 }
 const MAX_DAYS = 120;
 const DAY = 86_400_000;
+const MAX_DEPENDENCY_GRAPH = 5000;
+
+function isDuplicateEntry(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: string; message?: string; cause?: unknown };
+  if (e.code === "ER_DUP_ENTRY" || /Duplicate entry/.test(String(e.message ?? ""))) return true;
+  return e.cause ? isDuplicateEntry(e.cause) : false;
+}
+
+/** Test whether a predecessor already waits, directly or indirectly, on the task being edited. */
+async function dependencyPathExists(d: Db | Tx, fromTaskRef: string, targetTaskRef: string): Promise<boolean> {
+  let frontier = [fromTaskRef];
+  const seen = new Set(frontier);
+  let depth = 0;
+  while (frontier.length) {
+    if (++depth > 100) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The dependency graph is too deep to validate safely" });
+    if (frontier.includes(targetTaskRef)) return true;
+    const rows = await d.select({ dependsOnTaskRef: workTaskDependencies.dependsOnTaskRef })
+      .from(workTaskDependencies).where(inArray(workTaskDependencies.taskRef, frontier));
+    const next: string[] = [];
+    for (const row of rows) {
+      if (seen.has(row.dependsOnTaskRef)) continue;
+      seen.add(row.dependsOnTaskRef);
+      if (seen.size > MAX_DEPENDENCY_GRAPH) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The dependency graph is too large to validate safely" });
+      next.push(row.dependsOnTaskRef);
+    }
+    frontier = next;
+  }
+  return false;
+}
 
 /* ------------------------------------------------------------------ */
 /* Input shapes                                                         */
@@ -172,6 +202,29 @@ async function documentInActingScope(d: Db | Tx, documentRef: string, acting: Ac
     eq(commercialDocuments.documentRef, documentRef), eq(commercialDocuments.bookScopeKey, bookScopeKey),
     eq(commercialDocuments.status, "current"), inArray(commercialDocuments.controlState, ["confirmed", "issued"]),
   )).limit(1)).length > 0;
+}
+
+async function assertTaskReferencesInActingScope(d: Db | Tx, acting: ActingScope, refs: { jobRef?: string; dispatchRef?: string | null; unitRef?: string; teamRef?: string | null; documentRef?: string }): Promise<void> {
+  let jobId: number | null = null;
+  if (refs.jobRef) {
+    const job = (await d.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.jobCode, refs.jobRef), orgWhere(jobs.orgRef, acting))).limit(1))[0];
+    if (!job) throw new TRPCError({ code: "NOT_FOUND", message: "No such job" });
+    jobId = job.id;
+  }
+  if (refs.dispatchRef) {
+    const posting = (await d.select({ jobId: dispatchPostings.jobId }).from(dispatchPostings).where(eq(dispatchPostings.postingNumber, refs.dispatchRef)).limit(1))[0];
+    if (!posting || !(await jobInScope(posting.jobId, { tenantId: acting.tenantId })) || (jobId != null && posting.jobId !== jobId)) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "No such dispatch posting" });
+    }
+  }
+  if (refs.unitRef) {
+    const unit = (await d.select({ id: units.id }).from(units).where(eq(units.unitNumber, refs.unitRef)).limit(1))[0];
+    if (!unit || !(await unitInScope(unit.id, { tenantId: acting.tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: "No such unit" });
+  }
+  if (refs.teamRef && !(await d.select({ id: crews.id }).from(crews).where(and(eq(crews.crewRef, refs.teamRef), orgWhere(crews.tenantId, acting))).limit(1)).length) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "No such team" });
+  }
+  if (refs.documentRef && !(await documentInActingScope(d, refs.documentRef, acting))) throw new TRPCError({ code: "NOT_FOUND", message: "No such current document" });
 }
 
 async function taskEvidenceIsAttachedAndVisible(d: Db | Tx, taskRef: string, evidenceRef: string, acting: ActingScope, requireVerified: boolean): Promise<boolean> {
@@ -403,7 +456,10 @@ export const workRouter = router({
     .mutation(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
-      return d.transaction((tx: Tx) => createTask(tx, c, { ...input, kind: "personal", assigneeUserId: c.userId, visibility: "private", requiresCompletionEvidence: false, requiresAcknowledgement: false, escalationPolicy: null, driverUserId: null, dispatchRef: null, sourceType: null, sourceRef: null, teamRef: null }));
+      return d.transaction(async (tx: Tx) => {
+        await assertTaskReferencesInActingScope(tx, c.acting, input);
+        return createTask(tx, c, { ...input, kind: "personal", assigneeUserId: c.userId, visibility: "private", requiresCompletionEvidence: false, requiresAcknowledgement: false, escalationPolicy: null, driverUserId: null, dispatchRef: null, sourceType: null, sourceRef: null, teamRef: null });
+      });
     }),
 
   /** Company work for somebody. Needs the assign permission; may carry evidence and escalation requirements. */
@@ -424,6 +480,7 @@ export const workRouter = router({
       const c = await caller(d, ctx);
       return d.transaction(async (tx: Tx) => {
         await assertUsersInActingScope(tx, c.acting, [input.assigneeUserId, input.driverUserId].filter((id): id is number => id != null));
+        await assertTaskReferencesInActingScope(tx, c.acting, input);
         return createTask(tx, c, { ...input, kind: "company", assigneeUserId: input.assigneeUserId ?? null, visibility: "operational", escalationPolicy: input.escalationPolicy ?? null, driverUserId: input.driverUserId ?? null, dispatchRef: input.dispatchRef ?? null, sourceType: input.sourceType ?? null, sourceRef: input.sourceRef ?? null, teamRef: input.teamRef ?? null });
       });
     }),
@@ -576,13 +633,19 @@ export const workRouter = router({
       const d = await db();
       const c = await caller(d, ctx);
       if (input.taskRef === input.dependsOnTaskRef) throw new TRPCError({ code: "BAD_REQUEST", message: "A task does not depend on itself" });
-      const [t, dep] = await Promise.all([loadTask(d, input.taskRef, c.acting), loadTask(d, input.dependsOnTaskRef, c.acting)]);
-      if (!t || (t.createdByUserId !== c.userId && t.assigneeUserId !== c.userId && !(t.kind === "company" && c.mayAssign))) throw new TRPCError({ code: "NOT_FOUND", message: "No such task" });
-      if (!dep || !mayViewTask(dep, { userId: c.userId, maySchedule: c.maySchedule })) throw new TRPCError({ code: "NOT_FOUND", message: "No such predecessor" });
-      const reverse = await d.select().from(workTaskDependencies).where(and(eq(workTaskDependencies.taskRef, dep.taskRef), eq(workTaskDependencies.dependsOnTaskRef, t.taskRef))).limit(1);
-      if (reverse.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That would make the two tasks wait on each other" });
-      try { await d.insert(workTaskDependencies).values({ taskRef: t.taskRef, dependsOnTaskRef: dep.taskRef, createdByUserId: c.userId }); } catch { /* already there */ }
-      return { taskRef: t.taskRef, dependsOnTaskRef: dep.taskRef };
+      return d.transaction(async (tx: Tx) => {
+        const [t, dep] = await Promise.all([loadTask(tx, input.taskRef, c.acting), loadTask(tx, input.dependsOnTaskRef, c.acting)]);
+        if (!t || (t.createdByUserId !== c.userId && t.assigneeUserId !== c.userId && !(t.kind === "company" && c.mayAssign))) throw new TRPCError({ code: "NOT_FOUND", message: "No such task" });
+        if (!dep || !mayViewTask(dep, { userId: c.userId, maySchedule: c.maySchedule })) throw new TRPCError({ code: "NOT_FOUND", message: "No such predecessor" });
+        if (t.kind === "company" && dep.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Company work cannot depend on a private task" });
+        if (await dependencyPathExists(tx, dep.taskRef, t.taskRef)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "That dependency would create a cycle" });
+        try {
+          await tx.insert(workTaskDependencies).values({ taskRef: t.taskRef, dependsOnTaskRef: dep.taskRef, createdByUserId: c.userId });
+        } catch (error) {
+          if (!isDuplicateEntry(error)) throw error;
+        }
+        return { taskRef: t.taskRef, dependsOnTaskRef: dep.taskRef };
+      });
     }),
 
   /* ============================ reminders =========================== */
@@ -778,6 +841,7 @@ export const workRouter = router({
     .query(async ({ ctx, input }) => {
       const d = await db();
       const c = await caller(d, ctx);
+      if ((input.from == null) !== (input.to == null)) throw new TRPCError({ code: "BAD_REQUEST", message: "Give both from and to for a window, or neither to use the job's window" });
       // The posting, when one is named: its job, its pool, its window and its requirements.
       const posting = input.postingId ? (await d.select().from(dispatchPostings).where(eq(dispatchPostings.id, input.postingId)).limit(1))[0] ?? null : null;
       if (input.postingId && !posting) throw new TRPCError({ code: "NOT_FOUND", message: "No such posting" });
@@ -938,6 +1002,7 @@ async function createEvent(tx: Tx, c: Caller, input: EventCreateInput) {
   if (input.taskRef) {
     const t = await loadTask(tx, input.taskRef, c.acting);
     if (!t || !mayViewTask(t, { userId: c.userId, maySchedule: c.maySchedule })) throw new TRPCError({ code: "NOT_FOUND", message: "No such task to block time for" });
+    if (input.kind === "company" && t.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A company event cannot link to a private task" });
   }
   const eventRef = workRef("CAL");
   await tx.insert(calendarEvents).values({
@@ -968,6 +1033,7 @@ type TaskCreateInput = {
 
 async function createTask(tx: Tx, c: Caller, input: TaskCreateInput) {
   if (input.dueAt && input.startAt && input.dueAt.getTime() < input.startAt.getTime()) throw new TRPCError({ code: "BAD_REQUEST", message: "The task is due before it starts" });
+  if ((input.sourceType && !input.sourceRef) || (!input.sourceType && input.sourceRef)) throw new TRPCError({ code: "BAD_REQUEST", message: "A link names both the record type and its reference" });
   if (input.kind === "personal" && input.escalationPolicy) throw new TRPCError({ code: "BAD_REQUEST", message: "A personal task never escalates" });
   if (input.reminder && !input.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "A reminder relative to the due date needs a due date" });
   let recurrenceRuleRef: string | null = null;
@@ -1054,6 +1120,7 @@ async function createReminder(tx: Tx, c: Caller, input: ReminderCreateInput) {
     if (!input.subjectRef) throw new TRPCError({ code: "BAD_REQUEST", message: "A reminder about a task names it" });
     const t = await loadTask(tx, input.subjectRef, c.acting);
     if (!t || !mayViewTask(t, { userId: c.userId, maySchedule: c.maySchedule })) throw new TRPCError({ code: "NOT_FOUND", message: "No such task" });
+    if (input.kind === "company" && t.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A company reminder cannot link to a private task" });
     if (input.kind === "personal" && t.assigneeUserId !== c.userId && t.createdByUserId !== c.userId) throw new TRPCError({ code: "FORBIDDEN", message: "Not your task" });
     subjectAt = input.relativeTo === "task_due" ? t.dueAt : subjectAt;
     deepLink = deepLink ?? `/work/tasks/${t.taskRef}`;
@@ -1061,6 +1128,7 @@ async function createReminder(tx: Tx, c: Caller, input: ReminderCreateInput) {
     if (!input.subjectRef) throw new TRPCError({ code: "BAD_REQUEST", message: "A reminder about an event names it" });
     const e = await loadEvent(tx, input.subjectRef, c.acting);
     if (!e || (e.ownerUserId !== c.userId && !(await isParticipant(tx, e.eventRef, c.userId)) && !(e.kind === "company" && c.mayAssign))) throw new TRPCError({ code: "NOT_FOUND", message: "No such event" });
+    if (input.kind === "company" && e.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A company reminder cannot link to a private event" });
     subjectAt = input.relativeTo === "event_start" ? e.startsAt : subjectAt;
     deepLink = deepLink ?? `/work/events/${e.eventRef}`;
   }

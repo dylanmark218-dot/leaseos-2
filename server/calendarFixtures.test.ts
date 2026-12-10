@@ -79,6 +79,8 @@ const REVIEWED: Record<string, { dates: string[]; verdict: "clock_independent"; 
   "server/fieldDevice.test.ts": { dates: ["2026-12-01"], verdict: "clock_independent", reason: "a deviceRetainUntil compared by planStoragePressure with the explicit NOW 2026-09-10. Real clock reads sign and queue packages and take part in no date comparison" },
   "server/portalHardening.test.ts": { dates: ["2026-12-01"], verdict: "clock_independent", reason: "tokenExpiresAt in the idRow fixture, judged by credentialCheck at the explicit NOW 2026-09-10. Real clock reads: TOTP codes, role grants" },
   "server/commercialSetup.test.ts": { dates: ["2026-12-15", "2027-01-01", "2027-01-15", "2027-02-01"], verdict: "clock_independent", reason: "rate effectivity (2027-01-01) is resolved at explicit `at` values (2026-12-15, 2027-01-15, 2027-02-01), pure and through the router. Real clock reads: role grants" },
+  "server/commercialLifecycle.test.ts": { dates: ["2026-12-31", "2027-01-01", "2027-01-15"], verdict: "clock_independent", reason: "contract and rate-window decisions compare explicit dates only; the file's one genuine new Date() stamps a snapshot and is not compared with effectiveTo or effectiveFrom" },
+  "server/tenantScopeProjectFinance.db.test.ts": { dates: ["2026-12-31"], verdict: "clock_independent", reason: "the date ranges accompany calls for another tenant's financial entity; ownership rejection prevents the range affecting returned data, and real clock reads stamp records or are supplied to refused foreign-record calls" },
 };
 
 function testFiles(dir: string, out: string[] = []): string[] {

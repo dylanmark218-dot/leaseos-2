@@ -110,7 +110,7 @@ export type ScheduleAssessment = {
   unit: ScheduleInput["unit"];
   window: ScheduleWindow;
   verdict: ScheduleVerdict;
-  /** The earliest instant in the window nothing on the calendar takes, or null when the window is spoken for. */
+  /** The earliest start in the window with an uninterrupted gap long enough for this job, or null when none fits. */
   availableFrom: Date | null;
   /** The projected end of the duty window, from the HOS clocks, when a verified limit gave one. */
   dutyWindowEndsAt: Date | null;
@@ -141,12 +141,29 @@ export function earliestFree(window: ScheduleWindow, spans: readonly { from: Dat
   return cursor < window.to.getTime() ? new Date(cursor) : null;
 }
 
+/** The earliest free gap that can hold the whole job, not merely its first free instant. */
+function earliestFit(window: ScheduleWindow, spans: readonly { from: Date; to: Date; status: AvailabilityStatus }[], durationMs: number): Date | null {
+  const taken = spans.filter(s => s.status === "UNAVAILABLE" || s.status === "ASSIGNED").sort((a, b) => a.from.getTime() - b.from.getTime());
+  let cursor = window.from.getTime();
+  for (const s of taken) {
+    const start = Math.max(s.from.getTime(), window.from.getTime());
+    const end = Math.min(s.to.getTime(), window.to.getTime());
+    if (end <= cursor) continue;
+    if (start - cursor >= durationMs) return new Date(cursor);
+    cursor = Math.max(cursor, end);
+    if (cursor >= window.to.getTime()) return null;
+  }
+  return window.to.getTime() - cursor >= durationMs ? new Date(cursor) : null;
+}
+
 function calendarFindings(input: ScheduleInput): { findings: Finding[]; availableFrom: Date | null } {
   const a = input.availability;
   const unitSpans = (input.unitBookings ?? [])
     .filter(b => b.from.getTime() < input.window.to.getTime() && b.to.getTime() > input.window.from.getTime())
     .map(b => ({ from: new Date(Math.max(b.from.getTime(), input.window.from.getTime())), to: new Date(Math.min(b.to.getTime(), input.window.to.getTime())), status: "ASSIGNED" as const, basis: `resourceBooking:unit:${b.ref}` }));
-  const availableFrom = earliestFree(input.window, [...a.windows, ...unitSpans]);
+  const spans = [...a.windows, ...unitSpans];
+  const firstFree = earliestFree(input.window, spans);
+  const availableFrom = earliestFit(input.window, spans, input.estimatedDurationMinutes * 60_000);
   const findings: Finding[] = [];
   const taken = [...a.windows.filter(w => w.status === "UNAVAILABLE" || w.status === "ASSIGNED"), ...unitSpans].sort((x, y) => x.from.getTime() - y.from.getTime());
   // A taken span narrows the window; it blocks only when what is left cannot hold the job.
@@ -162,8 +179,12 @@ function calendarFindings(input: ScheduleInput): { findings: Finding[]; availabl
       ref: w.basis,
     }));
   }
-  if (availableFrom === null) {
+  if (firstFree === null) {
     findings.push(finding({ engine: "calendar", state: "block", line: "The whole window is spoken for.", ref: null }));
+    return { findings, availableFrom: null };
+  }
+  if (availableFrom === null) {
+    findings.push(finding({ engine: "calendar", state: "block", line: `No uninterrupted ${input.estimatedDurationMinutes} min gap fits in the requested window.`, ref: null }));
     return { findings, availableFrom };
   }
   const projectedEnd = availableFrom.getTime() + input.estimatedDurationMinutes * 60_000;
@@ -284,6 +305,7 @@ const ORDER: Record<ScheduleVerdict, number> = { FEASIBLE: 0, FEASIBLE_WITH_REVI
 
 export function assessSchedule(input: ScheduleInput): ScheduleAssessment {
   if (input.window.to.getTime() <= input.window.from.getTime()) throw new Error("The window ends before it begins");
+  if (!Number.isFinite(input.estimatedDurationMinutes) || input.estimatedDurationMinutes <= 0) throw new Error("The estimated duration must be a positive number of minutes");
   const cal = calendarFindings(input);
   const hos = hosFindings(input, cal.availableFrom);
   const ready = readinessFindings(input);

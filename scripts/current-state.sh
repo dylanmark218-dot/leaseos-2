@@ -364,10 +364,10 @@ offered and each run through the axe WCAG A/AA rules at three widths.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
 Calendar and tasks at `/work` (0257): agenda, day and week over the merged
 calendar, the seven views, the board by lane with task detail and the actions
-the server listed, reminders with acknowledge, snooze and cancel, and the
-device's reminder queue — the cached schedule, what is due with no service, and
-a once-only replay — proven in Node; the native local-notification binding is
-device work.
+the server listed, reminders with acknowledge, snooze and cancel. Calendar,
+task and reminder writes require service. The reminder-queue runtime is a
+standalone module, tested in Node but not yet wired into `/work`; native local
+notifications remain device work.
 Marketplace at `/marketplace`: Job Board, My Bids, Invitations, Awards, Active Contracts, Completed Work over the marketplace procedures only — sealed prices as the server withheld them, the client's eligibility projections, a bidder's own readiness rows, submit enabled only on the server's verdict, the award with its reason.
 Customer portal at `/customer`: invitation acceptance, job board,
 pre-clearance, signing screen, chain of custody, adjustments, line disputes,

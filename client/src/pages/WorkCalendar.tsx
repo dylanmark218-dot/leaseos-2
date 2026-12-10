@@ -72,22 +72,22 @@ export default function WorkCalendar() {
 
   return (
     <WorkCalendarView
-      tab={tab} onTab={setTab} timezone={timezone} now={now} online={online} offlineStatus={null}
+      tab={tab} onTab={setTab} timezone={timezone} now={now} online={online} dataUnavailable={calendar.isError || tasks.isError || reminders.isError} offlineStatus={null}
       mode={mode} onMode={setMode} from={from} onShift={n => setFrom(new Date(from.getTime() + n * DAY))} view={view} onView={setView}
       calendarLoading={calendar.isLoading} agenda={agenda} week={week} actionable={(calendar.data?.actionable ?? []) as unknown as CalendarEntryView[]}
       selectedEntry={selectedEntry} onSelectEntry={setSelectedEntry}
-      onCreateEvent={e => createEvent.mutate({ title: e.title, startsAt: new Date(e.startsAt), endsAt: localInput(e.endsAt), allDay: e.allDay, timezone })} creatingEvent={createEvent.isPending}
+      onCreateEvent={e => createEvent.mutateAsync({ title: e.title, startsAt: new Date(e.startsAt), endsAt: localInput(e.endsAt), allDay: e.allDay, timezone })} creatingEvent={createEvent.isPending}
       lanes={lanes} taskDetail={detail} onOpenTask={setOpenTask} onCloseTask={() => setOpenTask(null)}
       onTaskAction={(taskRef, action) => action === "verify" || action === "return"
         ? verify.mutate({ taskRef, decision: action, reason: action === "return" ? window.prompt("What was wrong with it?") ?? undefined : undefined })
         : transition.mutate({ taskRef, action, reason: action === "block" ? window.prompt("What blocks it?") ?? undefined : undefined })}
       actingTask={transition.isPending || verify.isPending}
-      onCreateTask={t => createTask.mutate({ title: t.title, dueAt: localInput(t.dueAt), timezone, reminder: t.remindMinutesBefore != null && t.dueAt ? { offsetMinutes: -t.remindMinutesBefore, level: "important" } : undefined })} creatingTask={createTask.isPending}
+      onCreateTask={t => createTask.mutateAsync({ title: t.title, dueAt: localInput(t.dueAt), timezone, reminder: t.remindMinutesBefore != null && t.dueAt ? { offsetMinutes: -t.remindMinutesBefore, level: "important" } : undefined })} creatingTask={createTask.isPending}
       onTickChecklist={(itemRef, done) => tick.mutate({ itemRef, done })}
       reminders={rows}
       onReminderAction={(reminderRef, action, choice) => action === "acknowledge" ? acknowledge.mutate({ reminderRef }) : action === "cancel" ? cancel.mutate({ reminderRef }) : choice && snooze.mutate({ reminderRef, choice })}
       actingReminder={snooze.isPending || acknowledge.isPending || cancel.isPending}
-      onCreateReminder={r => createReminder.mutate({ title: r.title, at: new Date(r.at), level: r.level, timezone })} creatingReminder={createReminder.isPending}
+      onCreateReminder={r => createReminder.mutateAsync({ title: r.title, at: new Date(r.at), level: r.level, timezone })} creatingReminder={createReminder.isPending}
     />
   );
 }

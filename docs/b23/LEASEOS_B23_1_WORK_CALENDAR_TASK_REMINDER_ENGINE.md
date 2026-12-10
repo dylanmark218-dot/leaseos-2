@@ -5,8 +5,9 @@ Status: **first vertical slice, gate-verified locally** · migration `0257` · 2
 ## Purpose
 
 A shared scheduling, task, reminder and notification subsystem that Dispatch, HOS, Payroll, the
-Driver Portfolio, Training/Safety, Fleet, Documents and company communications can publish into,
-and that a driver can use from a phone with no service.
+Driver Portfolio, Training/Safety, Fleet, Documents and company communications can publish into.
+The tested device reminder queue can cache schedules and replay recorded reminder actions; creating
+or changing calendar events, tasks and reminders still requires a server connection.
 
 ## What the survey found, and what was decided
 
@@ -35,7 +36,7 @@ engine's own words. No adapter reads a duty log, a certificate image or an invoi
 
 ## What was built
 
-**Schema (0257), ten tables:** `recurrenceRules`, `calendarEvents`, `calendarEventParticipants`,
+**Schema (0257), eleven tables:** `recurrenceRules`, `calendarEvents`, `calendarEventParticipants`,
 `workTasks`, `workTaskChecklistItems`, `workTaskDependencies`, `workTaskComments`,
 `workTaskAttachments` (pointers to vault evidence, no bytes), `reminders`, `reminderActions`
 (append-only, `actionRef` unique), `workAuditEvents` (append-only; a private subject's row carries
@@ -77,8 +78,8 @@ tasks — every step keyed so a second pass changes nothing. Company task and ev
 also go out on `domainEventOutbox` with ids derived from the subject and the instant.
 
 **Client:** `client/src/work/viewModels.ts` (agenda / week / lanes / reminder rows, proved in Node),
-`client/src/runtime/reminderQueue.ts` (the device's cached schedule, what is due with no service,
-locally recorded actions with once-only references, replay), `client/src/pages/WorkCalendarView.tsx`
+`client/src/runtime/reminderQueue.ts` (the device's cached schedule, locally recorded reminder
+actions with once-only references, replay), `client/src/pages/WorkCalendarView.tsx`
 (presentational; in the axe suite at three widths) and `client/src/pages/WorkCalendar.tsx` at
 `/work`, linked from the dashboard navigation and the portal shell.
 
@@ -92,9 +93,9 @@ locally recorded actions with once-only references, replay), `client/src/pages/W
 | `server/_core/calendarEvents.test.ts` | 10 | entries, recurrence expansion, all-day boundary, views, availability leaks nothing |
 | `server/_core/workProjections.test.ts` | 12 | HOS consumed not computed, credentials, payroll, dispatch, fleet, documents, safety |
 | `server/workEngine.db.test.ts` | 22 | through `appRouter`: cross-tenant refusal, permission refusals, redaction, recurring over DST, all-day boundary, acknowledgement, source-linked event follows its record, task lifecycle with evidence and verification, dependencies, idempotent sweep, snooze/acknowledge/cancel, device replay once, device schedule, company escalation, personal never escalates, task escalation, command contract |
-| `server/reminderQueue.test.ts` | 7 | the device queue: due with no service, local snooze re-arms, replay once, transport failure keeps everything |
+| `server/reminderQueue.test.ts` | 10 | the device queue: due with no service, local snooze re-arms, zone-relative snoozes wait for server confirmation, accepted actions do not ring from stale schedules, replay once, transport failure keeps everything |
 | `server/workViewModels.test.ts` | 5 | grouping by local day, week columns, lanes, due line, reminder rows |
-| `client/src/pages/WorkCalendarView.dom.test.tsx` | 7 | redacted stays Unavailable, projected labelled, actions only as listed, forms, offline line |
+| `client/src/pages/WorkCalendarView.dom.test.tsx` | 8 | redacted stays Unavailable, projected labelled, actions only as listed, form drafts survive failed writes, offline line |
 
 Pinned counts moved deliberately: operational procedures 629 → 662, mounted paths 691 → 724,
 inventory total 356 → 389; `client/src/pages/WorkCalendar.tsx` added to the a11y no-harness list;
@@ -102,7 +103,8 @@ inventory total 356 → 389; `client/src/pages/WorkCalendar.tsx` added to the a1
 
 ## Known limitations
 
-- Native local notifications are still device work (P1.1). The server hands the device a
+- The reminder queue is not yet wired into the `/work` screen; new event/task/reminder writes need
+  service. Native local notifications are still device work (P1.1). The server hands the device a
   schedule and applies its replay once; scheduling the notification under iOS/Android rules is
   the Capacitor shell's, and nothing here claims to bypass those rules.
 - The device queue is not yet inside the signed evidence package; it replays through its own

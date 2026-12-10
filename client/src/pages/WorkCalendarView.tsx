@@ -37,6 +37,7 @@ export type WorkCalendarViewProps = {
   tab: WorkTab; onTab: (t: WorkTab) => void;
   timezone: string; now: Date;
   online: boolean;
+  dataUnavailable: boolean;
   /** From the device's reminder queue, when the runtime is present. */
   offlineStatus: { dueNow: number; pendingReplay: number } | null;
   // calendar
@@ -46,17 +47,17 @@ export type WorkCalendarViewProps = {
   calendarLoading: boolean;
   agenda: AgendaDay[]; week: WeekColumn[]; actionable: CalendarEntryView[];
   selectedEntry: CalendarEntryView | null; onSelectEntry: (e: CalendarEntryView | null) => void;
-  onCreateEvent: (e: NewEvent) => void; creatingEvent: boolean;
+  onCreateEvent: (e: NewEvent) => Promise<unknown>; creatingEvent: boolean;
   // tasks
   lanes: TaskLane[]; taskDetail: TaskDetailView | null;
   onOpenTask: (taskRef: string) => void; onCloseTask: () => void;
   onTaskAction: (taskRef: string, action: string) => void; actingTask: boolean;
-  onCreateTask: (t: NewTask) => void; creatingTask: boolean;
+  onCreateTask: (t: NewTask) => Promise<unknown>; creatingTask: boolean;
   onTickChecklist: (itemRef: string, done: boolean) => void;
   // reminders
   reminders: ReminderRow[];
   onReminderAction: (reminderRef: string, action: "acknowledge" | "cancel" | "snooze", choice?: (typeof SNOOZE_OPTIONS)[number]["choice"]) => void; actingReminder: boolean;
-  onCreateReminder: (r: NewReminder) => void; creatingReminder: boolean;
+  onCreateReminder: (r: NewReminder) => Promise<unknown>; creatingReminder: boolean;
 };
 
 const TONE: Record<string, string> = { informational: "", due: "text-amber-700", overdue: "text-red-700", blocking: "text-red-700", unknown: "text-slate-500" };
@@ -78,7 +79,8 @@ export function WorkCalendarView(p: WorkCalendarViewProps) {
         </nav>
       </header>
       <p role="status" className="text-xs text-muted-foreground">
-        {p.online ? "Online." : "No service — showing what this device holds; what you do here is sent when service returns."}
+        {p.online ? "Online." : "No service — work is not saved offline. Reconnect before submitting."}
+        {p.dataUnavailable ? " Current work data could not be refreshed; displayed information may be stale or unavailable." : ""}
         {p.offlineStatus ? ` ${p.offlineStatus.dueNow} due now · ${p.offlineStatus.pendingReplay} waiting to send.` : ""}
         {` Times in ${p.timezone}.`}
       </p>
@@ -178,12 +180,12 @@ function CalendarTab(p: WorkCalendarViewProps) {
       <Card>
         <CardHeader><CardTitle className="text-base">Add to my calendar</CardTitle></CardHeader>
         <CardContent>
-          <form className="grid gap-2 sm:grid-cols-4" onSubmit={e => { e.preventDefault(); p.onCreateEvent(draft); setDraft({ title: "", startsAt: "", endsAt: "", allDay: false }); }}>
+          <form className="grid gap-2 sm:grid-cols-4" onSubmit={e => { e.preventDefault(); void p.onCreateEvent(draft).then(() => setDraft({ title: "", startsAt: "", endsAt: "", allDay: false })).catch(() => undefined); }}>
             <label className="sm:col-span-2 text-sm">Title<Input required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
             <label className="text-sm">Starts<Input type="datetime-local" required value={draft.startsAt} onChange={e => setDraft({ ...draft, startsAt: e.target.value })} /></label>
             <label className="text-sm">Ends<Input type="datetime-local" value={draft.endsAt} onChange={e => setDraft({ ...draft, endsAt: e.target.value })} /></label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.allDay} onChange={e => setDraft({ ...draft, allDay: e.target.checked })} />All day</label>
-            <div className="sm:col-span-3 flex justify-end"><Button type="submit" disabled={p.creatingEvent || !draft.title.trim() || !draft.startsAt}>{p.creatingEvent ? "Saving…" : "Add private event"}</Button></div>
+            <div className="sm:col-span-3 flex justify-end"><Button type="submit" disabled={!p.online || p.creatingEvent || !draft.title.trim() || !draft.startsAt}>{p.creatingEvent ? "Saving…" : "Add private event"}</Button></div>
           </form>
           <p className="mt-2 text-xs text-muted-foreground">Private: a scheduler sees the window as Unavailable and nothing else.</p>
         </CardContent>
@@ -251,7 +253,7 @@ function TasksTab(p: WorkCalendarViewProps) {
           <Card>
             <CardHeader><CardTitle className="text-base">New personal task</CardTitle></CardHeader>
             <CardContent>
-              <form className="grid gap-2 sm:grid-cols-4" onSubmit={e => { e.preventDefault(); p.onCreateTask(draft); setDraft({ title: "", dueAt: "", remindMinutesBefore: 60 }); }}>
+              <form className="grid gap-2 sm:grid-cols-4" onSubmit={e => { e.preventDefault(); void p.onCreateTask(draft).then(() => setDraft({ title: "", dueAt: "", remindMinutesBefore: 60 })).catch(() => undefined); }}>
                 <label className="sm:col-span-2 text-sm">Title<Input required value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
                 <label className="text-sm">Due<Input type="datetime-local" value={draft.dueAt} onChange={e => setDraft({ ...draft, dueAt: e.target.value })} /></label>
                 <label className="text-sm">Remind me
@@ -259,7 +261,7 @@ function TasksTab(p: WorkCalendarViewProps) {
                     <option value="">No reminder</option><option value="30">30 min before</option><option value="60">1 h before</option><option value="1440">The day before</option>
                   </select>
                 </label>
-                <div className="sm:col-span-4 flex justify-end"><Button type="submit" disabled={p.creatingTask || !draft.title.trim()}>{p.creatingTask ? "Saving…" : "Add task"}</Button></div>
+                <div className="sm:col-span-4 flex justify-end"><Button type="submit" disabled={!p.online || p.creatingTask || !draft.title.trim()}>{p.creatingTask ? "Saving…" : "Add task"}</Button></div>
               </form>
             </CardContent>
           </Card>
@@ -303,7 +305,7 @@ function RemindersTab(p: WorkCalendarViewProps) {
       <Card>
         <CardHeader><CardTitle className="text-base">Remind me</CardTitle></CardHeader>
         <CardContent>
-          <form className="grid gap-2 sm:grid-cols-4" onSubmit={e => { e.preventDefault(); p.onCreateReminder(draft); setDraft({ title: "", at: "", level: "normal" }); }}>
+          <form className="grid gap-2 sm:grid-cols-4" onSubmit={e => { e.preventDefault(); void p.onCreateReminder(draft).then(() => setDraft({ title: "", at: "", level: "normal" })).catch(() => undefined); }}>
             <label className="sm:col-span-2 text-sm">What<Input required placeholder="Bring my respirator" value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
             <label className="text-sm">When<Input type="datetime-local" required value={draft.at} onChange={e => setDraft({ ...draft, at: e.target.value })} /></label>
             <label className="text-sm">How loud
@@ -311,7 +313,7 @@ function RemindersTab(p: WorkCalendarViewProps) {
                 <option value="normal">Normal — a notification</option><option value="important">Important — stays until seen</option><option value="alarm">Alarm — rings on this device</option>
               </select>
             </label>
-            <div className="sm:col-span-4 flex justify-end"><Button type="submit" disabled={p.creatingReminder || !draft.title.trim() || !draft.at}>{p.creatingReminder ? "Saving…" : "Set reminder"}</Button></div>
+            <div className="sm:col-span-4 flex justify-end"><Button type="submit" disabled={!p.online || p.creatingReminder || !draft.title.trim() || !draft.at}>{p.creatingReminder ? "Saving…" : "Set reminder"}</Button></div>
           </form>
           <p className="mt-2 text-xs text-muted-foreground">Yours alone. A personal reminder never reaches dispatch, however long it goes unanswered.</p>
         </CardContent>

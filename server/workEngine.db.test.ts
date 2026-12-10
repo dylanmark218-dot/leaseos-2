@@ -100,15 +100,21 @@ d("the tenant is derived, and another organization's private records do not exis
     await expect(caller(dispatcherA).work.calendarFor({ userId: driverB, from: T0, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller(dispatcherA).work.availability({ userId: driverB, from: T0, to: minutes(60), now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverB], from: T0, to: minutes(60), estimatedDurationMinutes: 60, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], from: T0, estimatedDurationMinutes: 60, now: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], to: minutes(60), estimatedDurationMinutes: 60, now: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const foreignJobCode = `JOB-${rnd()}`.slice(0, 40);
     const [job] = await pool.execute<mysql.ResultSetHeader>(
       "INSERT INTO jobs (orgRef, jobCode, type, mode, customer, location, status, progress) VALUES (?, ?, 'water_haul', 'transport', 'Acme', 'Site B', 'dispatched', 0)",
-      [b, `JOB-${rnd()}`.slice(0, 40)],
+      [b, foreignJobCode],
     );
     const jobId = Number(job.insertId);
+    const foreignPostingNumber = `DSP-${rnd()}`.slice(0, 40);
     const [posting] = await pool.execute<mysql.ResultSetHeader>(
       "INSERT INTO dispatchPostings (postingNumber, jobId, distribution, planningState, priority, crewSize) VALUES (?, ?, 'invite_only', 'invite_only', 'normal', 1)",
-      [`DSP-${rnd()}`.slice(0, 40), jobId],
+      [foreignPostingNumber, jobId],
     );
+    await expect(caller(dispatcherA).work.companyTaskCreate({ title: "Foreign job link", jobRef: foreignJobCode, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcherA).work.companyTaskCreate({ title: "Foreign posting link", dispatchRef: foreignPostingNumber, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], jobId, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], postingId: Number(posting.insertId), now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
@@ -148,6 +154,11 @@ d("the permission gate", () => {
     await expect(caller(dispatcher).work.taskGet({ taskRef: t.taskRef, now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect((await caller(dispatcher).work.taskList({ scope: "team", now: T0 })).tasks.map(x => x.taskRef)).not.toContain(t.taskRef);
     expect((await caller(dispatcher).work.audit({ subjectKind: "task", subjectRef: t.taskRef })).events).toEqual([]);
+    const privateTask = await caller(dispatcher).work.taskCreate({ title: "Private work note", timezone: TZ, at: T0 });
+    await expect(caller(dispatcher).work.companyEventCreate({ title: "Company event", startsAt: minutes(10), timezone: TZ, taskRef: privateTask.taskRef, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Company reminder", subjectKind: "task", subjectRef: privateTask.taskRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const privateEvent = await caller(dispatcher).work.eventCreate({ title: "Personal appointment", startsAt: minutes(10), timezone: TZ, at: T0 });
+    await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Company reminder", subjectKind: "event", subjectRef: privateEvent.eventRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
 });
 
@@ -301,7 +312,13 @@ d("the task board", () => {
     const first = await caller(dispatcher).work.companyTaskCreate({ title: "Wash out unit 14", assigneeUserId: driver, timezone: TZ, at: T0 });
     const second = await caller(dispatcher).work.companyTaskCreate({ title: "Load unit 14", assigneeUserId: driver, timezone: TZ, at: T0 });
     await caller(dispatcher).work.taskDependencyAdd({ taskRef: second.taskRef, dependsOnTaskRef: first.taskRef, at: T0 });
-    await expect(caller(dispatcher).work.taskDependencyAdd({ taskRef: first.taskRef, dependsOnTaskRef: second.taskRef, at: T0 })).rejects.toMatchObject({ message: expect.stringMatching(/wait on each other/) });
+    await expect(caller(dispatcher).work.taskDependencyAdd({ taskRef: first.taskRef, dependsOnTaskRef: second.taskRef, at: T0 })).rejects.toMatchObject({ message: expect.stringMatching(/dependency would create a cycle/) });
+    const third = await caller(dispatcher).work.companyTaskCreate({ title: "Stage unit 14", assigneeUserId: driver, timezone: TZ, at: T0 });
+    await caller(dispatcher).work.taskDependencyAdd({ taskRef: third.taskRef, dependsOnTaskRef: second.taskRef, at: T0 });
+    await expect(caller(dispatcher).work.taskDependencyAdd({ taskRef: first.taskRef, dependsOnTaskRef: third.taskRef, at: T0 })).rejects.toMatchObject({ message: expect.stringMatching(/dependency would create a cycle/) });
+    const privateTask = await caller(driver).work.taskCreate({ title: "Private appointment prep", timezone: TZ, at: T0 });
+    const companyTask = await caller(dispatcher).work.companyTaskCreate({ title: "Load unit 15", assigneeUserId: driver, timezone: TZ, at: T0 });
+    await expect(caller(driver).work.taskDependencyAdd({ taskRef: companyTask.taskRef, dependsOnTaskRef: privateTask.taskRef, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringMatching(/cannot depend on a private task/) });
     await caller(driver).work.taskTransition({ taskRef: second.taskRef, action: "accept", at: T0 });
     await expect(caller(driver).work.taskTransition({ taskRef: second.taskRef, action: "start", at: minutes(1) })).rejects.toMatchObject({ message: `Blocked by open predecessor(s): ${first.taskRef}` });
     await caller(driver).work.taskTransition({ taskRef: first.taskRef, action: "accept", at: minutes(1) });

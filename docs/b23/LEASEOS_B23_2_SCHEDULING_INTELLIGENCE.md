@@ -41,6 +41,11 @@ with its findings, `availableFrom`, `dutyWindowEndsAt` and the composite sentenc
 `hosRouter` now exports `determinationFor`, the reader `hos.status` uses, so this surface and the
 HOS screen cannot disagree.
 
+Explicit `from` and `to` bounds must be supplied together; a partial bound is rejected rather than
+silently replaced with the job's window. `availableFrom` is the earliest continuous free start that
+can hold the estimated duration, not merely the first idle minute. Several short gaps therefore do
+not produce a false feasible answer when a later gap can fit the job.
+
 ## Tests
 
 | File | Cases | Proves |
@@ -75,7 +80,7 @@ The procedure grew to serve the panel honestly:
   the work calendar, a readiness reference opens nothing because the finding is already on that
   panel.
 
-Tests: `server/_core/schedulingIntelligence.test.ts` +2 (unit spans, links), 
+Tests: `server/_core/schedulingIntelligence.test.ts` +2 (unit spans, links),
 `server/schedulingIntelligence.db.test.ts` +1 (by operator and job, the unit's booking, every
 link), `client/src/dispatch/DispatchReadinessView.dom.test.tsx` +4 (absent unless supplied, the
 sentence and the links, never "Ready", failures on screen), two more axe surfaces.
