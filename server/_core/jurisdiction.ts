@@ -58,6 +58,8 @@ export type JurisdictionReason =
 export type JurisdictionDecision = {
   province: string | null;
   confidence: JurisdictionConfidence;
+  /** Every jurisdiction found along the geometry, in traversal order; optional for legacy decision producers. */
+  jurisdictionCandidates?: string[];
   /** True only when jurisdiction is established well enough to grant a permission. */
   authorizationEligible: boolean;
   crossing: { detected: boolean; fromProvince: string | null; toProvince: string | null } | null;
@@ -193,11 +195,11 @@ export function decideJurisdiction(args: {
 
   const fallbackAnswer = (reason: JurisdictionReason, evidence: string[]): JurisdictionDecision =>
     fallbackProvince
-      ? { province: fallbackProvince, confidence: "probable", authorizationEligible: false, crossing: null, reason, evidence }
-      : { province: null, confidence: "unknown", authorizationEligible: false, crossing: null, reason, evidence };
+      ? { province: fallbackProvince, confidence: "probable", jurisdictionCandidates: [fallbackProvince], authorizationEligible: false, crossing: null, reason, evidence }
+      : { province: null, confidence: "unknown", jurisdictionCandidates: [], authorizationEligible: false, crossing: null, reason, evidence };
 
   if (!path.length) {
-    return { province: null, confidence: "unknown", authorizationEligible: false, crossing: null, reason: "unsupported_geometry", evidence: ["No geometry was supplied for this segment"] };
+    return { province: null, confidence: "unknown", jurisdictionCandidates: [], authorizationEligible: false, crossing: null, reason: "unsupported_geometry", evidence: ["No geometry was supplied for this segment"] };
   }
   if (live.some(b => !b.ringsAreOuter)) {
     // A layer with holes would give confidently wrong answers around them.
@@ -213,7 +215,7 @@ export function decideJurisdiction(args: {
   if (found.some(provinces => provinces.length === 0)) {
     const n = found.filter(provinces => provinces.length === 0).length;
     return {
-      province: null, confidence: "unknown", authorizationEligible: false, crossing: null,
+      province: null, confidence: "unknown", jurisdictionCandidates: [], authorizationEligible: false, crossing: null,
       reason: "outside_all_boundaries",
       evidence: [`${n} of ${samples.length} route intervals or vertices fall outside every loaded boundary — the layer does not cover this road, and a road cannot be assumed into the nearest province`],
     };
@@ -227,17 +229,17 @@ export function decideJurisdiction(args: {
       ]);
     }
     return {
-      province: distinct[0], confidence: "confirmed", authorizationEligible: true, crossing: null,
+      province: distinct[0], confidence: "confirmed", jurisdictionCandidates: distinct, authorizationEligible: true, crossing: null,
       reason: "wholly_inside",
       evidence: [`Every interval between verified boundary intersections lies inside ${distinct[0]}, from a verified boundary layer (${verified[0].sourceCitation})`],
     };
   }
 
-  // Two or more. The road crosses. Which side it started on is the order the
-  // geometry was given in, and the moment it crossed is not a fact here.
+  // Two or more. The road crosses. Preserve route start/end in the legacy
+  // from/to fields; the full ordered set is carried separately above.
   return {
-    province: null, confidence: "ambiguous", authorizationEligible: false,
-    crossing: { detected: true, fromProvince: distinct[0] ?? null, toProvince: distinct[1] ?? null },
+    province: null, confidence: "ambiguous", jurisdictionCandidates: distinct, authorizationEligible: false,
+    crossing: { detected: true, fromProvince: distinct[0] ?? null, toProvince: distinct[distinct.length - 1] ?? null },
     reason: "boundary_crossing",
     evidence: [`This road crosses a provincial boundary — verified intervals fall in ${distinct.join(" and ")}. No single jurisdiction governs it, and the crossing time is not established by geometry alone.`],
   };

@@ -65,6 +65,16 @@ describe("a crossing is ambiguous, and names both sides", () => {
     expect(d.evidence[0]).toContain("crossing time is not established");
   });
 
+  it("reports every jurisdiction on a route crossing three polygons while keeping the legacy endpoints", () => {
+    // Synthetic adjacent polygons only; these are not real provincial boundaries.
+    const MB = square("MB", -124, -120, 49, 60);
+    const path: [number, number][] = [[-110.5, 53], [-123.5, 53]];
+    const decision = decideJurisdiction({ path, boundaries: [EAST, WEST, MB] });
+    expect(decision.jurisdictionCandidates).toEqual(["AB", "BC", "MB"]);
+    expect(decision.crossing).toEqual({ detected: true, fromProvince: "AB", toProvince: "MB" });
+    expect(decision).toMatchObject({ province: null, confidence: "ambiguous", authorizationEligible: false });
+  });
+
   it("catches a crossing whose two endpoints sit in the same polygon", () => {
     // Out of AB, across the line, and back — both ends in AB, the middle in BC.
     // Vertex sampling alone would have called this wholly inside AB.

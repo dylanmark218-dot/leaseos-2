@@ -16,7 +16,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import mysql from "mysql2/promise";
 import { getDb, seedExternalDataSources } from "./db";
-import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
+import { resolveRouteCommunicationGeography, routeJurisdictionsOf } from "./routeCommunicationGeography";
 import type { BoundaryPolygon } from "./_core/jurisdiction";
 import type { LngLat } from "./_core/geoImport";
 
@@ -86,6 +86,17 @@ d("the dispatch path's jurisdiction is decided by the canonical resolver", () =>
     expect(seg.crossing).toMatchObject({ fromProvince: "BC", toProvince: "AB" });
     expect(geo.missing).toEqual([expect.objectContaining({ segmentId, reason: "jurisdiction_unknown" })]);
     expect(geo.missing[0].detail).toMatch(/crosses a provincial boundary/);
+  });
+
+  it("reports all jurisdictions for one road crossing three verified boundaries", async () => {
+    const path: LngLat[] = [[-123, 55.1], [-119, 55.12]];
+    const { buildRef, segmentId } = await roadGraph(path);
+    const boundaries = [box("AB", -124, -122), box("BC", -122, -120), box("MB", -120, -118)];
+    const geo = await resolveRouteCommunicationGeography((await getDb())!, { buildRef, segmentIds: [segmentId], boundaries });
+    const segment = geo.geographyBySegment[segmentId];
+    expect(segment.jurisdictionCandidates).toEqual(["AB", "BC", "MB"]);
+    expect(segment.crossing).toMatchObject({ fromProvince: "AB", toProvince: "MB" });
+    expect(routeJurisdictionsOf(geo)).toMatchObject({ jurisdictions: ["AB", "BC", "MB"], confidence: "ambiguous", complete: false });
   });
 
   it("does not promote an unverified layer: still the source tag, still probable", async () => {

@@ -241,9 +241,9 @@ export async function resolveRouteCommunicationGeography(
     const decision = decideJurisdiction({ path, boundaries: input.boundaries ?? BOUNDARY_LAYER, fallbackProvince: datasetProvince });
     const province = decision.province;
     const jurisdictionConfidence: JurisdictionConfidence = decision.confidence;
-    const jurisdictionCandidates = decision.crossing?.detected
+    const jurisdictionCandidates = decision.jurisdictionCandidates ?? (decision.crossing?.detected
       ? Array.from(new Set([decision.crossing.fromProvince, decision.crossing.toProvince].filter((p): p is string => !!p)))
-      : province ? [province] : [];
+      : province ? [province] : []);
     const jurisdictionEvidenceRefs = source ? [`externalDataSources:${source.sourceKey}:${source.jurisdiction ?? "unknown"}`] : [];
     const crossing: JurisdictionCrossing | null = decision.crossing?.detected
       ? { fromProvince: decision.crossing.fromProvince, toProvince: decision.crossing.toProvince, evidenceRefs: [...jurisdictionEvidenceRefs, ...decision.evidence] }
@@ -330,6 +330,7 @@ export function routeJurisdictionsOf(geo: RouteCommunicationGeography): RouteJur
       // The resolver only states a province from a verified source.
       sourceVerified: g.province !== null || g.crossing !== null,
       crossing: g.crossing ? { fromProvince: g.crossing.fromProvince, toProvince: g.crossing.toProvince } : null,
+      jurisdictionCandidates: g.jurisdictionCandidates,
       evidenceRefs: g.jurisdictionEvidenceRefs,
     };
   });
