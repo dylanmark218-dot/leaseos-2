@@ -693,5 +693,5 @@ export const EXCEPTION_SOURCE_TENANCY: Record<Exclude<keyof ExceptionSources, "n
   walletRenewals: { kind: "org_scoped", via: "workerQualifications.tenantId; Academy certificates by the holder's membership" },
   walletUnverified: { kind: "org_scoped", via: "workerQualifications.tenantId" },
   trainingHandoffs: { kind: "org_scoped", via: "externalTrainingHandoffs.tenantId" },
-  trainingSweepFailures: { kind: "org_scoped", via: "each failure carries the tenant it was evaluated for; a failure with no resolvable tenant is shown without personal detail" },
+  trainingSweepFailures: { kind: "org_scoped", via: "tenant feeds include only failures with an explicit matching tenant ID; tenantless aggregate diagnostics and scheduled-run history are platform-only" },
 };

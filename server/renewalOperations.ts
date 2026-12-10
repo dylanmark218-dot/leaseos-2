@@ -25,7 +25,7 @@ import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { categoryOf, escalationFor, nextEscalation, thresholdsOf, type SweepFailure } from "./_core/complianceOperations";
 import { crossedThreshold, lifecycleFacts, planRenewalReminders, policyFor, type PlannedReminder, type WalletHolding } from "./_core/credentialLifecycle";
 import { TERMINAL } from "./_core/externalTrainingHandoff";
-import { academyAudit, academyHoldingsFor, asHolding, deliverReminders, settingsFor, syncCredentialPolicies, tenantSettings, tenantsForUsers } from "./trainingWalletService";
+import { academyAudit, academyHoldingsFor, asHolding, deliverReminders, settingsFor, syncCredentialPolicies, tenantSettings, tenantsForUsers, UNASSIGNED_TENANT_ID } from "./trainingWalletService";
 import type { getDb } from "./db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -44,7 +44,7 @@ export async function tenantsToSweep(db: Db): Promise<string[]> {
   const c = await db.select({ t: credentialCompanySettings.tenantId }).from(credentialCompanySettings);
   const academy = await academyHoldingsFor(db);
   const at = await tenantsForUsers(db, academy.map(a => a.userId!));
-  const all = new Set<string>([...q.map(r => r.t ?? SINGLE_TENANT_ID), ...h.map(r => r.t), ...c.map(r => r.t), ...Array.from(at.values()).filter(t => t !== "ambiguous")]);
+  const all = new Set<string>([...q.map(r => r.t ?? SINGLE_TENANT_ID), ...h.map(r => r.t), ...c.map(r => r.t), ...Array.from(at.values()).filter(t => t !== "ambiguous" && t !== UNASSIGNED_TENANT_ID)]);
   return Array.from(all).sort();
 }
 
@@ -80,7 +80,10 @@ export async function runRenewalSweepForTenant(db: Db, tenantId: string, now: Da
   const academyTenants = await tenantsForUsers(db, academy.map(a => a.userId!));
   for (const a of academy) {
     const t = academyTenants.get(a.userId!);
-    if (t === "ambiguous") { out.failures.push({ kind: "TENANT_RESOLUTION_FAILED", tenantId: null, subjectRef: a.holdingRef, detail: "Academy certificate holder belongs to more than one organization; not reminded until that is resolved" }); continue; }
+    if (t === "ambiguous" || t === UNASSIGNED_TENANT_ID) {
+      if (tenantId === SINGLE_TENANT_ID) out.failures.push({ kind: "TENANT_RESOLUTION_FAILED", tenantId: null, subjectRef: a.holdingRef, detail: t === "ambiguous" ? "Academy certificate holder belongs to more than one organization; not reminded until that is resolved" : "Academy certificate holder has no live organization membership; not reminded until ownership is resolved" });
+      continue;
+    }
     if (t === tenantId) byUser.set(a.userId!, [...(byUser.get(a.userId!) ?? []), a]);
   }
   const supervisors = await supervisorsFor(db, Array.from(byUser.keys()));

@@ -24,7 +24,7 @@ import type { ExceptionSources } from "./_core/exceptionCentre";
 import { complianceRequirementValidity } from "./_core/complianceDocumentValidity";
 import { academyRequirements, externalTrainingHandoffs, workerQualifications } from "../drizzle/schema";
 import { lifecycleFacts, policyFor } from "./_core/credentialLifecycle";
-import { academyHoldingsFor, asHolding, isCurrentVerified, settingsFor, tenantsForUsers, tenantSettings, type TenantSettings } from "./trainingWalletService";
+import { academyHoldingsFor, asHolding, isCurrentVerified, settingsFor, tenantsForUsers, tenantSettings, UNASSIGNED_TENANT_ID, type TenantSettings } from "./trainingWalletService";
 import { recentSweepFailures } from "./renewalOperations";
 import { loadUngatedAssignments } from "./dispatchEnforcementService";
 import { loadFuelLineFindings } from "./periodCloseService";
@@ -577,16 +577,15 @@ async function loadTrainingWalletExceptions(db: NonNullable<Awaited<ReturnType<t
   const academy = await academyHoldingsFor(db);
   const academyTenant = await tenantsForUsers(db, academy.map(a => a.userId!));
   for (const a of academy) {
-    if ((academyTenant.get(a.userId!) ?? SINGLE_TENANT_ID) !== scope.tenantId) continue;
+    const t = academyTenant.get(a.userId!) ?? SINGLE_TENANT_ID;
+    if (t === "ambiguous" || t === UNASSIGNED_TENANT_ID || t !== scope.tenantId) continue;
     const policy = policyFor(a.code);
     if (!policy || policy.lifecycle === "no_expiry_endorsement" || !a.expiresAt || a.expiresAt > soon) continue;
-    const t = academyTenant.get(a.userId!) ?? SINGLE_TENANT_ID;
-    if (t === "ambiguous") continue;
     renewals.push({ tenantId: t, holdingRef: a.holdingRef, userId: a.userId!, code: a.code, displayName: policy.displayName, targetAt: a.expiresAt, targetKind: "legal_expiry", boundToDispatch: bound.has(a.code) });
   }
   const handoffs = await db.select().from(externalTrainingHandoffs).where(and(inArray(externalTrainingHandoffs.status, ["REQUESTED", "ADMIN_REVIEW", "DOCUMENT_UPLOADED_UNVERIFIED", "UNKNOWN"]), eq(externalTrainingHandoffs.tenantId, scope.tenantId))).limit(1000);
-  // 0187 — renewal-sweep failures from the last two days, this organization's and the ones no tenant could be named for.
-  const failures = (await recentSweepFailures(db, new Date(now.getTime() - 2 * DAY))).filter(f => f.tenantId == null || f.tenantId === scope.tenantId);
+  // 0187 — tenant views see only failures with an explicit matching owner; tenantless diagnostics are platform-only.
+  const failures = (await recentSweepFailures(db, new Date(now.getTime() - 2 * DAY))).filter(f => f.tenantId === scope.tenantId);
   return {
     trainingSweepFailures: failures.map(f => ({ tenantId: f.tenantId, runRef: f.runRef, failureKind: f.kind, subjectRef: f.tenantId == null ? null : f.subjectRef, detail: f.detail.slice(0, 300), at: f.at })),
     walletRenewals: renewals,

@@ -89,7 +89,6 @@ export default function TrainingAcademy() {
   const renewalQueue = trpc.trainingWallet.renewalQueue.useQuery(undefined, ops);
   const verificationQueue = trpc.trainingWallet.verificationQueue.useQuery(undefined, ops);
   const sourceQueue = trpc.academy.sourceReviewQueue.useQuery(undefined, ops);
-  const sweepRuns = trpc.trainingWallet.sweepRuns.useQuery(undefined, ops);
   const systemExceptions = trpc.surfaces.exceptions.useQuery({ category: "workforce" }, ops);
   const refreshOps = async () => { await Promise.all([verificationQueue.refetch(), renewalQueue.refetch(), dashboard.refetch(), queue.refetch()]); };
   const verify = trpc.trainingWallet.verify.useMutation({ onSuccess: async () => { toast.success("Verified. It now counts through the canonical rule."); await refreshOps(); }, onError: e => toast.error(e.message) });
@@ -201,7 +200,7 @@ export default function TrainingAcademy() {
               {verificationQueue.data && <VerificationQueuePanel items={verificationQueue.data} busy={verify.isPending || reject.isPending || requestCorrection.isPending}
                 onVerify={v => verify.mutate(v)} onReject={(holdingRef, reason) => reject.mutate({ holdingRef, reason })} onRequestCorrection={(holdingRef, note) => requestCorrection.mutate({ holdingRef, note })} />}
               {sourceQueue.data && <SourceReviewPanel sources={sourceQueue.data} busy={sourceAct.isPending} onAct={(sourceRef, action, note, successorRef) => sourceAct.mutate({ sourceRef, action, note, successorRef })} />}
-              {sweepRuns.data && <SystemExceptionsPanel runs={sweepRuns.data.runs} notice={sweepRuns.data.notice}
+              {systemExceptions.data && <SystemExceptionsPanel notice="Only this organization's explicitly scoped failures are shown. Aggregate scheduled-run history is restricted to platform operations."
                 exceptions={(systemExceptions.data?.items ?? []).filter(x => x.key.startsWith("sweep-failure:")).map(x => ({ key: x.key, title: x.title, reason: x.reason }))} />}
             </div>
           </TabsContent>}

@@ -14,6 +14,8 @@ import { loadExceptionSources } from "./surfacesService";
 import { createRenewalSweepTicker, renewalQueueFor, runRenewalSweepForTenant, runScheduledRenewalSweep, slotKeyFor, RENEWAL_SWEEP_JOB } from "./renewalOperations";
 import { tutorAnswer } from "./_core/studyTutor";
 import { isSha256HexV1 } from "./_core/integrityHash";
+import { SINGLE_TENANT_ID } from "./_core/actingScope";
+import { tenantsForUsers, UNASSIGNED_TENANT_ID } from "./trainingWalletService";
 
 const DB_URL = process.env.DATABASE_URL;
 const d = DB_URL ? describe : describe.skip;
@@ -222,6 +224,44 @@ d("automatic renewal sweep", () => {
     const B = await org(); const sB = await member(B, ["safety"]);
     expect((await as(sB).surfaces.exceptions({ category: "workforce", limit: 500 })).items.some(x => x.key.startsWith(`sweep-failure:${failure!.runRef}`))).toBe(false);
   }, 60_000);
+
+  it("Academy tenant attribution only uses one live active organization membership", async () => {
+    const A = await org(), B = await org(), suspendedOrg = await org();
+    const live = await member(A, []), multiple = await member(A, []);
+    const ended = seq++, expired = seq++, future = seq++, suspended = seq++, legacy = seq++;
+    const now = new Date();
+    const addMembership = async (userId: number, orgRef: string, status: "active" | "suspended" | "ended", effectiveFrom: Date, effectiveTo: Date | null) => {
+      await pool.execute("INSERT INTO organizationMemberships (membershipRef, orgRef, userId, membershipType, status, effectiveFrom, effectiveTo, createdByUserId) VALUES (?,?,?,'employee',?,?,?,1)", [`MEM-${rnd()}`, orgRef, userId, status, effectiveFrom, effectiveTo]);
+    };
+    await addMembership(multiple, B, "active", new Date("2020-01-01T00:00:00Z"), null);
+    await addMembership(ended, A, "ended", new Date("2020-01-01T00:00:00Z"), new Date(now.getTime() - 60_000));
+    await addMembership(expired, A, "active", new Date("2020-01-01T00:00:00Z"), new Date(now.getTime() - 60_000));
+    await addMembership(future, A, "active", new Date(now.getTime() + 86_400_000), null);
+    await pool.execute("UPDATE organizations SET status = 'suspended' WHERE orgRef = ?", [suspendedOrg]);
+    await addMembership(suspended, suspendedOrg, "active", new Date("2020-01-01T00:00:00Z"), null);
+    const resolved = await tenantsForUsers(await db(), [live, multiple, ended, expired, future, suspended, legacy], now);
+    expect(resolved.get(live)).toBe(A);
+    expect(resolved.get(multiple)).toBe("ambiguous");
+    for (const id of [ended, expired, future, suspended]) expect(resolved.get(id)).toBe(UNASSIGNED_TENANT_ID);
+    expect(resolved.get(legacy)).toBe(SINGLE_TENANT_ID);
+  }, 30_000);
+
+  it("global sweep history is platform-only and tenant exception feeds omit tenantless failures", async () => {
+    const A = await org();
+    const safety = await member(A, ["safety"]);
+    await pool.execute("INSERT INTO users (id, openId, role) VALUES (?,?, 'user')", [safety, `sweep-reader-${safety}-${rnd()}`]);
+    const runRef = `RUN-${rnd()}`, now = new Date();
+    const globalFailure = [{ kind: "TENANT_RESOLUTION_FAILED", tenantId: null, subjectRef: "PRIVATE-HOLDER-REF", detail: "global diagnostic detail" }];
+    await pool.execute("INSERT INTO scheduledJobRuns (runRef, jobKey, slotKey, ownerId, status, startedAt, leaseUntil, completedAt, inspected, actionable, notificationsCreated, suppressed, failureCount, failuresJson, errorSummary) VALUES (?,?,?,?,'failed',?,?,?,0,0,0,0,1,?,?)", [runRef, RENEWAL_SWEEP_JOB, `test:${runRef}`, "global-owner", now, new Date(now.getTime() + 60_000), now, JSON.stringify(globalFailure), "global diagnostic detail"]);
+    await expect(as(safety).trainingWallet.sweepRuns()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const sources = await exceptionsFor(A);
+    expect(sources.trainingSweepFailures?.some(f => f.runRef === runRef)).toBe(false);
+    const tenantFeed = await as(safety).surfaces.exceptions({ category: "workforce", limit: 500 });
+    expect(tenantFeed.items.some(item => item.key.startsWith(`sweep-failure:${runRef}`))).toBe(false);
+    const admin = await platformAdmin();
+    const history = await as(admin).trainingWallet.sweepRuns();
+    expect(history.runs.some(run => run.runRef === runRef)).toBe(true);
+  }, 30_000);
 
   it("11. a company escalation ladder is validated, stored per category and used by the sweep", async () => {
     const A = await org();

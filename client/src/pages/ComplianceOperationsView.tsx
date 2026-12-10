@@ -232,7 +232,7 @@ function SourceItem({ s, onAct, busy, sources }: { s: SourceRow; onAct: (r: stri
 export type SweepRun = { runRef: string; slotKey: string; status: string; startedAt: Date | string; completedAt: Date | string | null; inspected: number; actionable: number; notificationsCreated: number; suppressed: number; failureCount: number; errorSummary: string | null };
 export type SystemException = { key: string; title: string; reason: string };
 
-export function SystemExceptionsPanel({ runs, exceptions, notice }: { runs: SweepRun[]; exceptions: SystemException[]; notice: string }) {
+export function SystemExceptionsPanel({ runs, exceptions, notice }: { runs?: SweepRun[]; exceptions: SystemException[]; notice: string }) {
   return (
     <section className={card} aria-labelledby="system-exceptions" data-testid="system-exceptions">
       <h2 id="system-exceptions" className="text-lg font-semibold">System exceptions</h2>
@@ -241,6 +241,7 @@ export function SystemExceptionsPanel({ runs, exceptions, notice }: { runs: Swee
         {exceptions.map(e => <li key={e.key} className="rounded-xl border border-border p-3"><Tag tone="sys">System failure</Tag><p className="mt-1 font-medium">{e.title}</p><p className="text-xs text-muted-foreground">{e.reason}</p></li>)}
         {!exceptions.length && <li className={muted}>No sweep failures in the last two days.</li>}
       </ul>
+      {runs !== undefined && <>
       <h3 className="mt-4 font-semibold">Recent scheduled runs</h3>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full min-w-[560px] text-left text-xs">
@@ -251,6 +252,7 @@ export function SystemExceptionsPanel({ runs, exceptions, notice }: { runs: Swee
           </tbody>
         </table>
       </div>
+      </>}
     </section>
   );
 }

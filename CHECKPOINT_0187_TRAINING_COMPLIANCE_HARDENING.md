@@ -154,7 +154,7 @@ Other scope fixes:
   - **Renewal Queue** (`renewalQueue`): employee, credential, target date, days remaining, company-review vs expiry, readiness impact, handoff status, last reminder and next escalation.
   - **Verification Queue**.
   - **Source Review**.
-  - **System Exceptions**: sweep failures from the Exception Centre, plus recent runs from `sweepRuns`.
+  - **System Exceptions**: this organization's explicitly scoped sweep failures; aggregate scheduled-run history is platform-only.
 - **My Wallet.** Each credential shows its status (VALID / EXPIRING / EXPIRED / UNVERIFIED / COMPANY_REVIEW_DUE / UNKNOWN) and, **separately**, the renewal in progress (RENEWAL_REQUESTED / BOOKED / AWAITING_DOCUMENT) with steps. Also shown:
   - "A renewal request or booking does not extend it."
   - A company review reads "Company policy review due … — not an expiry".
@@ -168,7 +168,8 @@ Other scope fixes:
 | `academy.sourceReviewQueue`, `sourceAct`, `sourceProposeVersion`, `sourceImpact` | `academy.source.review` (safety, management) |
 | `trainingWallet.verificationQueue`, `requestCorrection` | `training.wallet.verify` (safety, management, hr) |
 | `trainingWallet.submitCorrection` | `training.wallet.record_own` (owner-only enforced in the handler) |
-| `trainingWallet.renewalQueue`, `sweepRuns` | `training.compliance.read` |
+| `trainingWallet.renewalQueue` | `training.compliance.read` |
+| `trainingWallet.sweepRuns` | platform authority only; the table is global and tenantless |
 
 Changed: `verify` (date rule, correction block, handoff closure), `settingsGet/Set` (escalation), `myWallet` (status fields, correction), `operationalView` (`renewalProgress`), `renewalSweep` (engine shared with the scheduler), `sourceReview` (two-person).
 

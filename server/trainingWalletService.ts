@@ -11,7 +11,7 @@ import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { stableHash } from "./_core/trainingAcademy";
-import { academyAuditEvents, academyQualifications, organizationMemberships, credentialCompanySettings, credentialRenewalPolicies, workerQualifications, workflowNotifications } from "../drizzle/schema";
+import { academyAuditEvents, academyQualifications, organizationMemberships, organizations, credentialCompanySettings, credentialRenewalPolicies, workerQualifications, workflowNotifications } from "../drizzle/schema";
 import {
   CREDENTIAL_POLICIES, heldForWork, policyFor, policyHash, recoveryFor, suppressDelivered,
   type CompanyCredentialSettings, type PlannedReminder, type WalletHolding,
@@ -187,12 +187,25 @@ export async function academyHoldingsFor(db: Db, userIds?: readonly number[]): P
   }));
 }
 
-/** The organization a person belongs to, as the acting-scope rule would resolve it (no memberships = the single tenant). */
-export async function tenantsForUsers(db: Db, userIds: readonly number[]): Promise<Map<number, string>> {
+export const UNASSIGNED_TENANT_ID = "unassigned";
+
+/** Resolve tenantless Academy holders with the same live-membership rules as acting scope. */
+export async function tenantsForUsers(db: Db, userIds: readonly number[], at: Date = new Date()): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   if (!userIds.length) return out;
-  const m = await db.select({ userId: organizationMemberships.userId, orgRef: organizationMemberships.orgRef }).from(organizationMemberships).where(and(inArray(organizationMemberships.userId, Array.from(new Set(userIds))), eq(organizationMemberships.status, "active")));
-  for (const u of userIds) { const orgs = Array.from(new Set(m.filter(x => x.userId === u).map(x => x.orgRef))); out.set(u, orgs.length === 1 ? orgs[0]! : orgs.length === 0 ? SINGLE_TENANT_ID : "ambiguous"); }
+  const memberships = await db.select({
+    userId: organizationMemberships.userId, orgRef: organizationMemberships.orgRef,
+    status: organizationMemberships.status, effectiveFrom: organizationMemberships.effectiveFrom,
+    effectiveTo: organizationMemberships.effectiveTo, orgStatus: organizations.status,
+  }).from(organizationMemberships).leftJoin(organizations, eq(organizations.orgRef, organizationMemberships.orgRef))
+    .where(inArray(organizationMemberships.userId, Array.from(new Set(userIds))));
+  for (const u of userIds) {
+    const history = memberships.filter(m => m.userId === u);
+    const active = history.filter(m => m.status === "active" && m.orgStatus === "active"
+      && m.effectiveFrom.getTime() <= at.getTime() && (!m.effectiveTo || m.effectiveTo.getTime() > at.getTime()));
+    const orgs = Array.from(new Set(active.map(m => m.orgRef)));
+    out.set(u, orgs.length === 1 ? orgs[0]! : orgs.length > 1 ? "ambiguous" : history.length ? UNASSIGNED_TENANT_ID : SINGLE_TENANT_ID);
+  }
   return out;
 }
 

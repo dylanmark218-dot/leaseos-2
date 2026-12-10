@@ -22,7 +22,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
-import { roleProcedure, router } from "./_core/trpc";
+import { platformAuthorityProcedure, roleProcedure, router } from "./_core/trpc";
 import { getDb, listRoleGrantsInActingOrganization, listRoleNamesAnyScope, userInScope } from "./db";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { authorize } from "./_core/recordsAuthorization";
@@ -484,8 +484,8 @@ export const trainingWalletRouter = router({
     return { rows: rows.map(r => ({ ...r, employeeName: people.find(p => p.id === r.userId)?.name ?? null })), notice: COMPANY_POLICY_LABEL };
   }),
 
-  /** 0187 — the scheduled sweep's own health: recent runs and whether any failed. */
-  sweepRuns: roleProcedure("trainingWallet.sweepRuns").query(async () => {
+  /** Global scheduled-run history spans organizations; only platform operators may inspect it. */
+  sweepRuns: platformAuthorityProcedure("trainingWallet.sweepRuns", "global training sweep history").query(async () => {
     const db = await dbOrThrow();
     return { runs: await recentSweepRuns(db, 20), notice: "A failed or partial run is a SYSTEM FAILURE — it says nothing about whether any credential is valid." };
   }),
