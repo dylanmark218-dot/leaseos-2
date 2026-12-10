@@ -142,6 +142,27 @@ d("the tenant is derived, and another organization's private records do not exis
     await expect(caller(dispatcherA).work.scheduleAssess({ userIds: [driverA], postingId: Number(posting.insertId), now: T0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("company assignments require a currently effective membership in an active organization", async () => {
+    const tenant = await org();
+    const dispatcher = await person("dispatcher", tenant);
+    const expired = await person("driver", tenant);
+    const future = await person("driver", tenant);
+    await pool.execute("UPDATE organizationMemberships SET effectiveTo = ? WHERE orgRef = ? AND userId = ?", [new Date(Date.now() - 86_400_000), tenant, expired]);
+    await pool.execute("UPDATE organizationMemberships SET effectiveFrom = ? WHERE orgRef = ? AND userId = ?", [new Date(Date.now() + 86_400_000), tenant, future]);
+
+    await expect(caller(dispatcher).work.companyTaskCreate({ title: "Expired member", assigneeUserId: expired, timezone: TZ, at: T0 }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller(dispatcher).work.companyTaskCreate({ title: "Future member", assigneeUserId: future, timezone: TZ, at: T0 }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("a suspended organization cannot continue creating company work", async () => {
+    const tenant = await org();
+    const dispatcher = await person("dispatcher", tenant);
+    await pool.execute("UPDATE organizations SET status = 'suspended' WHERE orgRef = ?", [tenant]);
+    await expect(caller(dispatcher).work.companyTaskCreate({ title: "Suspended tenant", timezone: TZ, at: T0 })).rejects.toThrow();
+  });
+
   it("a dispatcher sweep is limited to its own tenant", async () => {
     const [a, b] = await Promise.all([org(), org()]);
     const dispatcherA = await person("dispatcher", a);
@@ -188,6 +209,10 @@ d("the permission gate", () => {
     await expect(caller(dispatcher).work.companyEventCreate({ title: "Private event origin", startsAt: minutes(10), timezone: TZ, sourceType: "calendarEvent", sourceRef: privateEvent.eventRef, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Private event source reminder", sourceType: "calendarEvent", sourceRef: privateEvent.eventRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Incomplete source reminder", sourceType: "workTask", at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const unregistered = { sourceType: "unregisteredPlugin", sourceRef: "FOREIGN-42" };
+    await expect(caller(dispatcher).work.companyTaskCreate({ title: "Unknown task origin", ...unregistered, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller(dispatcher).work.companyEventCreate({ title: "Unknown event origin", startsAt: minutes(10), ...unregistered, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Unknown reminder origin", ...unregistered, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
 

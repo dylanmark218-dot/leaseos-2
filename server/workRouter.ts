@@ -21,7 +21,7 @@ import { z } from "zod";
 import { and, asc, eq, inArray, desc } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { evidenceInScope, getDb, jobInScope, operatorForUserInScope, operatorInScope, ownershipScopeWhere, unitInScope } from "./db";
-import { calendarEventParticipants, calendarEvents, commercialDocuments, crews, crewMembers, evidenceRecords, jobs, organizationMemberships, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators } from "../drizzle/schema";
+import { academyQualifications, calendarEventParticipants, calendarEvents, commercialDocuments, crews, crewMembers, evidenceRecords, jobs, organizationMemberships, organizations, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators, workerQualifications } from "../drizzle/schema";
 // One rule for "is this resource booked over this window" (SPINE item 2) and one reader for a
 // person's qualifications (C1b-3): this router asks both and defines neither.
 import { bookingHoldsResource, conflictingBookingsWhere } from "./_core/bookingConflict";
@@ -186,12 +186,26 @@ async function caller(d: Db, ctx: { user: { id: number }; roles?: readonly strin
 async function assertUsersInActingScope(d: Db | Tx, acting: ActingScope, userIds: readonly number[]): Promise<void> {
   const ids = Array.from(new Set(userIds));
   if (!ids.length) return;
-  const memberships = await d.select({ userId: organizationMemberships.userId, orgRef: organizationMemberships.orgRef })
-    .from(organizationMemberships).where(and(inArray(organizationMemberships.userId, ids), eq(organizationMemberships.status, "active")));
+  const now = new Date();
+  const memberships = await d.select({
+    userId: organizationMemberships.userId,
+    orgRef: organizationMemberships.orgRef,
+    status: organizationMemberships.status,
+    effectiveFrom: organizationMemberships.effectiveFrom,
+    effectiveTo: organizationMemberships.effectiveTo,
+    orgStatus: organizations.status,
+  }).from(organizationMemberships)
+    .leftJoin(organizations, eq(organizations.orgRef, organizationMemberships.orgRef))
+    .where(inArray(organizationMemberships.userId, ids));
   for (const userId of ids) {
-    const belongs = acting.tenantId === SINGLE_TENANT_ID
-      ? !memberships.some(m => m.userId === userId)
-      : memberships.some(m => m.userId === userId && m.orgRef === acting.tenantId);
+    const userMemberships = memberships.filter(m => m.userId === userId);
+    const belongs = acting.derivedFrom === "single_tenant_fallback"
+      // Match resolveActingScope: a deployment with no membership history keeps its
+      // legacy access; an ended, suspended, future-dated, or otherwise stale member
+      // must not be revived into that fallback.
+      ? userMemberships.length === 0
+      : userMemberships.some(m => m.orgRef === acting.tenantId && m.status === "active" && m.orgStatus === "active"
+        && m.effectiveFrom.getTime() <= now.getTime() && (!m.effectiveTo || m.effectiveTo.getTime() > now.getTime()));
     if (!belongs) throw new TRPCError({ code: "NOT_FOUND", message: "No such member in this organization" });
   }
 }
@@ -244,6 +258,21 @@ async function assertSourceReferenceInActingScope(d: Db | Tx, c: Caller, kind: "
       throw new TRPCError({ code: "NOT_FOUND", message: "No such linked event" });
     }
     if (kind === "company" && event.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Company work cannot link to a private event" });
+  } else if (sourceType === "workerQualification") {
+    const holding = (await d.select({ userId: workerQualifications.userId, tenantId: workerQualifications.tenantId })
+      .from(workerQualifications).where(eq(workerQualifications.holdingRef, sourceRef)).limit(1))[0];
+    const tenantMatches = holding && (c.acting.tenantId === SINGLE_TENANT_ID
+      ? holding.tenantId === SINGLE_TENANT_ID || holding.tenantId == null
+      : holding.tenantId === c.acting.tenantId);
+    if (!holding || !tenantMatches) throw new TRPCError({ code: "NOT_FOUND", message: "No such linked qualification" });
+    await assertUsersInActingScope(d, c.acting, [holding.userId]);
+  } else if (sourceType === "academyQualification") {
+    const qualification = (await d.select({ userId: academyQualifications.userId }).from(academyQualifications)
+      .where(eq(academyQualifications.qualificationRef, sourceRef)).limit(1))[0];
+    if (!qualification) throw new TRPCError({ code: "NOT_FOUND", message: "No such linked qualification" });
+    await assertUsersInActingScope(d, c.acting, [qualification.userId]);
+  } else {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Unsupported linked source type" });
   }
 }
 
