@@ -180,8 +180,14 @@ d("the permission gate", () => {
     const privateTask = await caller(dispatcher).work.taskCreate({ title: "Private work note", timezone: TZ, at: T0 });
     await expect(caller(dispatcher).work.companyEventCreate({ title: "Company event", startsAt: minutes(10), timezone: TZ, taskRef: privateTask.taskRef, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Company reminder", subjectKind: "task", subjectRef: privateTask.taskRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyTaskCreate({ title: "Private source link", sourceType: "workTask", sourceRef: privateTask.taskRef, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Private source reminder", sourceType: "workTask", sourceRef: privateTask.taskRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     const privateEvent = await caller(dispatcher).work.eventCreate({ title: "Personal appointment", startsAt: minutes(10), timezone: TZ, at: T0 });
     await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Company reminder", subjectKind: "event", subjectRef: privateEvent.eventRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyTaskCreate({ title: "Private event source", sourceType: "calendarEvent", sourceRef: privateEvent.eventRef, timezone: TZ, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyEventCreate({ title: "Private event origin", startsAt: minutes(10), timezone: TZ, sourceType: "calendarEvent", sourceRef: privateEvent.eventRef, at: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Private event source reminder", sourceType: "calendarEvent", sourceRef: privateEvent.eventRef, at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller(dispatcher).work.companyReminderCreate({ ownerUserId: driver, title: "Incomplete source reminder", sourceType: "workTask", at: minutes(10), timezone: TZ, now: T0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
 

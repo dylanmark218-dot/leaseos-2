@@ -230,6 +230,23 @@ async function assertTaskReferencesInActingScope(d: Db | Tx, acting: ActingScope
   if (refs.documentRef && !(await documentInActingScope(d, refs.documentRef, acting))) throw new TRPCError({ code: "NOT_FOUND", message: "No such current document" });
 }
 
+/** Resolve first-class work references before copying them onto operational records. */
+async function assertSourceReferenceInActingScope(d: Db | Tx, c: Caller, kind: "personal" | "company", sourceType?: string | null, sourceRef?: string | null): Promise<void> {
+  if ((sourceType && !sourceRef) || (!sourceType && sourceRef)) throw new TRPCError({ code: "BAD_REQUEST", message: "A link names both the record type and its reference" });
+  if (!sourceType || !sourceRef) return;
+  if (sourceType === "workTask") {
+    const task = await loadTask(d, sourceRef, c.acting);
+    if (!task || !mayViewTask(task, { userId: c.userId, maySchedule: c.maySchedule })) throw new TRPCError({ code: "NOT_FOUND", message: "No such linked task" });
+    if (kind === "company" && task.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Company work cannot link to a private task" });
+  } else if (sourceType === "calendarEvent") {
+    const event = await loadEvent(d, sourceRef, c.acting);
+    if (!event || (event.ownerUserId !== c.userId && !(await isParticipant(d, event.eventRef, c.userId)) && !(event.kind === "company" && c.mayAssign))) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "No such linked event" });
+    }
+    if (kind === "company" && event.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Company work cannot link to a private event" });
+  }
+}
+
 async function taskEvidenceIsAttachedAndVisible(d: Db | Tx, taskRef: string, evidenceRef: string, acting: ActingScope, requireVerified: boolean): Promise<boolean> {
   const evidenceMatch = /^evidence:(\d+)$/.exec(evidenceRef);
   const documentMatch = /^document:([^\s:][^\s]*)$/.exec(evidenceRef);
@@ -994,7 +1011,7 @@ type EventCreateInput = {
 
 async function createEvent(tx: Tx, c: Caller, input: EventCreateInput) {
   if (input.endsAt && input.endsAt.getTime() < input.startsAt.getTime()) throw new TRPCError({ code: "BAD_REQUEST", message: "The event ends before it begins" });
-  if ((input.sourceType && !input.sourceRef) || (!input.sourceType && input.sourceRef)) throw new TRPCError({ code: "BAD_REQUEST", message: "A link names both the record type and its reference" });
+  await assertSourceReferenceInActingScope(tx, c, input.kind, input.sourceType, input.sourceRef);
   let recurrenceRuleRef: string | null = null;
   if (input.recurrence) {
     const rule = toRule(input.recurrence);
@@ -1036,7 +1053,7 @@ type TaskCreateInput = {
 
 async function createTask(tx: Tx, c: Caller, input: TaskCreateInput) {
   if (input.dueAt && input.startAt && input.dueAt.getTime() < input.startAt.getTime()) throw new TRPCError({ code: "BAD_REQUEST", message: "The task is due before it starts" });
-  if ((input.sourceType && !input.sourceRef) || (!input.sourceType && input.sourceRef)) throw new TRPCError({ code: "BAD_REQUEST", message: "A link names both the record type and its reference" });
+  await assertSourceReferenceInActingScope(tx, c, input.kind, input.sourceType, input.sourceRef);
   if (input.kind === "personal" && input.escalationPolicy) throw new TRPCError({ code: "BAD_REQUEST", message: "A personal task never escalates" });
   if (input.reminder && !input.dueAt) throw new TRPCError({ code: "BAD_REQUEST", message: "A reminder relative to the due date needs a due date" });
   let recurrenceRuleRef: string | null = null;
@@ -1116,6 +1133,7 @@ type ReminderCreateInput = {
 async function createReminder(tx: Tx, c: Caller, input: ReminderCreateInput) {
   const rule = input.recurrence ? toRule(input.recurrence) : null;
   if (rule) { const problems = validateRule(rule); if (problems.length) throw new TRPCError({ code: "BAD_REQUEST", message: problems.join("; ") }); }
+  await assertSourceReferenceInActingScope(tx, c, input.kind, input.sourceType, input.sourceRef);
   // The subject's own time, when the reminder is relative to it, read from the subject rather than the body.
   let subjectAt: Date | null = input.subjectAt ?? null;
   let deepLink = input.deepLink ?? null;
