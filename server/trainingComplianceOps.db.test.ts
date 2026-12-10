@@ -187,6 +187,16 @@ d("automatic renewal sweep", () => {
     expect(queue.some(x => x.code === "AIR_BRAKE_Q")).toBe(false);
   }, 90_000);
 
+  it("settingsSet leaves per-code settings unchanged when the optional field is omitted", async () => {
+    const A = await org();
+    const safety = await member(A, ["safety"]);
+    await as(safety).trainingWallet.settingsSet({ thresholds: [30, 14, 7], perCode: { WHMIS_EMPLOYER: { employerReviewMonths: 12 } } });
+    await as(safety).trainingWallet.settingsSet({ thresholds: [45, 21] });
+    const settings = await as(safety).trainingWallet.settingsGet();
+    expect(settings.perCode).toMatchObject({ WHMIS_EMPLOYER: { employerReviewMonths: 12 } });
+    expect(settings.thresholds).toEqual([45, 21]);
+  }, 30_000);
+
   it("10. an injected failure is a visible SYSTEM FAILURE exception and changes no credential", async () => {
     const A = await org();
     const w = await member(A, ["driver"]), s = await member(A, ["safety"]);

@@ -52,6 +52,9 @@ async function dbOrThrow() {
 type Db = Awaited<ReturnType<typeof dbOrThrow>>;
 
 async function tenantOf(db: Db, userId: number) { return (await resolveActingScope(db, userId)).tenantId; }
+function walletTenantWhere(tenantId: string) {
+  return tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, tenantId)) : eq(workerQualifications.tenantId, tenantId);
+}
 async function requirePerson(callerUserId: number, subjectId: number) {
   if (callerUserId === subjectId) return;
   const db = await dbOrThrow();
@@ -130,7 +133,11 @@ async function recordHolding(db: Db, args: { callerId: number; subjectId: number
   const now = new Date();
   // 0187: an upload for a code with exactly one handoff waiting on its certificate links to it,
   // so the credential can be traced back to the request that produced it.
-  const handoffRef = args.input.handoffRef ?? (await awaitingCertificate(db, args.tenantId, args.subjectId, args.input.code))?.handoffRef;
+  const explicitHandoff = args.input.handoffRef
+    ? (await db.select({ handoffRef: externalTrainingHandoffs.handoffRef }).from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, args.input.handoffRef), eq(externalTrainingHandoffs.tenantId, args.tenantId), eq(externalTrainingHandoffs.userId, args.subjectId))).limit(1))[0]
+    : null;
+  if (args.input.handoffRef && !explicitHandoff) throw new TRPCError({ code: "NOT_FOUND", message: "Training request not found" });
+  const handoffRef = explicitHandoff?.handoffRef ?? (await awaitingCertificate(db, args.tenantId, args.subjectId, args.input.code))?.handoffRef;
   await db.insert(workerQualifications).values({
     holdingRef, tenantId: args.tenantId, userId: args.subjectId, code: args.input.code, certificateNumber: args.input.certificateNumber ?? null,
     issuedAt: args.input.issuedAt ?? null, expiresAt: args.input.expiresAt ?? null, verificationState: "unverified",
@@ -164,7 +171,7 @@ async function walletFor(db: Db, tenantId: string, userId: number, includePrivat
     .from(academyAssignments).innerJoin(academyCourseVersions, eq(academyCourseVersions.id, academyAssignments.courseVersionId)).innerJoin(academyCourses, eq(academyCourses.id, academyCourseVersions.courseId))
     .where(eq(academyAssignments.userId, userId)).limit(200);
   const practicals = await db.select().from(academyPracticalEvaluations).where(eq(academyPracticalEvaluations.userId, userId)).limit(200);
-  const handoffs = await db.select().from(externalTrainingHandoffs).where(eq(externalTrainingHandoffs.userId, userId)).orderBy(desc(externalTrainingHandoffs.id)).limit(100);
+  const handoffs = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, userId))).orderBy(desc(externalTrainingHandoffs.id)).limit(100);
   return {
     disclaimer: "Studied, demonstrated, held, expiring and arranged are five different answers. Only a verified credential in this wallet satisfies work, and only through the canonical qualification rule.",
     studied: assignments.map(a => ({ ...a, note: a.boundary === "external_track_only" ? "Study/preparation only — not a licence, endorsement or external certificate" : null })),
@@ -240,8 +247,7 @@ export const trainingWalletRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
       const tenantId = await tenantOf(db, ctx.user.id);
-      const tenantWhere = tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, tenantId)) : eq(workerQualifications.tenantId, tenantId);
-      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), tenantWhere)).limit(1))[0];
+      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), walletTenantWhere(tenantId))).limit(1))[0];
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may verify their own credential" });
@@ -284,7 +290,8 @@ export const trainingWalletRouter = router({
     .input(z.object({ holdingRef: z.string().min(1).max(64), reason: z.string().min(3).max(1000) }).strict())
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
-      const row = (await db.select().from(workerQualifications).where(eq(workerQualifications.holdingRef, input.holdingRef)).limit(1))[0];
+      const tenantId = await tenantOf(db, ctx.user.id);
+      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), walletTenantWhere(tenantId))).limit(1))[0];
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may review their own credential" });
@@ -301,13 +308,13 @@ export const trainingWalletRouter = router({
   verificationQueue: roleProcedure("trainingWallet.verificationQueue").query(async ({ ctx }) => {
     const db = await dbOrThrow();
     const tenantId = await tenantOf(db, ctx.user.id);
-    const tenantWhere = tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, SINGLE_TENANT_ID)) : eq(workerQualifications.tenantId, tenantId);
+    const tenantWhere = walletTenantWhere(tenantId);
     const pending = await db.select().from(workerQualifications).where(and(tenantWhere, inArray(workerQualifications.verificationState, ["unverified", "extracted"]))).orderBy(workerQualifications.recordedAt).limit(300);
     const userIds = Array.from(new Set(pending.map(r => r.userId)));
     const people = userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, userIds)) : [];
     const all = await holdingRowsFor(db, tenantId, userIds);
     const handoffRefs = Array.from(new Set(pending.map(r => r.handoffRef).filter((x): x is string => !!x)));
-    const handoffs = handoffRefs.length ? await db.select().from(externalTrainingHandoffs).where(inArray(externalTrainingHandoffs.handoffRef, handoffRefs)) : [];
+    const handoffs = handoffRefs.length ? await db.select().from(externalTrainingHandoffs).where(and(inArray(externalTrainingHandoffs.handoffRef, handoffRefs), eq(externalTrainingHandoffs.tenantId, tenantId))) : [];
     const codes = Array.from(new Set(pending.map(r => r.code)));
     const bound = codes.length ? await db.select({ code: academyRequirements.qualificationCode, title: academyRequirements.title }).from(academyRequirements).where(and(inArray(academyRequirements.qualificationCode, codes), eq(academyRequirements.active, true))) : [];
     const now = new Date();
@@ -346,7 +353,8 @@ export const trainingWalletRouter = router({
     .input(z.object({ holdingRef: z.string().min(1).max(64), note: z.string().min(10).max(1000) }).strict())
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
-      const row = (await db.select().from(workerQualifications).where(eq(workerQualifications.holdingRef, input.holdingRef)).limit(1))[0];
+      const tenantId = await tenantOf(db, ctx.user.id);
+      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), walletTenantWhere(tenantId))).limit(1))[0];
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may review their own credential" });
@@ -355,7 +363,6 @@ export const trainingWalletRouter = router({
       const now = new Date();
       await db.update(workerQualifications).set({ correctionRequestedAt: now, correctionRequestedByUserId: ctx.user.id, correctionNote: input.note }).where(eq(workerQualifications.id, row.id));
       await academyAudit(db, ctx.user.id, "wallet_holding", row.holdingRef, "holding.correction_requested", { userId: row.userId, code: row.code, note: input.note });
-      const tenantId = row.tenantId ?? SINGLE_TENANT_ID;
       await deliverReminders(db, tenantId, [{
         notificationKey: `wallet-correction:${row.holdingRef}`, recipient: { kind: "user" as const, userId: row.userId }, holdingRef: row.holdingRef, code: row.code,
         threshold: 0, targetKind: "legal_expiry" as const, escalation: "employee" as const,
@@ -369,12 +376,13 @@ export const trainingWalletRouter = router({
     .input(recordInput.extend({ correctsHoldingRef: z.string().min(1).max(64) }))
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
+      const tenantId = await tenantOf(db, ctx.user.id);
       const { correctsHoldingRef, ...rest } = input;
-      const old = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, correctsHoldingRef), eq(workerQualifications.userId, ctx.user.id))).limit(1))[0];
+      const old = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, correctsHoldingRef), eq(workerQualifications.userId, ctx.user.id), walletTenantWhere(tenantId))).limit(1))[0];
       if (!old) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       if (!old.correctionRequestedAt || (old.verificationState !== "unverified" && old.verificationState !== "extracted")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No correction is outstanding on that record" });
       if (rest.code !== old.code) throw new TRPCError({ code: "BAD_REQUEST", message: `A correction is for the same credential (${old.code}); record a different credential separately` });
-      const created = await recordHolding(db, { callerId: ctx.user.id, subjectId: ctx.user.id, tenantId: old.tenantId ?? await tenantOf(db, ctx.user.id), input: { ...rest, handoffRef: rest.handoffRef ?? old.handoffRef ?? undefined }, correctsHoldingRef });
+      const created = await recordHolding(db, { callerId: ctx.user.id, subjectId: ctx.user.id, tenantId: old.tenantId ?? tenantId, input: { ...rest, handoffRef: rest.handoffRef ?? old.handoffRef ?? undefined }, correctsHoldingRef });
       await db.update(workerQualifications).set({ verificationState: "rejected", privateNotes: `${old.privateNotes ? `${old.privateNotes}\n` : ""}Replaced by corrected record ${created.holdingRef}` }).where(eq(workerQualifications.id, old.id));
       await academyAudit(db, ctx.user.id, "wallet_holding", old.holdingRef, "holding.corrected", { by: created.holdingRef });
       return { ...created, correctsHoldingRef };
@@ -398,7 +406,7 @@ export const trainingWalletRouter = router({
       const db = await dbOrThrow();
       const tenantId = await tenantOf(db, ctx.user.id);
       const holdings = (await holdingRowsFor(db, tenantId, [input.userId])).map(asHolding);
-      const open = await db.select({ code: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.userId, input.userId), inArray(externalTrainingHandoffs.qualificationCode, input.codes))).limit(100);
+      const open = await db.select({ code: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, input.userId), inArray(externalTrainingHandoffs.qualificationCode, input.codes))).limit(100);
       const results = operationalView({ holdings, codes: input.codes, at: input.at ?? new Date(), scope: { interprovincial: !!input.interprovincial } });
       // 0187: the renewal in motion is explanation only; `state` is the canonical rule's answer, unchanged.
       return { userId: input.userId, results: results.map(r => ({ ...r, renewalProgress: r.state === "held" ? null : handoffRecoveryNote(open.find(h => h.code === r.code && !TERMINAL.has(h.status))) })) };
@@ -446,9 +454,10 @@ export const trainingWalletRouter = router({
       }
       const escalationJson = input.escalation === undefined ? undefined : Object.keys(ladders).length ? JSON.stringify(ladders) : null;
       const existing = (await db.select().from(credentialCompanySettings).where(eq(credentialCompanySettings.tenantId, tenantId)).limit(1))[0];
-      if (existing) await db.update(credentialCompanySettings).set({ warningThresholdsJson: JSON.stringify(thresholds), perCodeJson: JSON.stringify(input.perCode ?? {}), updatedByUserId: ctx.user.id, ...(escalationJson !== undefined ? { escalationPolicyJson: escalationJson } : {}) }).where(eq(credentialCompanySettings.id, existing.id));
-      else await db.insert(credentialCompanySettings).values({ tenantId, warningThresholdsJson: JSON.stringify(thresholds), perCodeJson: JSON.stringify(input.perCode ?? {}), updatedByUserId: ctx.user.id, escalationPolicyJson: escalationJson ?? null });
-      await academyAudit(db, ctx.user.id, "credential_settings", tenantId, "settings.updated", { thresholds, perCode: input.perCode ?? {}, escalation: input.escalation === undefined ? "unchanged" : ladders });
+      const perCodeJson = input.perCode === undefined ? existing?.perCodeJson ?? "{}" : JSON.stringify(input.perCode);
+      if (existing) await db.update(credentialCompanySettings).set({ warningThresholdsJson: JSON.stringify(thresholds), perCodeJson, updatedByUserId: ctx.user.id, ...(escalationJson !== undefined ? { escalationPolicyJson: escalationJson } : {}) }).where(eq(credentialCompanySettings.id, existing.id));
+      else await db.insert(credentialCompanySettings).values({ tenantId, warningThresholdsJson: JSON.stringify(thresholds), perCodeJson, updatedByUserId: ctx.user.id, escalationPolicyJson: escalationJson ?? null });
+      await academyAudit(db, ctx.user.id, "credential_settings", tenantId, "settings.updated", { thresholds, perCode: input.perCode === undefined ? "unchanged" : input.perCode, escalation: input.escalation === undefined ? "unchanged" : ladders });
       return { thresholds };
     }),
 
@@ -500,7 +509,7 @@ export const trainingWalletRouter = router({
       const policy = policyFor(input.qualificationCode);
       if (!policy?.handoffCapabilities?.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `${input.qualificationCode} is not an external credential LeaseOS hands off; internal training is assigned through the Academy` });
       const tenantId = await tenantOf(db, ctx.user.id);
-      const existing = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.userId, subject), eq(externalTrainingHandoffs.qualificationCode, input.qualificationCode))).limit(50);
+      const existing = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, subject), eq(externalTrainingHandoffs.qualificationCode, input.qualificationCode))).limit(50);
       const dup = openDuplicate(existing, subject, input.qualificationCode);
       if (dup) return { handoffRef: dup.handoffRef, status: dup.status, reused: true };
       const now = new Date();
@@ -527,7 +536,8 @@ export const trainingWalletRouter = router({
 
   myHandoffs: roleProcedure("trainingWallet.myHandoffs").query(async ({ ctx }) => {
     const db = await dbOrThrow();
-    const rows = await db.select().from(externalTrainingHandoffs).where(eq(externalTrainingHandoffs.userId, ctx.user.id)).orderBy(desc(externalTrainingHandoffs.id)).limit(100);
+    const tenantId = await tenantOf(db, ctx.user.id);
+    const rows = await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, ctx.user.id))).orderBy(desc(externalTrainingHandoffs.id)).limit(100);
     return rows.map(h => ({ handoffRef: h.handoffRef, code: h.qualificationCode, status: h.status, worker: workerFacingStatus(h.status), appointmentAt: h.appointmentAt, bookingReference: h.bookingReference, providerContact: h.providerContact, providerUrl: h.providerUrl, requestedAt: h.requestedAt, dueAt: h.dueAt }));
   }),
 
@@ -536,7 +546,8 @@ export const trainingWalletRouter = router({
     .input(z.object({ handoffRef: z.string().min(1).max(96), to: z.enum(["TRAINING_COMPLETED", "CANCELLED"]) }).strict())
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
-      const h = (await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, input.handoffRef), eq(externalTrainingHandoffs.userId, ctx.user.id))).limit(1))[0];
+      const tenantId = await tenantOf(db, ctx.user.id);
+      const h = (await db.select().from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.handoffRef, input.handoffRef), eq(externalTrainingHandoffs.tenantId, tenantId), eq(externalTrainingHandoffs.userId, ctx.user.id))).limit(1))[0];
       if (!h) throw new TRPCError({ code: "NOT_FOUND", message: "Training request not found" });
       const t = handoffTransition({ from: h.status, to: input.to, actor: "employee", qualificationCode: h.qualificationCode });
       if (!t.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: t.blockers.join("; ") });
@@ -610,7 +621,7 @@ export const trainingWalletRouter = router({
       for (const k of ["providerContact", "providerUrl", "bookingReference", "appointmentAt", "appointmentEndsAt"] as const) if (input[k] !== undefined) (patch as Record<string, unknown>)[k] = input[k];
       if (to && to !== h.status) {
         const linkedRef = input.linkedHoldingRef ?? h.linkedHoldingRef;
-        const linked = linkedRef ? (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, linkedRef), eq(workerQualifications.userId, h.userId))).limit(1))[0] : null;
+        const linked = linkedRef ? (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, linkedRef), eq(workerQualifications.userId, h.userId), walletTenantWhere(tenantId))).limit(1))[0] : null;
         const heldNow = heldForWork((await holdingRowsFor(db, tenantId, [h.userId])).map(asHolding), h.qualificationCode, now).held;
         const t = handoffTransition({ from: h.status, to, actor: "admin", linkedHolding: linked ? { verificationState: linked.verificationState, code: linked.code } : null, qualificationCode: h.qualificationCode, heldNow });
         if (!t.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: t.blockers.join("; ") });

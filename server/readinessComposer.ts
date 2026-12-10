@@ -584,7 +584,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
         const walletTenantId = (job as { orgRef?: string | null }).orgRef ?? SINGLE_TENANT_ID;
         const walletRows = await holdingRowsFor(db, walletTenantId, [op.userId]);
         // 0187: open handoffs feed the explanation text only ("renewal requested — awaiting booking").
-        const openHandoffs = await db.select({ qualificationCode: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(eq(externalTrainingHandoffs.userId, op.userId)).limit(100);
+        const openHandoffs = await db.select({ qualificationCode: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, walletTenantId), eq(externalTrainingHandoffs.userId, op.userId))).limit(100);
         const canonical = canonicalVerdicts(walletRows.map(asHolding), applicable, now, openHandoffs);
         const decision = trainingDispatchDecision(applicable.map(r => ({ code: r.requirementCode, title: r.title, qualificationCode: r.qualificationCode, enforcement: r.enforcement, recoveryPath: r.recoveryPath, requiresInterprovincial: scopeOf(r.conditionsJson).interprovincial })), accepted, now, canonical);
         // P0.6: the code is the requirement's own. A code derived from the title changes the moment
