@@ -112,41 +112,9 @@
     "vite-plugin-manus-runtime": "0.0.59",
     "vitest": "^5.0.3"
   },
-  "packageManager": "pnpm@10.4.1+sha512.c753b6c3ad7afa13af388fa6d808035a008e30ea9993f58c6663e2bc5ff21679aa834db094987129aa4d488b86df57f7b634981b2f827cdcacc698cc0cfb88af",
+  "packageManager": "pnpm@10.34.5+sha512.a4ee05f2f73658255bd6a89859c065a45c28a57daefae2c893a168ee2b73168c37b91e83e57ea67654ad03f03031746430e8bce38e362e042605fb8abc80192e",
   "engines": {
     "node": ">=22 <23",
-    "pnpm": "10.4.1"
-  },
-  "pnpm": {
-    "patchedDependencies": {
-      "wouter@3.7.1": "patches/wouter@3.7.1.patch"
-    },
-    "overrides": {
-      "tailwindcss>nanoid": "3.3.19",
-      "nanoid@<3.3.18": "3.3.19",
-      "tar@<7.5.21": "^7.5.22",
-      "rollup@<4.59.0": "^4.63.4",
-      "path-to-regexp@<0.1.13": "0.1.13",
-      "picomatch@>=4.0.0 <4.0.4": "^4.0.7",
-      "lodash@<4.18.0": "^4.18.1",
-      "lodash-es@<4.18.0": "^4.18.1",
-      "form-data@>=4.0.0 <4.0.6": "^4.0.6",
-      "postcss@<8.5.18": "^8.5.28",
-      "browserslist@<4.28.7": "^4.29.0",
-      "body-parser@<1.20.9": "^1.20.9",
-      "follow-redirects@>=1.16.0 <1.16.2": "^1.16.2",
-      "undici@>=8.0.0 <8.12.2": "^8.12.2",
-      "mermaid@<11.16.1": "^11.17.2",
-      "dompurify@<3.4.13": "^3.4.16",
-      "uuid@>=11.0.0 <11.1.1": "^11.1.1",
-      "mdast-util-to-hast@<13.2.1": "^13.2.1",
-      "@babel/core@<7.29.6": "^7.29.7",
-      "proxy-addr@<2.0.8": "^2.0.8",
-      "source-map-js@<1.2.2": "^1.2.2",
-      "vitest>tinypool": "2.1.2",
-      "qs@<6.16.1": "^6.16.1",
-      "postcss-selector-parser@<6.1.5": "^6.1.5",
-      "esbuild@<=0.24.2": "^0.25.0"
-    }
+    "pnpm": "10.34.5"
   }
 }
