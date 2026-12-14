@@ -152,6 +152,7 @@ import { integrationHubRouter } from "./integrationHubRouter";
 import { telematicsRouter } from "./telematicsRouter";
 import { workforceRouter } from "./workforceRouter";
 import { trainingAcademyRouter } from "./trainingAcademyRouter";
+import { trainingWalletRouter } from "./trainingWalletRouter";
 import { driverPortfolioRouter } from "./driverPortfolioRouter";
 import { decideComplianceCredential, recordCredentialEntry } from "./credentialVerificationService";
 import { dbOrThrow } from "./driverPortfolioService";
@@ -463,6 +464,7 @@ export const appRouter = router({
   telematics: telematicsRouter,
   workforce: workforceRouter,
   academy: trainingAcademyRouter,
+  trainingWallet: trainingWalletRouter,
   driverPortfolio: driverPortfolioRouter,
   audit: auditRouter,
   spatial: spatialRouter,
