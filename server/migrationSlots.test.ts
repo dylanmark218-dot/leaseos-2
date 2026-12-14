@@ -156,7 +156,14 @@ describe("the real tree", () => {
     // nothing at or above 0252. The register records the scans.
     expect(files.filter(f => f.endsWith("_assistant_proposal_tenancy.sql"))).toEqual(["0252_assistant_proposal_tenancy.sql"]);
     expect(files.filter(f => f.endsWith("_organization_knowledge_entries.sql"))).toEqual(["0253_organization_knowledge_entries.sql"]);
-    expect(headSlot(files)).toBe("0253");
+    // The work calendar, the task board and the reminder engine took 0257. Drafted as 0170, moved to 0247 on merging
+    // main 8964e96 (main had taken 0170; open branches held 0246); main then took 0247 itself (billing, above). On
+    // merging main again its head was 0253 and open branches held 0254 (records file manager); the pre-push re-scans
+    // then found 0255 (analytics report runs) and 0256 (marketplace conversations) claimed while the merge was being
+    // gated, so it moved to 0257, the first slot free on main and on every remote ref. The register records the scans.
+    expect(files.filter(f => f.endsWith("_work_calendar_tasks_reminders.sql"))).toEqual(["0257_work_calendar_tasks_reminders.sql"]);
+    expect(files.filter(f => /^025[456]_/.test(f))).toEqual([]);
+    expect(headSlot(files)).toBe("0257");
   });
 
   it("keeps the reserved slots empty", () => {

@@ -805,10 +805,32 @@ renumbers and re-gates before pushing.
 
 **Next free number for new work: `0254`.** Re-check with the scan immediately before pushing.
 
+## Claim: 0257 (Work Calendar, Task & Reminder Engine, 2026-10-08, `main` = `8a500c1`, `claude/work-calendar-task-engine-0mtjyk`)
+
+Drafted as `0170` when that was the first number free everywhere; moved to `0247` on merging `main` `8964e96`
+(head `0245`, with `0246` held by two open branches). Never applied to a shared environment. By the merge with
+`main` `8a500c1`, `main` held `0247` itself (billing, v23.32) and its head was `0253`. Scan over `origin/main`
+and all 169 remote refs before the merge commit, and over 167 and then 168 refs again before pushing (each pre-push
+re-scan found a slot newly claimed while the merge was being gated):
+
+| Number | Migration file | Holder | Status | Resolution |
+|---|---|---|---|---|
+| 0247, 0250–0253 | (on `main`) | `main` | merged | main keeps them |
+| 0254 | `0254_records_file_manager_indexes.sql` | `claude/leaseos-records-file-manager-bqgyjk` | open | keeps it |
+| 0255 | `0255_analytics_report_runs.sql` | `claude/leaseos-analytics-reporting-ko9ylj` | open | keeps it (claimed while this merge was being gated; the pre-push re-scan caught it) |
+| 0256 | `0256_marketplace_conversations.sql` | `claude/leaseos-marketplace-bidding-h3stdw` | open | keeps it (claimed while this merge was being gated; the second pre-push re-scan caught it) |
+| **0257** | **`0257_work_calendar_tasks_reminders.sql`** | **`claude/work-calendar-task-engine-0mtjyk`** | **claiming** | **keeps 0257** (moved from 0247, briefly 0255 and 0256 before pushing; contents unchanged apart from the header) |
+
+No ref held anything at or above `0257` at that 2026-10-08 re-scan. The file creates only this subsystem's ten tables.
+
+**Re-scan on merging `main` `9d81c0fc` (2026-12-14).** `0257` still does not collide with `main` (`main`'s migration head is `0253_organization_knowledge_entries.sql`), so this branch keeps `0257` and does not renumber it. The same scan of `origin/main` and every remote branch found `0258_sign_attest_layouts.sql` and `0259_sign_attest_layout_guards.sql` on `claude/leaseos-sign-attest-design-5993ar`. `0254`–`0256` are unchanged from the table above.
+
+**Next free number for new work: `0260`.** Re-check with the scan immediately before pushing.
+
 ## State at the Safety & Compliance closeout (2026-10-08, `main` = `8a500c1`, after PRs #176 and #177)
 
 `main` migration head: **`0253_organization_knowledge_entries.sql`** (229 migrations). Neither closeout PR added a
 migration. At the post-merge scan of `main` and all 165 remote branches, `claude/leaseos-records-file-manager-bqgyjk`
 holds `0254` and no branch holds a higher slot.
 
-**Next free number for new work: `0255`** (re-check with the scan immediately before pushing).
+**Next free number for new work at that historical snapshot: `0255`** (re-check with the scan immediately before pushing).

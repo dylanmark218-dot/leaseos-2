@@ -6,6 +6,7 @@ import { grantUserRole } from "./db";
 import { authorize, type DomainRole } from "./_core/recordsAuthorization";
 
 const NOW = new Date("2026-09-10T12:00:00Z");
+const VALID_UNTIL = new Date(Date.now() + 90 * 86_400_000);
 const auth = (over = {}) => ({ extraWorkLimitCents: 500_000, mayAcceptQuotes: true, mayAnswerRfis: true, status: "active" as const, validTo: null, ...over });
 
 describe("a quote is accepted by hash, under authority, while it stands", () => {
@@ -67,7 +68,7 @@ d("a job, sold and changed", () => {
 
     // The card prices what it knows; an unknown code needs an explicit rate, and the quote says which lines came from where.
     await expect(callerFor(office).project.quoteCreate({ accountRef: acctRef, jobId, title: "Hydrovac, 3 days", lines: [{ serviceCode: "HOSE-EXTRA", description: "Extra hose", quantity: 1, unit: "each" }] })).rejects.toThrow(/give an explicit rate or add the line to the card/);
-    const q = await callerFor(office).project.quoteCreate({ accountRef: acctRef, jobId, title: "Hydrovac, 3 days", validUntil: new Date("2026-12-31T00:00:00Z"), lines: [{ serviceCode: "VAC-HR", description: "Vac truck", quantity: 30, unit: "hour", costCode: "10-VAC" }, { serviceCode: "DISP-M3", description: "Disposal", quantity: 60, unit: "m3", costCode: "20-DISP" }, { serviceCode: "HOSE-EXTRA", description: "Extra hose", quantity: 1, unit: "each", explicitRateCents: 25_000, costCode: "30-EXTRA" }] });
+    const q = await callerFor(office).project.quoteCreate({ accountRef: acctRef, jobId, title: "Hydrovac, 3 days", validUntil: VALID_UNTIL, lines: [{ serviceCode: "VAC-HR", description: "Vac truck", quantity: 30, unit: "hour", costCode: "10-VAC" }, { serviceCode: "DISP-M3", description: "Disposal", quantity: 60, unit: "m3", costCode: "20-DISP" }, { serviceCode: "HOSE-EXTRA", description: "Extra hose", quantity: 1, unit: "each", explicitRateCents: 25_000, costCode: "30-EXTRA" }] });
     expect(q).toMatchObject({ subtotalCents: 30 * 18_500 + 60 * 2_250 + 25_000, lines: 3, pricedFromCard: 2 });
     // Issued: frozen with a hash. Only management/controller issue.
     await expect(callerFor(office).project.quoteIssue({ quoteRef: q.quoteRef })).rejects.toBeTruthy();
