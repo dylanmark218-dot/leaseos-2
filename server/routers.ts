@@ -36,6 +36,8 @@ import { TRPCError } from "@trpc/server";
 import { requireCallerUnits, requireUnitInScope } from "./unitScope";
 import { z } from "zod";
 import { storageKeyInput } from "./_core/storageKey";
+import { reportDefect, roleActingFor } from "./defectLifecycleService";
+import { orgRefOf } from "./fleetPortfolioService";
 /**
  * v22.5.1 — the operational truth boundary. Authorization answers "may this
  * person perform this kind of action"; these refusals answer "what may the
@@ -187,7 +189,6 @@ import {
   createUnit,
   createLoadProfile,
   createFacility,
-  createMaintenanceDefect,
   createDelivery,
   createSignatureAudit,
   listComplianceDocuments,
@@ -1915,15 +1916,29 @@ export const appRouter = router({
               message: "The generic storage proxy is retired; store the storage key instead",
             }).optional(),
               reportedAt: z.coerce.date(),
-              reportedBy: z.number().int().optional(),
+              // CP2a — the reporter is the caller. A defect that may hold a unit names who raised it.
+              reportedBy: REFUSED,
               workOrderNumber: z.string().max(80).optional(),
               completedAt: z.coerce.date().optional(),
             })
           )
           .mutation(async ({ ctx, input }) => {
         // P4.1: scope guard
-        if (input?.unitId != null && !(await unitInScope(input.unitId, await scopeFor(ctx.user.id)))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
-        return createMaintenanceDefect({ ...input, status: "open" });
+        const scope = await scopeFor(ctx.user.id);
+        if (!(await unitInScope(input.unitId, scope))) throw new TRPCError({ code: "NOT_FOUND", message: `Unit ${input.unitId} not found` });
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
+        // CP2a — through the defect lifecycle: the severity is the reporter's proposal, and a critical
+        // one holds the unit until a second person returns it to service.
+        const role = roleActingFor(ctx.roles, "maintenance.create");
+        const { defectId } = await reportDefect(db, {
+          unitId: input.unitId, orgRef: orgRefOf(scope.tenantId), title: input.title,
+          driverStatement: null, detail: input.detail ?? null, severityProposed: input.severity,
+          source: role === "driver" ? "driver_report" : role === "mechanic" || role === "shop_lead" ? "mechanic_inspection" : "office",
+          actor: { userId: ctx.user.id, role }, at: input.reportedAt,
+          columns: { storageKey: input.storageKey ?? null, storageUrl: input.storageUrl ?? null, workOrderNumber: input.workOrderNumber ?? null, completedAt: input.completedAt ?? null },
+        });
+        return defectId;
       }),   // resolution is a later act
       }),
       deliveries: router({

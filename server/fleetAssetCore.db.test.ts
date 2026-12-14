@@ -171,6 +171,7 @@ d("components", () => {
     let f = await codes(s, truck.unitId);
     expect(f.by(/^component_critical_defect:/)).toEqual([expect.objectContaining({ code: `component_critical_defect:${vac.unitId}`, severity: "blocking", overridable: false, overrideClass: "NEVER_OVERRIDABLE" })]);
     const g = await caller(dispatcher).fleet.get({ unitId: truck.unitId });
+    expect((await caller(dispatcher).fleet.get({ unitId: vac.unitId })).state.status).toBe("out_of_service");
     expect(g.state.status).toBe("maintenance_hold");
     expect(g.components).toEqual([expect.objectContaining({ componentRef: att.componentRef, direction: "attached", otherUnitId: vac.unitId, criticalDefectOpen: true, removedAt: null })]);
     expect((await caller(dispatcher).fleet.get({ unitId: vac.unitId })).components).toEqual([expect.objectContaining({ componentRef: att.componentRef, direction: "attached_to", otherUnitId: truck.unitId })]);

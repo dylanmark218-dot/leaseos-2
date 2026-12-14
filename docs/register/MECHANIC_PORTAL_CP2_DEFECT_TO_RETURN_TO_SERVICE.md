@@ -152,7 +152,8 @@ on `main`; nothing in CP2 touched it.
   and `fieldRoute.maintenance.create` still create defects as before; their critical defects block through
   `critical_defect` and can be resolved under the 0169 model without an independent return to service.
   Routing them through `reportDefect` would change `productionPath` and the enforcement suites' expected
-  ends; it is the natural next step and should be its own decision.
+  ends; it is the natural next step and should be its own decision. *Closed by CP2a (2026-10-08), with
+  `telematics.faultAcknowledge`: `docs/register/MECHANIC_PORTAL_CP2A_DEFECT_PATHS.md`.*
 - The **pre-trip typed form** (`inspectionCommit`, `inspectionItems`: one failed line → one defect), the
   assistant's `severityProposed` (S-5), `telematics.faultAcknowledge` / `enforcementCommit` writing
   `source` and events, wiring `domainEmitters` (unwired 57 → 56) and notifications — design §9 CP2 items

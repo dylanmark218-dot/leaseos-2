@@ -4,6 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CRITICAL_POLICY, escalationOutcome, mayOptOut, type NotificationState } from "./_core/escalation";
 import { confirmEnforcementEvent, type ConfirmInput } from "./_core/enforcementCommit";
+import { enforcementDefects } from "./defectLifecycleService";
 import { getDb } from "./db";
 import type { ViolationFacts } from "./_core/enforcement";
 
@@ -108,7 +109,7 @@ const input = (over: Partial<ConfirmInput> = {}): ConfirmInput => ({
   inspectionReportNumber: `INSP-${Math.random().toString(36).slice(2, 8)}`, inspectionLevel: "I",
   inspectionResult: "out_of_service", operatorId: 221, unitId: 127, trailerId: 52,
   subjectRefFor: s => (s === "vehicle" ? "UNIT-127" : s === "driver" ? "D-221" : null),
-  violations: [], confirmedByUserId: 9, ...over,
+  violations: [], confirmedByUserId: 9, defects: enforcementDefects({ userId: 9, role: "safety" }, null), ...over,
 });
 
 d("the alert is enqueued in the same transaction as the order", () => {

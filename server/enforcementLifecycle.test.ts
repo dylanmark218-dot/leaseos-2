@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb } from "./db";
 import { confirmEnforcementEvent, releaseOutOfServiceOrder, type ConfirmInput } from "./_core/enforcementCommit";
+import { enforcementDefects } from "./defectLifecycleService";
 import { enforcementEvents, oosReleaseFindings, oosReleasePolicies, outOfServiceOrders } from "../drizzle/schema";
 import { escalationOutcome, DEFAULT_CRITICAL_POLICY, type NotificationState } from "./_core/escalation";
 import { localRestriction, onAuthoritativeOrderState, onSynchronized, reconcileCaptureAuthorization, type LocalSafetyLatch } from "../client/src/runtime/safetyLatch";
@@ -99,7 +100,7 @@ d("enforcement lifecycle integration — core against the database, edges in mem
       inspectionReportNumber: `INSP-${Math.random().toString(36).slice(2, 8)}`, inspectionLevel: "I",
       inspectionResult: "out_of_service", operatorId: 221, unitId: 127, trailerId: 52,
       subjectRefFor: s => (s === "vehicle" ? "UNIT-127" : null),
-      violations: [violation], confirmedByUserId: 9, tenantId: "T-LIFECYCLE",
+      violations: [violation], confirmedByUserId: 9, defects: enforcementDefects({ userId: 9, role: "safety" }, null), tenantId: "T-LIFECYCLE",
       enqueue: async (_tx, e) => { enqueued.push(e.severity); },
     };
     const committed = await db.transaction((tx: never) => confirmEnforcementEvent(tx, input));

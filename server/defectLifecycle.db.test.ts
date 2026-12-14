@@ -193,17 +193,23 @@ d("a roadside breakdown is closed by the return to service of its repair (S-4)",
   it("the roadside event that grounded the unit closes with the independent verification, not before", async () => {
     const u = await unit(A);
     const rs = await caller(driver).roadside.open({ eventType: "brake_issue", unitId: u, occurredAt: new Date(Date.now() - 3_600_000), vehicleMovable: "no" });
-    expect((await readiness(u, s)).codes).toEqual(expect.arrayContaining(["roadside_event_open"]));
+    // CP2a — raised through the lifecycle: the roadside rule's critical holds the unit for safety.
+    expect((await readiness(u, s)).codes).toEqual(expect.arrayContaining(["roadside_event_open", "unit_hold_safety"]));
     const wo = await caller(dispatcher).maintenance.defectSendToShop({ defectId: rs.defectId });
     await caller(mechanic).shop.workOrderAdvance({ workOrderId: wo.workOrderId, to: "in_progress" });
     await caller(mechanic).maintenance.taskSetStatus({ taskRef: wo.taskRef, status: "done", correctiveAction: "Brake valve replaced on the roadside tow-in" });
     const rel = await caller(mechanic).shop.workOrderRelease(goodRelease(wo.workOrderId, rs.defectId));
     // Released, not yet verified: the breakdown still stands.
     expect((await readiness(u, s)).codes).toEqual(expect.arrayContaining(["roadside_event_open"]));
-    const back = await caller(mechanic2).maintenance.returnToService({ workOrderId: wo.workOrderId, releaseId: rel.releaseId!, outcome: "pass", summary: "Brake application verified on the yard" });
+    // A safety hold is returned by safety or management — another mechanic is refused, and nothing changes.
+    await expect(caller(mechanic2).maintenance.returnToService({ workOrderId: wo.workOrderId, releaseId: rel.releaseId!, outcome: "pass", summary: "Brake application verified on the yard" }))
+      .rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/safety hold/) });
+    expect((await readiness(u, s)).codes).toEqual(expect.arrayContaining(["roadside_event_open", "unit_hold_safety"]));
+    const back = await caller(safety).maintenance.returnToService({ workOrderId: wo.workOrderId, releaseId: rel.releaseId!, outcome: "pass", summary: "Brake application verified on the yard" });
     expect(back.closedRoadside).toEqual([rs.eventRef]);
     expect((await pool.execute<mysql.RowDataPacket[]>("SELECT status, closedAt FROM roadsideServiceEvents WHERE eventRef = ?", [rs.eventRef]))[0][0]).toMatchObject({ status: "closed", closedAt: expect.any(Date) });
     expect((await readiness(u, s)).codes).not.toEqual(expect.arrayContaining(["roadside_event_open"]));
+    expect((await readiness(u, s)).codes).not.toEqual(expect.arrayContaining(["unit_hold_safety"]));
   });
 });
 

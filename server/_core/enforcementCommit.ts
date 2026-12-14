@@ -23,9 +23,10 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { Tx } from "./dbTypes";
 import { createHash } from "node:crypto";
+
 import {
   enforcementCitations, enforcementDocumentExtractions, enforcementEvents,
-  enforcementViolations, maintenanceDefects, oosReleaseFindings, oosReleasePolicies,
+  enforcementViolations, oosReleaseFindings, oosReleasePolicies,
   outOfServiceOrders, workOrders,
 } from "../../drizzle/schema";
 import { consequencesOf, releaseReadiness, type OosOrder, type RepairRecord, type ViolationFacts } from "./enforcement";
@@ -57,6 +58,12 @@ function insertedId(result: any): number | null {
 export const idempotencyKey = (parts: readonly (string | number | boolean | null)[]): string =>
   createHash("sha256").update(parts.map(p => String(p)).join("\u0000")).digest("hex").slice(0, 40);
 
+/** The defect lifecycle as the commit needs it; both run on the commit's own transaction. */
+export type EnforcementDefects = {
+  raise(tx: Tx, d: { unitId: number; title: string; severity: "advisory" | "inspection_required" | "critical"; at: Date }): Promise<number>;
+  sentToShop(tx: Tx, e: { defectId: number; unitId: number; workOrderId: number; workOrderNumber: string; reason: string; at: Date }): Promise<void>;
+};
+
 export type ConfirmInput = {
   extractionRef: string | null;
   eventType: string;
@@ -74,6 +81,14 @@ export type ConfirmInput = {
   subjectRefFor: (scope: ViolationFacts["oosScope"]) => string | null;
   violations: readonly (ViolationFacts & { description?: string | null; citationNumber?: string | null; fineAmountCents?: number | null; releaseCondition?: string | null; requiredFindingType?: FindingType | null })[];
   confirmedByUserId: number;
+  /**
+   * CP2a — how a violation's defect is raised: the defect lifecycle (`enforcementDefects` in
+   * `server/defectLifecycleService.ts`), so a prohibition's critical defect holds the unit until a
+   * second person returns it to service. Supplied by the caller, as `enqueue` is, because the
+   * lifecycle reaches the readiness composer and this module is in the worker's graph. Required:
+   * there is no second way to write a defect here.
+   */
+  defects: EnforcementDefects;
   /** Snapshotted here so a later asset transfer cannot move which policy governs the release. */
   tenantId?: string | null;
   branchId?: string | null;
@@ -208,21 +223,17 @@ export async function confirmEnforcementEvent(
      * with nothing in the shop queue explaining why.
      */
     if (c.createsDefect && input.unitId) {
-      const defectRes = await tx.insert(maintenanceDefects).values({
-        unitId: input.unitId,
-        title: `${v.ownCode} — ${v.description ?? v.system}`.slice(0, 220),
-        // The shop's own vocabulary, not the enforcement document's. A
-        // prohibition is critical; a required repair needs inspecting; a noted
-        // fault is advisory. `tx` is loosely typed inside the transaction, so
-        // invalid enum values here fail at the database rather than at compile
-        // time — worth being deliberate about.
-        severity: v.outOfService ? "critical" : v.repairRequired ? "inspection_required" : "advisory",
-        status: "open",
-        reportedBy: input.confirmedByUserId,
-        reportedAt: input.occurredAt,
+      // CP2a — raised through the defect lifecycle: a prohibition is critical and holds the unit (a
+      // safety hold, out of service) until a second person returns it to service — which lifting the
+      // government's order (`enforcement.orderRelease`) does not do, and the hold's lifting does not
+      // lift the order. The severity is decided here, by the inspection the confirming person read.
+      // The shop's own vocabulary, not the enforcement document's: a prohibition is critical, a
+      // required repair needs inspecting, a noted fault is advisory.
+      const severity = v.outOfService ? "critical" : v.repairRequired ? "inspection_required" : "advisory";
+      const defectId = await input.defects.raise(tx, {
+        unitId: input.unitId, title: `${v.ownCode} — ${v.description ?? v.system}`.slice(0, 220), severity, at: input.occurredAt,
       });
-      const defectId = insertedId(defectRes);
-      if (defectId) await tx.update(enforcementViolations).set({ defectId }).where(eq(enforcementViolations.violationRef, violationRef));
+      await tx.update(enforcementViolations).set({ defectId }).where(eq(enforcementViolations.violationRef, violationRef));
 
       if (c.createsWorkOrder) {
         const workOrderNumber = `WO-${idempotencyKey([violationRef, "wo"]).slice(0, 12).toUpperCase()}`;
@@ -234,6 +245,7 @@ export async function confirmEnforcementEvent(
         });
         const workOrderId = insertedId(woRes);
         if (workOrderId) await tx.update(enforcementViolations).set({ workOrderId }).where(eq(enforcementViolations.violationRef, violationRef));
+        if (workOrderId) await input.defects.sentToShop(tx, { defectId, unitId: input.unitId, workOrderId, workOrderNumber, reason: `raised with the enforcement event ${eventRef}`, at: input.occurredAt });
       }
     }
 

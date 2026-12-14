@@ -19,7 +19,6 @@ import {
   InsertUnit,
   InsertLoadProfile,
   InsertFacility,
-  InsertMaintenanceDefect,
   InsertDelivery,
   InsertSignatureAudit,
   InsertComplianceDocument,
@@ -1249,13 +1248,6 @@ export async function listMaintenanceDefects(scope: TenantScope) {
     .where(unitKeyedScope(maintenanceDefects.unitId, scope))
     .orderBy(desc(maintenanceDefects.reportedAt))
     .limit(100);
-}
-
-export async function createMaintenanceDefect(input: InsertMaintenanceDefect) {
-  const db = await getDb();
-  if (!db) return undefined;
-  const result = await db.insert(maintenanceDefects).values(input);
-  return result[0]?.insertId;
 }
 
 export async function listDeliveries(scope: TenantScope) {
