@@ -61,6 +61,15 @@ describe("the route jurisdiction set", () => {
     expect(r.jurisdictions).toEqual(["AB", "BC"]);
     expect(r.confidence).toBe("ambiguous");
   });
+  it("a crossing segment reports every candidate beyond its legacy first and last endpoints", () => {
+    const r = aggregateRouteJurisdictions([seg("s1", null, {
+      confidence: "ambiguous",
+      crossing: { fromProvince: "AB", toProvince: "BC" },
+      jurisdictionCandidates: ["AB", "BC", "MB"],
+    })]);
+    expect(r.jurisdictions).toEqual(["AB", "BC", "MB"]);
+    expect(r.confidence).toBe("ambiguous");
+  });
   it("an unverified source hint never yields confirmed", () => {
     const r = aggregateRouteJurisdictions([seg("s1", "AB", { confidence: "confirmed", sourceVerified: false })]);
     expect(r.confidence).toBe("probable");
