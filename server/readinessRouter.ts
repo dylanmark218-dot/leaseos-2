@@ -25,7 +25,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, eq, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { getDb, operatorForUserInScope } from "./db";
+import { getDb, operatorForUserInScope, userInScope } from "./db";
 import { driverLicenceStanding } from "./licenceReads";
 import { crewMembers, crews, leaveRequests, operators, shiftPosts } from "../drizzle/schema";
 import { resolveActingScope } from "./_core/actingScope";
@@ -106,6 +106,12 @@ async function checksFor(d: DbOrTx, args: { tenantId: string; userId: number; st
   return checks;
 }
 
+/** The subject must be the caller, or a person in the caller's organization. Otherwise the person does not exist here. */
+async function requireSamePerson(callerUserId: number, subjectUserId: number, tenantId: string) {
+  if (subjectUserId === callerUserId) return;
+  if (!(await userInScope(subjectUserId, { tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: `User ${subjectUserId} not found` });
+}
+
 export const readinessRouter = router({
   /**
    * Readiness for a posted shift.
@@ -120,11 +126,10 @@ export const readinessRouter = router({
       const d = await db();
       const acting = await resolveActingScope(d, ctx.user.id);
       const userId = input.userId ?? ctx.user.id;
-      if (userId !== ctx.user.id) {
-        // Reading somebody else's readiness is a scheduling act.
-        const scope = await resolveActingScope(d, ctx.user.id);
-        if (!scope.tenantId) throw new TRPCError({ code: "FORBIDDEN", message: "No organization" });
-      }
+      // Reading somebody else's readiness is a scheduling act, and only for a person in the caller's
+      // organization. 0187: this used to check only that the caller had a tenant, so any guessed user
+      // id in any company was read — licence, qualifications, leave and crew. Not found, never forbidden.
+      await requireSamePerson(ctx.user.id, userId, acting.tenantId);
       const post = (await d.select().from(shiftPosts).where(eq(shiftPosts.postRef, input.postRef)).limit(1))[0];
       if (!post || post.tenantId !== acting.tenantId) throw new TRPCError({ code: "NOT_FOUND", message: "No such shift post" });
 
@@ -161,7 +166,9 @@ export const readinessRouter = router({
       const d = await db();
       const acting = await resolveActingScope(d, ctx.user.id);
       const userId = input.userId ?? ctx.user.id;
-      const checks = await checksFor(d, { tenantId: acting.tenantId, userId, startsAt: input.startsAt, requiredQualifications: input.requiredQualifications });
+      // 0187: forTime had no scope check at all. The person is checked before anything about them is read.
+      await requireSamePerson(ctx.user.id, userId, acting.tenantId);
+      const checks = await checksFor(d, { userId, tenantId: acting.tenantId, startsAt: input.startsAt, requiredQualifications: input.requiredQualifications });
       const readiness = readyForShift({ shiftStartsAt: input.startsAt, checks });
       const routed = routeByOwner(readiness, ownerOf);
       return {

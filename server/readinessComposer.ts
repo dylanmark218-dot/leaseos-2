@@ -23,7 +23,7 @@ import { entitlementToEvaluation, snapshotOf, type PolicySnapshot } from "./_cor
 import { resolveCapabilities } from "./_core/automationPolicyStore";
 import { destinationAcceptanceForJob } from "./_core/destinationAcceptance";
 import { and, desc, eq, inArray, isNull, or as sqlOr } from "drizzle-orm";
-import { hosAttestations } from "../drizzle/schema";
+import { externalTrainingHandoffs, hosAttestations } from "../drizzle/schema";
 import { faultDispatchEffect } from "./_core/telematics";
 import { getDb } from "./db";
 import type { DbOrTx } from "./_core/dbTypes";
@@ -50,6 +50,7 @@ import { calibrationEffectOnUse, calibrationStatus, type CalibrationEvent } from
 import { MEDICAL_FITNESS_DOC_TYPES, medicalFitnessForDispatch } from "./_core/compliancePassport";
 import { complianceRequirementValidity, driverLicenceVerdict } from "./_core/complianceDocumentValidity";
 import { trainingDispatchDecision } from "./_core/trainingAcademy";
+import { asHolding, canonicalVerdicts, holdingRowsFor, scopeOf } from "./trainingWalletService";
 import { bindingApplies, evaluateDriverReadiness, requirementFromBinding, type BindingFacts, type DriverReadiness, type DriverRequirement } from "./_core/driverPortfolio";
 import { equipmentAuthorizationsInOrg } from "./driverPortfolioService";
 import { listRoleNamesAnyScope } from "./db";
@@ -578,7 +579,14 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
             accepted.push({ code: sup.qualificationCode, status: "current" as const, expiresAt: sup.endsAt });
           }
         }
-        const decision = trainingDispatchDecision(applicable.map(r => ({ code: r.requirementCode, title: r.title, qualificationCode: r.qualificationCode, enforcement: r.enforcement, recoveryPath: r.recoveryPath })), accepted, now);
+        // 0172 — verified wallet credentials through the canonical rule. Handoffs, bookings and practice
+        // results are never read here; only a verified holding can change this answer.
+        const walletTenantId = (job as { orgRef?: string | null }).orgRef ?? SINGLE_TENANT_ID;
+        const walletRows = await holdingRowsFor(db, walletTenantId, [op.userId]);
+        // 0187: open handoffs feed the explanation text only ("renewal requested — awaiting booking").
+        const openHandoffs = await db.select({ qualificationCode: externalTrainingHandoffs.qualificationCode, status: externalTrainingHandoffs.status, appointmentAt: externalTrainingHandoffs.appointmentAt }).from(externalTrainingHandoffs).where(and(eq(externalTrainingHandoffs.tenantId, walletTenantId), eq(externalTrainingHandoffs.userId, op.userId))).limit(100);
+        const canonical = canonicalVerdicts(walletRows.map(asHolding), applicable, now, openHandoffs);
+        const decision = trainingDispatchDecision(applicable.map(r => ({ code: r.requirementCode, title: r.title, qualificationCode: r.qualificationCode, enforcement: r.enforcement, recoveryPath: r.recoveryPath, requiresInterprovincial: scopeOf(r.conditionsJson).interprovincial })), accepted, now, canonical);
         // P0.6: the code is the requirement's own. A code derived from the title changes the moment
         // somebody edits the wording, and every override keyed to the old one stops matching.
         for (const b of decision.blocking) extra.push({ code: `academy_${b.code}`.slice(0, 80), label: b.detail, severity: "blocking", subject: "operator", overridable: false });
@@ -589,6 +597,7 @@ export async function composeReadiness(subject: ReadinessSubject, now = new Date
           ...reqs.map(r => `${r.id}:${r.requirementCode}:${r.qualificationCode}:${r.enforcement}:${r.active}:${r.updatedAt.toISOString()}`),
           ...quals.map(q => `${q.id}:${q.qualificationCode}:${q.status}:${q.expiresAt?.toISOString() ?? "∅"}:${q.updatedAt.toISOString()}`),
           ...supers.map(x => `${x.id}:${x.qualificationCode}:${x.status}:${x.physicalPresenceAttested}:${x.startsAt.toISOString()}:${x.endsAt.toISOString()}`),
+          ...walletRows.map(w => `${w.holdingRef}:${w.code}:${w.verificationState}:${w.expiresAt?.toISOString() ?? "∅"}:${w.supersededByHoldingRef ?? "∅"}:${w.restrictionsJson ?? "∅"}`),
         ]);
       }
     }

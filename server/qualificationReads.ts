@@ -35,7 +35,7 @@ import { complianceDocumentValidity } from "./_core/complianceDocumentValidity";
 import type { DbOrTx } from "./_core/dbTypes";
 import type { DocumentType } from "./_core/documentExtraction";
 import { type Validity, type ValidityState } from "./_core/documentValidity";
-import { academyVerdict, heldFromValidity, qualificationValidity, type NotHeldCode, type QualificationHolding } from "./_core/qualificationValidity";
+import { academyVerdict, byRecordedThenSuperseded, heldFromValidity, qualificationValidity, type NotHeldCode, type QualificationHolding } from "./_core/qualificationValidity";
 import { userInScope } from "./db";
 
 export type QualificationSource = "ACADEMY_QUALIFICATION" | "LEGACY_WORKER_QUALIFICATION";
@@ -63,6 +63,7 @@ export type EffectiveQualification = {
   notHeld: NotHeldCode | null;
   reason: string;
   issuedAt: Date | null;
+  recordedAt: Date | null;
   expiresAt: Date | null;
   /** The source's own verification word: Academy `status` or legacy `verificationState`. */
   verification: string | null;
@@ -98,7 +99,8 @@ export function legacyVerdict(rows: readonly LegacyRow[], code: string, at: Date
     issuedAt: r.issuedAt, expiresAt: r.expiresAt, recordedAt: r.recordedAt,
   }));
   const validity = qualificationValidity(holdings, code, at);
-  const ordered = [...forCode].sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime());
+  const ordered = holdings.map((holding, i) => ({ holding, row: forCode[i]! }))
+    .sort((a, b) => byRecordedThenSuperseded(a.holding, b.holding)).map(pair => pair.row);
   const chosen = validity.version ? ordered[validity.version - 1] ?? null : ordered[ordered.length - 1] ?? null;
   const insufficient = !!chosen && chosen.verificationState === "verified" && (chosen.verifiedByUserId == null || chosen.verifiedAt == null);
   const held = insufficient
@@ -118,7 +120,7 @@ export async function effectiveQualifications(
 ): Promise<EffectiveQualification[]> {
   const blank = (code: string, reason: string): EffectiveQualification => ({
     userId: args.userId, code, orgRef: args.tenantId, source: null, sourceRef: null, legacyFallback: false,
-    state: "none", held: false, notHeld: "unknown", reason, issuedAt: null, expiresAt: null, verification: null,
+    state: "none", held: false, notHeld: "unknown", reason, issuedAt: null, recordedAt: null, expiresAt: null, verification: null,
     verifiedByUserId: null, issuer: null, certificateNumber: null, academyQualificationRef: null, evidence: null, discrepancies: [],
   });
 
@@ -178,7 +180,7 @@ export async function effectiveQualifications(
       return {
         userId: args.userId, code, orgRef: args.tenantId, source: "ACADEMY_QUALIFICATION", sourceRef: chosen?.qualificationRef ?? null,
         legacyFallback: false, state: validity.state, held: held.held, notHeld: held.code, reason: held.reason,
-        issuedAt: chosen?.validFrom ?? null, expiresAt: chosen?.expiresAt ?? null, verification: chosen?.status ?? null,
+        issuedAt: chosen?.validFrom ?? null, recordedAt: chosen?.createdAt ?? null, expiresAt: chosen?.expiresAt ?? null, verification: chosen?.status ?? null,
         verifiedByUserId: chosen?.verifiedByUserId ?? null, issuer: chosen ? `academy:${chosen.sourceKind}` : null,
         certificateNumber: null, academyQualificationRef: chosen?.qualificationRef ?? null, evidence, discrepancies,
       };
@@ -190,7 +192,7 @@ export async function effectiveQualifications(
         userId: args.userId, code, orgRef: args.tenantId, source: "LEGACY_WORKER_QUALIFICATION", sourceRef: c?.holdingRef ?? null,
         legacyFallback: true, state: legacyRead.insufficient ? "unverified" : legacyRead.validity.state,
         held: legacyRead.held.held, notHeld: legacyRead.held.code, reason: legacyRead.held.reason,
-        issuedAt: c?.issuedAt ?? null, expiresAt: c?.expiresAt ?? null, verification: c?.verificationState ?? null,
+        issuedAt: c?.issuedAt ?? null, recordedAt: c?.recordedAt ?? null, expiresAt: c?.expiresAt ?? null, verification: c?.verificationState ?? null,
         verifiedByUserId: c?.verifiedByUserId ?? null, issuer: c ? `legacy:recordedBy:${c.recordedByUserId}` : null,
         certificateNumber: c?.certificateNumber ?? null, academyQualificationRef: null, evidence: null, discrepancies: [],
       };
