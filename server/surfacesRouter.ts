@@ -27,7 +27,7 @@ async function scopeFor(userId: number) {
   return financeScopeFor(db, userId);
 }
 import { authorize, isDomainRole, type Permission, type RoleGrant } from "./_core/recordsAuthorization";
-import { deriveExceptions, summarize, visibleTo } from "./_core/exceptionCentre";
+import { deriveExceptions, forTenant, summarize, visibleTo } from "./_core/exceptionCentre";
 import { CHAIN_READ_PERMISSION, loadExceptionSources, loadInbox, loadTimeline, resolveChainAround, searchEverything } from "./surfacesService";
 import { composeSession } from "./_core/portalComposition";
 
@@ -51,6 +51,12 @@ import { composeSession } from "./_core/portalComposition";
 async function grantsFor(userId: number): Promise<{ roles: string[]; grants: RoleGrant[] }> {
   const roles = (await listActiveUserRoleNames(userId)).filter(isDomainRole);
   return { roles, grants: roles.map(role => ({ role, scopeRef: null })) };
+}
+
+async function visibleExceptions(userId: number, grants: RoleGrant[]) {
+  const scope = await scopeFor(userId);
+  const exceptions = deriveExceptions(await loadExceptionSources(scope));
+  return forTenant(visibleTo({ exceptions, userId, grants }), scope.tenantId);
 }
 
 const may = (userId: number, grants: RoleGrant[]) => {
@@ -77,8 +83,7 @@ export const surfacesRouter = router({
     .input(z.object({ category: z.string().max(40).optional(), limit: z.number().int().positive().max(500).default(200) }).strict().optional())
     .query(async ({ ctx, input }) => {
       const { grants } = await grantsFor(ctx.user.id);
-      const all = deriveExceptions(await loadExceptionSources(await scopeFor(ctx.user.id)));
-      let mine = visibleTo({ exceptions: all, userId: ctx.user.id, grants });
+      let mine = await visibleExceptions(ctx.user.id, grants);
       if (input?.category) mine = mine.filter(x => x.category === input.category);
       return { summary: summarize(mine), items: mine.slice(0, input?.limit ?? 200) };
     }),
@@ -99,7 +104,7 @@ export const surfacesRouter = router({
     const can = may(ctx.user.id, grants);
     const [inbox, exceptions] = await Promise.all([
       loadInbox({ userId: ctx.user.id, roles, canApprovePurchases: can("purchasing.approve"), canResolveConflicts: can("sync.resolve_conflict"), canReviewAssistant: can("assistant.review") }),
-      (async () => visibleTo({ exceptions: deriveExceptions(await loadExceptionSources(await scopeFor(ctx.user.id))), userId: ctx.user.id, grants }))(),
+      visibleExceptions(ctx.user.id, grants),
     ]);
     const session = composeSession(roles as never);
     const waitingFor = inbox.filter(i => i.kind === "my_request" || i.kind === "ai_proposal");

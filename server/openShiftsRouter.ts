@@ -317,6 +317,7 @@ export const openShiftsRouter = router({
       const acting = await resolveActingScope(d, ctx.user.id);
       const userId = input.userId ?? ctx.user.id;
       const post = await postInScope(d, input.postRef, acting);
+      if (userId !== ctx.user.id && !(await userInScope(userId, { tenantId: acting.tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: `User ${userId} not found` });
       // The one rule (SPINE item 2): the person's own records, never anything the caller sent.
       const shape = toShiftPost(post);
       const verdict = shiftEligibility(shape, await personFacts(d, acting.tenantId, shape, userId));

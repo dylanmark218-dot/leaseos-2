@@ -22,6 +22,10 @@ import {
 import { calibrationStatus, type CalibrationEvent } from "./_core/requirementEngine";
 import type { ExceptionSources } from "./_core/exceptionCentre";
 import { complianceRequirementValidity } from "./_core/complianceDocumentValidity";
+import { academyRequirements, externalTrainingHandoffs, workerQualifications } from "../drizzle/schema";
+import { lifecycleFacts, policyFor } from "./_core/credentialLifecycle";
+import { academyHoldingsFor, asHolding, isCurrentVerified, settingsFor, tenantsForUsers, tenantSettings, UNASSIGNED_TENANT_ID, type TenantSettings } from "./trainingWalletService";
+import { recentSweepFailures } from "./renewalOperations";
 import { loadUngatedAssignments } from "./dispatchEnforcementService";
 import { loadFuelLineFindings } from "./periodCloseService";
 import { loadIntegrationHubExceptions } from "./integrationHubService";
@@ -221,7 +225,7 @@ export async function loadExceptionSources(fs: FinanceScope, now = new Date()): 
     inspectorRequests: inspector.map(r => ({ requestRef: r.requestRef, issuingAuthority: r.issuingAuthority, dueAt: r.dueAt, state: r.state, irrecoverable: !!r.irrecoverable })),
     securityIncidents: await loadOpenSecurityIncidents(db, scope),
     facilityDirectory: await loadFacilityDirectoryExceptions(db),
-    integrationHub: await loadIntegrationHubExceptions(db, { now }),
+    integrationHub: await loadIntegrationHubExceptions(db, { now, orgRef: scope.tenantId }),
     criticalDefects: defects.map(d => ({ id: d.id, unitId: d.unitId, unitNumber: d.unitNumber ?? null, title: d.title, reportedAt: d.reportedAt, status: d.status })),
     roadsideOpen: roadside.map(r => ({ id: r.id, eventRef: r.eventRef, unitNumber: r.unitNumber ?? null, eventType: r.eventType, occurredAt: r.occurredAt, vendorAssigned: r.assignedVendorId != null })),
     vendorBills: bills.map(b => ({ id: b.id, billRef: b.billRef, vendorName: b.vendorName ?? null, total: b.totalCents / 100, status: b.status, matchOutcome: b.matchOutcome, receivedAt: b.receivedAt, dueAt: b.dueAt })),
@@ -237,6 +241,7 @@ export async function loadExceptionSources(fs: FinanceScope, now = new Date()): 
     carrierProfileReviews: Array.from(latestReviews.values()),
     ungatedAssignments: await loadUngatedAssignments(scope),
     ...(await loadFuelLineFindings(scope)),
+    ...(await loadTrainingWalletExceptions(db, now, scope)),
   };
 }
 
@@ -540,4 +545,51 @@ export async function resolveChainAround(
     if (inv) found.invoice = { ref: inv.invoiceNumber, id: inv.id, status: inv.status };
   }
   return { found, unreadable };
+}
+
+/**
+ * 0172 — the training wallet's open items for the Exception Centre. Current verified holdings whose
+ * governing date (legal expiry, or a company review date labelled as such) is within 30 days or past;
+ * uploads waiting on a verifier; training requests waiting on the office. Q-style endorsements with no
+ * renewal by rule never appear. Derived at read time, like everything else here.
+ */
+async function loadTrainingWalletExceptions(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, now: Date, scope: TenantScope): Promise<Pick<ExceptionSources, "walletRenewals" | "walletUnverified" | "trainingHandoffs" | "trainingSweepFailures">> {
+  const soon = new Date(now.getTime() + 30 * DAY);
+  const tenantCol = (col: Parameters<typeof eq>[0]) => scope.tenantId === SINGLE_TENANT_ID ? or(isNull(col), eq(col, SINGLE_TENANT_ID)) : eq(col, scope.tenantId);
+  const rows = await db.select().from(workerQualifications).where(and(inArray(workerQualifications.verificationState, ["verified", "unverified", "extracted"]), tenantCol(workerQualifications.tenantId))).limit(5000);
+  const bound = new Set((await db.select({ code: academyRequirements.qualificationCode }).from(academyRequirements).where(eq(academyRequirements.active, true))).map(r => r.code));
+  const renewals: NonNullable<ExceptionSources["walletRenewals"]> = [];
+  const settingsCache = new Map<string, TenantSettings>();
+  const settingsOf = async (t: string) => { if (!settingsCache.has(t)) settingsCache.set(t, await tenantSettings(db, t)); return settingsCache.get(t)!; };
+  const byUser = new Map<number, typeof rows>();
+  for (const r of rows) byUser.set(r.userId, [...(byUser.get(r.userId) ?? []), r]);
+  for (const [userId, rs] of Array.from(byUser.entries())) {
+    const holdings = rs.map(asHolding);
+    for (const r of rs.filter(isCurrentVerified)) {
+      const policy = policyFor(r.code);
+      if (!policy || policy.lifecycle === "no_expiry_endorsement") continue;
+      const f = lifecycleFacts({ code: r.code, holdings, policy, settings: settingsFor(await settingsOf(r.tenantId ?? SINGLE_TENANT_ID), r.code), now });
+      if (!f.reminderTarget || f.reminderTarget.at > soon) continue;
+      renewals.push({ tenantId: r.tenantId ?? SINGLE_TENANT_ID, holdingRef: r.holdingRef, userId, code: r.code, displayName: r.displayName ?? policy.displayName, targetAt: f.reminderTarget.at, targetKind: f.reminderTarget.kind, boundToDispatch: bound.has(r.code) });
+    }
+  }
+  // Academy-issued certificates (TDG road and company sign-offs) near expiry, tagged with the holder's organization.
+  const academy = await academyHoldingsFor(db);
+  const academyTenant = await tenantsForUsers(db, academy.map(a => a.userId!));
+  for (const a of academy) {
+    const t = academyTenant.get(a.userId!) ?? SINGLE_TENANT_ID;
+    if (t === "ambiguous" || t === UNASSIGNED_TENANT_ID || t !== scope.tenantId) continue;
+    const policy = policyFor(a.code);
+    if (!policy || policy.lifecycle === "no_expiry_endorsement" || !a.expiresAt || a.expiresAt > soon) continue;
+    renewals.push({ tenantId: t, holdingRef: a.holdingRef, userId: a.userId!, code: a.code, displayName: policy.displayName, targetAt: a.expiresAt, targetKind: "legal_expiry", boundToDispatch: bound.has(a.code) });
+  }
+  const handoffs = await db.select().from(externalTrainingHandoffs).where(and(inArray(externalTrainingHandoffs.status, ["REQUESTED", "ADMIN_REVIEW", "DOCUMENT_UPLOADED_UNVERIFIED", "UNKNOWN"]), eq(externalTrainingHandoffs.tenantId, scope.tenantId))).limit(1000);
+  // 0187 — tenant views see only failures with an explicit matching owner; tenantless diagnostics are platform-only.
+  const failures = (await recentSweepFailures(db, new Date(now.getTime() - 2 * DAY))).filter(f => f.tenantId === scope.tenantId);
+  return {
+    trainingSweepFailures: failures.map(f => ({ tenantId: f.tenantId, runRef: f.runRef, failureKind: f.kind, subjectRef: f.tenantId == null ? null : f.subjectRef, detail: f.detail.slice(0, 300), at: f.at })),
+    walletRenewals: renewals,
+    walletUnverified: rows.filter(r => r.verificationState === "unverified" || r.verificationState === "extracted").map(r => ({ tenantId: r.tenantId ?? SINGLE_TENANT_ID, holdingRef: r.holdingRef, userId: r.userId, code: r.code, recordedAt: r.recordedAt })),
+    trainingHandoffs: handoffs.map(h => ({ tenantId: h.tenantId, handoffRef: h.handoffRef, userId: h.userId, code: h.qualificationCode, status: h.status, requestedAt: h.requestedAt, dueAt: h.dueAt })),
+  };
 }

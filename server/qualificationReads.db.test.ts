@@ -181,8 +181,8 @@ d("tenancy", () => {
     await operatorRow(personA);
     await academy(personA, "TDG");
     const dispatcherB = await member("dispatcher", b);
-    const r = await caller(dispatcherB).readiness.forTime({ startsAt: AT, requiredQualifications: ["TDG"], userId: personA });
-    expect(mark(r.lines, "TDG")).toBe("UNKNOWN");
+    await expect(caller(dispatcherB).readiness.forTime({ startsAt: AT, requiredQualifications: ["TDG"], userId: personA }))
+      .rejects.toMatchObject({ code: "NOT_FOUND" });
     const dispatcherA = await member("dispatcher", a);
     const ok = await caller(dispatcherA).readiness.forTime({ startsAt: AT, requiredQualifications: ["TDG"], userId: personA });
     expect(mark(ok.lines, "TDG")).toBe("OK");

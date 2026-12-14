@@ -54,6 +54,9 @@ const NOT_A_SURFACE: Record<string, string> = {
   "client/src/pages/Marketplace.tsx": "the Marketplace container: a live tRPC caller over marketplace.*; MarketplaceView is the surface, run through the axe rules on every tab",
   "client/src/devtools/DevDirectory.tsx": "the Developer Directory's container (development builds only): fetches the two /__dev/api reports and holds the search and selection; DevDirectoryView is the surface, in three states",
   "client/src/pages/SourceProfiles.tsx": "the source-profile container: a live tRPC caller over sourceProfile.* and the customer, location and facility lists, which hands document capture to Quick Capture; SourceProfilesView is the surface, run through the axe rules in five states",
+  "client/src/pages/ComplianceOperationsView.tsx": "a module of presentational panels, not one component; each exported panel (RenewalQueuePanel, VerificationQueuePanel, SourceReviewPanel, SystemExceptionsPanel) is run through the axe rules",
+  "client/src/pages/complianceOpsFixtures.ts": "test fixtures shared by the Compliance Operations DOM and accessibility tests; renders nothing",
+  "client/src/pages/TrainingWalletView.tsx": "a module of presentational panels, not one component; each exported panel (WalletPanel, StudyCentrePanel, TutorPanel, PathwayPanel, CompliancePanel) is run through the axe rules",
 };
 
 describe("the accessibility suite keeps up with the screens", () => {

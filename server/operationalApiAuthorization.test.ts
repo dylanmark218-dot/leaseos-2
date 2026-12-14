@@ -336,7 +336,7 @@ d("the migrated tranche is coherent", () => {
   it("declares a permission for every migrated procedure", () => {
     // 85 operational + 40 payroll/finance + 10 portals/funding + 9 roadside/purchasing/AP + 6 devices/sync + 9 compliance + 6 requirement/calibration + 12 insurance.
     // Merged census: 940 main procedures (marketplace included) plus 18 clientServices.* from the 0245 client-services merge.
-    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1091); // main payroll scopes plus the work authorization map
+    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1137); // main's map plus the 34 work.* procedures (0257); training wallet stays on main's side
   });
 
   it("has a holder for every permission it uses", () => {

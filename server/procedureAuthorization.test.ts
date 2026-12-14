@@ -104,6 +104,7 @@ const safetyProgramRouter = readFileSync("server/safetyProgramRouter.ts", "utf8"
 const sourceRegistryRouter = readFileSync("server/sourceRegistryRouter.ts", "utf8");   // approved external source registry (0233)
 // Analytics Checkpoint B: read-only metrics over existing records.
 const analyticsRouter = readFileSync("server/analyticsRouter.ts", "utf8");
+const trainingWalletRouter = readFileSync("server/trainingWalletRouter.ts", "utf8");
 const inventory = readFileSync("PROCEDURE_AUTHORIZATION_INVENTORY.md", "utf8");
 const dataSources = readFileSync("DATA_SOURCES.md", "utf8");
 
@@ -112,7 +113,7 @@ const dataSources = readFileSync("DATA_SOURCES.md", "utf8");
  * payrollRouter.ts both draw from it. Checking only one would let a declared
  * permission go unwired without anyone noticing.
  */
-const OPERATIONAL_SOURCES = [routers, peopleRouter, automationPolicyRouter, restrictedVaultRouter, payrollRouter, payrollCompensationRouter, payrollScheduleRouter, payrollTimeRouter, payrollExpenseRouter, sourceRegistryRouter, portalFundingRouter, purchasingRouter, deviceRouter, complianceRouter, requirementRouter, insuranceRouter, surfacesRouter, widgetsRouter, manifestCustodyRouter, securityIncidentsRouter, commercialOfficeRouter, facilityDirectoryRouter, dispatchRouter, iftaRouter, fuelOpsRouter, periodRouter, gstRouter, cashRouter, commercialRouter, closeoutRouter, shopRouter, assetRouter, projectRouter, integrationRouter, integrationHubRouter, telematicsRouter, workforceRouter, auditRouter, spatialRouter, commercialSetupRouter + customerCommercialRouter + invoicingRouter + geoRouter + commsRouter + hosRouter + enforcementRouter + timeOffRouter + openShiftsRouter + crewRouter + calendarRouter + readinessRouter + messageBoardRouter + agentRouter + liveAssistRouter + assistantAskRouter + companyKnowledgeRouter + contractorOperationsRouter + trainingAcademyRouter + paperworkRouter + documentControlRouter + attestRouter + clientServicesRouter + sourceProfileRouter + marketplaceRouter + eldRouter, maintenanceRouter, fleetPortfolioRouter + fleetAssetRouter + driverPortfolioRouter + safetyProgramRouter + analyticsRouter, billingRouter, workRouter].join("\n");
+const OPERATIONAL_SOURCES = [routers, peopleRouter, automationPolicyRouter, restrictedVaultRouter, payrollRouter, payrollCompensationRouter, payrollScheduleRouter, payrollTimeRouter, payrollExpenseRouter, sourceRegistryRouter, portalFundingRouter, purchasingRouter, deviceRouter, complianceRouter, requirementRouter, insuranceRouter, surfacesRouter, widgetsRouter, manifestCustodyRouter, securityIncidentsRouter, commercialOfficeRouter, facilityDirectoryRouter, dispatchRouter, iftaRouter, fuelOpsRouter, periodRouter, gstRouter, cashRouter, commercialRouter, closeoutRouter, shopRouter, assetRouter, projectRouter, integrationRouter, integrationHubRouter, telematicsRouter, workforceRouter, auditRouter, spatialRouter, commercialSetupRouter + customerCommercialRouter + invoicingRouter + geoRouter + commsRouter + hosRouter + enforcementRouter + timeOffRouter + openShiftsRouter + crewRouter + calendarRouter + readinessRouter + messageBoardRouter + agentRouter + liveAssistRouter + assistantAskRouter + companyKnowledgeRouter + contractorOperationsRouter + trainingAcademyRouter + trainingWalletRouter + paperworkRouter + documentControlRouter + attestRouter + clientServicesRouter + sourceProfileRouter + marketplaceRouter + eldRouter, maintenanceRouter, fleetPortfolioRouter + fleetAssetRouter + driverPortfolioRouter + safetyProgramRouter + analyticsRouter, billingRouter, workRouter].join("\n");
 
 const countBuilders = (src: string, builder: string) =>
   (src.match(new RegExp(`\\w+:\\s*${builder}\\b`, "g")) ?? []).length;
@@ -178,11 +179,10 @@ describe("records surface is fully role-authorized", () => {
 });
 
 /**
- * Builders that enforce the declared domain permission: `roleProcedure`, and (F1.3) the mixed builder for
- * procedures serving one organization's row and the global one — it enforces the same permission for the
- * organization's row and during bootstrap, and platform authority for the global row.
+ * Builders that enforce declared authority: `roleProcedure`, F1.3's mixed builder for organization/global
+ * records, and `platformAuthorityProcedure` for a global operation with no organization-scoped alternative.
  */
-const ROLE_GATED = /(?:roleProcedure|platformOrOrganizationProcedure)\("([^"]+)"/g;
+const ROLE_GATED = /(?:roleProcedure|platformOrOrganizationProcedure|platformAuthorityProcedure)\("([^"]+)"/g;
 
 describe("migrated operational procedures", () => {
   it("gates every declared operational procedure in routers.ts", () => {
@@ -212,12 +212,12 @@ describe("migrated operational procedures", () => {
     // 40-procedure payroll/finance surface, all gated from the start.
     // 85 operational + 40 payroll/finance + 10 portals/funding + 9 roadside/purchasing/AP + 6 devices/sync + 9 compliance + 6 requirement/calibration + 12 insurance.
     // The merged surface includes 18 clientServices.* (0245), 36 marketplace.* (#109), 8 Live Assist, 2 paperwork, 23 Document Control, and 10 auth-workspace procedures.
-    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1091); // main payroll scopes plus the work authorization map
+    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1137); // main's map plus the 34 work.* procedures (0257); training wallet stays on main's side
     expect(UNREVIEWED_BASELINE).toBe(0);
   });
 
   it("wires exactly as many roleProcedures as it declares permissions for", () => {
-    const wired = (OPERATIONAL_SOURCES.match(/(?:roleProcedure|platformOrOrganizationProcedure)\(/g) ?? []).length;
+    const wired = (OPERATIONAL_SOURCES.match(/(?:roleProcedure|platformOrOrganizationProcedure|platformAuthorityProcedure)\(/g) ?? []).length;
     expect(wired).toBe(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length);
   });
 
@@ -349,7 +349,14 @@ describe("migrated operational procedures", () => {
 });
 
 describe("the data source document matches the seeded registry", () => {
-  it("states the number of verified and unverified seeds", () => {
+  it("states the corrected count of ten verified and twenty-seven unverified", () => {
+    // The research summary said nine of eleven were clean; three were unresolved,
+    // so it was eight. v22.17 added six spectrum and coverage sources, none of
+    // them licence-cleared, so nine are now blocked. The document and the seed
+    // must agree or a future reader trusts the wrong number. The Canadian 511 tranche cleared two
+    // (Ontario, Québec) and blocked five (MB, NB, YT, NL, SK). 0233 registered the facility directory's
+    // two regulator GIS services (SK Petroleum, BCER); the September catalogue tranche added seven
+    // more unverified candidates, bringing the total to 27.
     expect(dataSources).toContain("Ten verified, twenty-seven unverified");
     expect(VERIFIED_DATA_SOURCES).toHaveLength(10);
     expect(UNVERIFIED_DATA_SOURCES).toHaveLength(27);

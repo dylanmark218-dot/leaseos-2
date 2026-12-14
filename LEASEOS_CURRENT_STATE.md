@@ -7,16 +7,16 @@ here can be added rather than read.
 | Measure | Value | Read from |
 |---|---|---|
 | Release | **v23.32** | `LEASEOS_RELEASE` (or explicit argument 1) |
-| Tables | **533** | `mysqlTable(` declarations in `drizzle/schema.ts` |
-| Migrations | **233** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
-| Role-authorized procedures | **1108** | `roleProcedure(` call sites across all routers |
+| Tables | **539** | `mysqlTable(` declarations in `drizzle/schema.ts` |
+| Migrations | **237** | `drizzle/*.sql` (slots 0016/0017 reserved and absent) |
+| Role-authorized procedures | **1143** | `roleProcedure(` call sites across all routers |
 | Externally-gated procedures (portal) | **50** | `externalProcedure(` call sites in `server/portalRouter.ts` |
 | Integration-gated procedures (machines) | **2** | `integrationProcedure(` call sites in `server/integrationRouter.ts` |
 | Tracking-gated procedures (one-time links) | **11** | `trackingProcedure(` call sites in `server/trackingRouter.ts` |
 | Bare `protectedProcedure` | **0** | must be 0 |
-| Permissions | **500** | the `Permission` union |
-| Sensitive (fail-closed) permissions | **212** | `SENSITIVE_PERMISSIONS` |
-| Universal (self-scoped) permissions | **24** | `UNIVERSAL_PERMISSIONS` |
+| Permissions | **508** | the `Permission` union |
+| Sensitive (fail-closed) permissions | **215** | `SENSITIVE_PERMISSIONS` |
+| Universal (self-scoped) permissions | **27** | `UNIVERSAL_PERMISSIONS` |
 | Test files / cases | **computed by the gate, not committed** | `scripts/current-state.sh --metrics` → `artifacts/current-state-metrics.json`, printed by gate 8. Files are the runner's own list; cases are `it(` occurrences in source. Not committed because nearly every pull request changes them |
 | Native-only runtime bindings | **7 throw `NotOnDeviceError`** | `client/src/runtime/adapters/capacitor.ts` |
 
@@ -256,10 +256,10 @@ offered and each run through the axe WCAG A/AA rules at three widths.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
 Calendar and tasks at `/work` (0257): agenda, day and week over the merged
 calendar, the seven views, the board by lane with task detail and the actions
-the server listed, reminders with acknowledge, snooze and cancel, and the
-device's reminder queue — the cached schedule, what is due with no service, and
-a once-only replay — proven in Node; the native local-notification binding is
-device work.
+the server listed, reminders with acknowledge, snooze and cancel. Calendar,
+task and reminder writes require service. The reminder-queue runtime is a
+standalone module, tested in Node but not yet wired into `/work`; native local
+notifications remain device work.
 Marketplace at `/marketplace`: Job Board, My Bids, Invitations, Awards, Active Contracts, Completed Work over the marketplace procedures only — sealed prices as the server withheld them, the client's eligibility projections, a bidder's own readiness rows, submit enabled only on the server's verdict, the award with its reason.
 Customer portal at `/customer`: invitation acceptance, job board,
 pre-clearance, signing screen, chain of custody, adjustments, line disputes,

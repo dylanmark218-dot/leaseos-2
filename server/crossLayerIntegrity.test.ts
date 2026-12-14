@@ -37,7 +37,7 @@ describe("client ↔ server parity", () => {
   });
   it("the router mounts a stable, large surface", () => {
     expect(serverPaths.has("sourceRegistry.usage")).toBe(true);
-    expect(serverPaths.size).toBe(1190); // main payroll/sourceRegistry additions plus all 34 work procedures
+    expect(serverPaths.size).toBe(1232); // main's 1198 paths plus all 34 work procedures
     expect(serverPaths.has("facilityDirectory.driverView")).toBe(true);
     expect(serverPaths.has("commercialOffice.approvals.requirement")).toBe(true);
     // The session surface is mounted where the client expects it, and is the

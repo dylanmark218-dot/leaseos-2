@@ -369,6 +369,15 @@ async function enforcePlatformAuthority(procedureName: string, userId: number | 
   if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: `${PLATFORM_AUTHORITY_REQUIRED}: ${what} is shared by every organization; only a platform administrator may change it. An organization role is not platform authority.` });
 }
 
+/** A global operation with no organization-scoped alternative: platform authority only. */
+export function platformAuthorityProcedure(procedureName: ProcedureName, what: string) {
+  return t.procedure.meta({ platformGoverned: "global_target" }).use(async ({ ctx, next }) => {
+    const userId = ctx.user?.id ?? null;
+    await enforcePlatformAuthority(procedureName, userId, what);
+    return next({ ctx: { ...ctx, user: ctx.user! } });
+  });
+}
+
 /**
  * A procedure that serves both one organization's row and the global row every organization falls back
  * to (dispatch enforcement). The request's target picks the gate:
