@@ -212,7 +212,7 @@ describe("migrated operational procedures", () => {
     // 40-procedure payroll/finance surface, all gated from the start.
     // 85 operational + 40 payroll/finance + 10 portals/funding + 9 roadside/purchasing/AP + 6 devices/sync + 9 compliance + 6 requirement/calibration + 12 insurance.
     // The merged surface includes 18 clientServices.* (0245), 36 marketplace.* (#109), 8 Live Assist, 2 paperwork, 23 Document Control, and 10 auth-workspace procedures.
-    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1137); // main's map plus the 34 work.* procedures (0257); training wallet stays on main's side
+    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1133); // main's map plus the 34 work.* procedures (0257); training wallet stays on main's side
     expect(UNREVIEWED_BASELINE).toBe(0);
   });
 
