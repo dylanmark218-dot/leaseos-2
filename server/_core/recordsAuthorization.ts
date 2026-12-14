@@ -324,6 +324,10 @@ export type Permission =
   | "crews.read" | "crews.manage"
   // v22.20 — calendar. Your own is not the same act as somebody else's.
   | "calendar.own" | "calendar.scheduling"
+  // 0257 — the work calendar, the task board and the reminder engine. Your own list, handing
+  // work to somebody, verifying somebody's work, reading others' availability, and running the
+  // sweep are five different acts.
+  | "work.own" | "work.assign" | "work.verify" | "work.scheduling" | "work.sweep"
   // v22.20 — readiness. Reading your own is not reading somebody else's.
   | "readiness.read"
   // v22.20 — the read-only assistant. Asking and loading differ.
@@ -492,6 +496,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "live_assist.use",
     "document.read",
     "document.intake",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
     "automation.override.operational",
     "facility.directory.report",
     "facility.directory.read",
@@ -609,6 +615,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.confirm",
     "marketplace.read",
     "marketplace.bid.manage",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.assign",
+    "work.verify",
+    "work.scheduling",
+    "work.sweep",
     "hos.recordScannedLog",
     "hos.attest",
     "automation.policy.read",
@@ -739,6 +751,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "live_assist.use",
     "document.read",
     "document.intake",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.scheduling",
     "assistant.ask",
     "company_knowledge.read",
     "company_knowledge.propose",
@@ -834,6 +849,11 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.read",
     "document.intake",
     "document.confirm",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.assign",
+    "work.verify",
+    "work.scheduling",
     "facility.directory.read",
     "academy.evaluate",
     "assistant.ask",
@@ -986,6 +1006,11 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "safety_program.manage",
     "safety_program.approve",
     "safety_program.verify",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.assign",
+    "work.verify",
+    "work.scheduling",
     "device.verifySeal",
     "vault.matter.manage",
     "hos.recordScannedLog",
@@ -1158,6 +1183,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.template.manage",
     "disposal.verify",
     "safety_program.read",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.assign",
+    "work.verify",
+    "work.scheduling",
+    "work.sweep",
     "device.verifySeal",
     "vault.matter.manage",
     "hos.recordScannedLog",
@@ -1402,6 +1433,12 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "safety_program.manage",
     "safety_program.approve",
     "safety_program.verify",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.assign",
+    "work.verify",
+    "work.scheduling",
+    "work.sweep",
     "device.verifySeal",
     "vault.matter.manage",
     "restricted.read",
@@ -1729,6 +1766,11 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.read",
     "safety_program.read",
     "safety_program.write",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.assign",
+    "work.verify",
+    "work.scheduling",
     "academy.assign",
     "academy.manage",
     "academy.evaluate",
@@ -1787,6 +1829,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "compliance.requirement.second_approve",
     "compliance.verification.govern",
     "safety_program.read",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
     "evidence.read_legal",
     "evidence.browse",
     "evidence.read_safety_summary",
@@ -1828,6 +1872,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "document.read",
     "safety_program.read",
     "marketplace.read",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
     "facility.directory.read",
     "evidence.read_job_operational",
     "evidence.browse",
@@ -1897,6 +1943,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "client_services.ticket.manage",
     "document.read",
     "document.intake",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
     "facility.directory.read",
     "commercial.read",
     "commercial.customer.read",
@@ -1986,6 +2034,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   payroll_admin: [
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.scheduling",
     // P4 (0235) — employee expense claims: one's own, and the payroll office's review and decision.
     "payroll.expense.submit_own",
     "payroll.expense.read_own",
@@ -2025,6 +2076,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   ],
 
   tax_preparer: [
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
     "tax.read_business",
     "tax.expense.review",
     "tax.asset.read",
@@ -2081,6 +2134,9 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
     "compliance.requirement.second_approve",
     "compliance.requirement.retire",
     "safety_program.read",
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
+    "work.scheduling",
     "facility.directory.read",
     "enforcement.read",
     "oos.policy.manage",
@@ -2285,6 +2341,8 @@ const GRANTS: Record<DomainRole, readonly Permission[]> = {
   // Time-limited, read-mostly, and scoped to the books. Everything operational
   // is absent by construction rather than denied afterwards.
   external_accountant: [
+    /* 0257 — work calendar, tasks, reminders */
+    "work.own",
     "tax.read_business",
     "tax.expense.review",
     "tax.asset.read",
@@ -2525,6 +2583,10 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "enforcement.release",
   // Approving leave changes who is available to work.
   "timeOff.decide",
+  // 0257 — handing somebody company work, and closing it as verified, are facts about a person's
+  // day and a person's record. Both fail closed when their audit row cannot be written.
+  "work.assign",
+  "work.verify",
   // Posting work commits the company to needing somebody there.
   "shifts.post",
   // Who is on a crew decides who is sent to work.
@@ -4466,6 +4528,43 @@ export const OPERATIONAL_PROCEDURE_PERMISSIONS = {
   "attest.verify": "attest.read",
   "attest.proof": "attest.read",
   "attest.exportReceipt": "attest.export",
+
+  /* ---- 0257: the work calendar, the task board and the reminder engine ---- */
+  "work.calendar": "work.own",
+  "work.calendarFor": "work.scheduling",
+  "work.availability": "work.scheduling",
+  "work.eventCreate": "work.own",
+  "work.companyEventCreate": "work.assign",
+  "work.eventGet": "work.own",
+  "work.eventCancel": "work.own",
+  "work.eventReschedule": "work.own",
+  "work.eventAcknowledge": "work.own",
+  "work.taskCreate": "work.own",
+  "work.companyTaskCreate": "work.assign",
+  "work.taskAssign": "work.assign",
+  "work.taskList": "work.own",
+  "work.taskGet": "work.own",
+  "work.taskTransition": "work.own",
+  "work.taskVerify": "work.verify",
+  "work.taskChecklistSet": "work.own",
+  "work.taskChecklistTick": "work.own",
+  "work.taskComment": "work.own",
+  "work.taskAttach": "work.own",
+  "work.taskDependencyAdd": "work.own",
+  "work.reminderCreate": "work.own",
+  "work.companyReminderCreate": "work.assign",
+  "work.reminderCommand": "work.own",
+  "work.reminderList": "work.own",
+  "work.reminderSnooze": "work.own",
+  "work.reminderAcknowledge": "work.own",
+  "work.reminderCancel": "work.own",
+  "work.reminderReschedule": "work.own",
+  "work.deviceSchedule": "work.own",
+  "work.deviceActionsApply": "work.own",
+  "work.audit": "work.scheduling",
+  /* B23.2 — Scheduling Intelligence: the composed answer for dispatch, read under the scheduling permission. */
+  "work.scheduleAssess": "work.scheduling",
+  "work.sweep": "work.sweep",
 } as const satisfies Record<string, Permission>;
 
 /**

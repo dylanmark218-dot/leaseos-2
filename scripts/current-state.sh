@@ -362,6 +362,12 @@ view-models. Sign-in, organization chooser, workspace chooser and the refusal
 screens at `/login` and `/workspaces`, each rendering only what the server
 offered and each run through the axe WCAG A/AA rules at three widths.
 Training Academy at `/training-academy`: course catalog, My Training, current-version lesson completion, locked/unlocked final assessment, results, certificate/qualification portfolio, and self-signing of pending regulated certificates.
+Calendar and tasks at `/work` (0257): agenda, day and week over the merged
+calendar, the seven views, the board by lane with task detail and the actions
+the server listed, reminders with acknowledge, snooze and cancel. Calendar,
+task and reminder writes require service. The reminder-queue runtime is a
+standalone module, tested in Node but not yet wired into `/work`; native local
+notifications remain device work.
 Marketplace at `/marketplace`: Job Board, My Bids, Invitations, Awards, Active Contracts, Completed Work over the marketplace procedures only — sealed prices as the server withheld them, the client's eligibility projections, a bidder's own readiness rows, submit enabled only on the server's verdict, the award with its reason.
 Customer portal at `/customer`: invitation acceptance, job board,
 pre-clearance, signing screen, chain of custody, adjustments, line disputes,
@@ -379,8 +385,11 @@ value, fetched with the question the tile's answer echoed.
 ## Not implemented — and not claimed
 
 Native shell (Capacitor), encrypted SQLite, hardware keystore, native file
-vault, camera, GPS, biometric signing, local notifications. Browser/mobile
-end-to-end tests. LoadSense authenticated gateway ingestion/native BLE service and hardware deployment (the recovered protocol, calibration/stability/material-movement engines and persistence model are present; the production machine-authenticated device edge is not yet wired). Routing services (a native graph built from imported Alberta road data routes within built areas; no provincial routing source — P0 outside them; PostGIS/Valhalla/Martin/MapLibre not deployed; ATS v4.1 importable per township and imported where a person has run it — coordinates are verified one at a time with evidence). Radio and coverage data as imports (the ISED, BC and CRTC adapters are not written — channels are seeded or recorded by hand, road assignments are recorded or confirmed from a field observation, and coverage is whatever somebody has recorded; no cellular or spectrum layer has been ingested). Fluids as measured inventory (parts ledger only). WBS below cost code; earned-value schedules. AI extraction of rate sheets from
+vault, camera, GPS, biometric signing, local notifications (the reminder
+schedule reaches the device and its replay is applied once; scheduling the
+notification under the operating system's rules is the shell's). Browser/mobile
+end-to-end tests. LoadSense authenticated gateway ingestion/native BLE service and hardware deployment (the recovered protocol, calibration/stability/material-movement engines and persistence model are present; the production machine-authenticated device edge is not yet wired). Routing services (a native graph built from imported Alberta road data routes within built areas; no provincial routing source — P0 outside them; PostGIS/Valhalla/Martin/MapLibre not deployed; ATS v4.1 importable per township and imported where a person has run it — coordinates are verified one at a time with evidence). Radio and coverage data as imports (the ISED, BC and CRTC adapters are not written — channels are seeded or recorded by hand, road assignments are recorded or confirmed from a field observation, and coverage is whatever somebody has recorded; no cellular or spectrum layer has been ingested). Fluids as measured inventory (parts ledger only). Contracts and MSAs as
+records; WBS below cost code; earned-value schedules. AI extraction of rate sheets from
 uploaded documents (a proposal path exists; the document reader that fills
 it does not); formula pricing is recorded, not evaluated. inbound
 vendor bills and facility tickets by machine (portal only). GPS on the
@@ -1093,6 +1102,48 @@ are different: a missing receipt is overdue and blocks nothing, an expired
 qualification the work requires blocks, and a date nobody has established is
 unknown rather than fine. Rotations answer for days before the anchor as well as
 after, because a rotation set up today still has to describe last month.
+
+The work calendar, the task board and the reminder engine (0257) keep that rule
+and add the one table the projection could not: what nothing else owns. A
+meeting, a training session, a stand-down, a driver's own appointment and a
+block of time for a task are stored; leave, expiries, rotations, dispatch
+bookings and HOS stay projected, and a stored event that links to a record
+refuses to be moved here because the record owns its date. A personal task or
+reminder is its owner's and never escalates — the validator refuses a personal
+reminder that carries a ladder, and the engine returns none for one however it
+is asked — while company work is assigned, accepted, submitted with evidence and
+verified by a second person who is never the assignee. A reminder is a resource
+with a life of its own: scheduled, fired, snoozed (three times, recorded, for a
+compliance reminder), acknowledged, missed, advanced to its next occurrence;
+every firing is one workflowNotifications row per channel under a derived key,
+so the sweep that runs twice delivers nothing twice, and every action a device
+replays carries a reference the server applies exactly once. Availability for a
+scheduler has no field for a title. An HOS clock projects the end of its window
+as PROJECTED and says on its face that the HOS engine, not the arithmetic,
+decides. Recurrence is arithmetic on a wall clock in a zone, so 05:30 stays
+05:30 on the Monday after the clocks change.
+
+Scheduling Intelligence (B23.2) composes those engines into one answer for
+dispatch and cites each line: the scheduler's availability read, the HOS
+determination the HOS screen shows, dispatch's bookings and the readiness
+composer's verdict for the named unit — "available from 06:00, but the
+remaining hours of service mean the projected job cannot finish before the duty
+window ends." It decides none of them again. A taken span narrows the window and
+blocks only when the job does not fit what is left; an unverified rule, a
+missing determination or an unrostered person reads UNKNOWN, which never rounds
+to feasible; the duty window's end is labelled as a projection from a clock read
+at a moment; and the answer is advice — nothing is booked by asking, and the
+readiness gate still runs at award.
+The answer sits on the dispatcher's readiness panel beside the gate's own
+verdict, in its own words — feasible, review, cannot say, not feasible — never
+"ready": the job's bookings give the window and the answer says so, the unit's
+own bookings are taken for the unit, and every finding carries a link derived
+from its reference by one rule. Given an open posting, the same procedure
+assesses the posting's own pool — the invited and the bidders —
+over the posting's scheduled window, with the dispatch matching engine as one
+more cited line: who is missing which ticket, in that engine's words, and a
+match is who may see the posting, not who may be sent. Asking invites, bids and
+awards nothing.
 
 An inspector can now be handed one: a time-limited grant is issued against a
 unit, the code carries its reference rather than any authority, and opening it

@@ -96,7 +96,6 @@ const DECLARED_UNWIRED: Record<string, string> = {
   billingAdjustment: "adjustment rules; same unestablished reachability as billing",
   dataApi: "shape declarations only",
   dataIngestion: "import path not wired",
-  dispatchMatching: "suitability match and posting visibility; no live counterpart (no posting feed or capability data yet). Booking conflicts were a duplicate of the award's own check and were removed (SPINE item 2)",
   disposalReconciliation: "reconciliation engine; no procedure calls it",
   domainEmitters: "event vocabulary; emitted from raw SQL paths",
   fieldTicket: "scope validation and job reconciliation have no live counterpart (job close). Its disposition split and statement builder duplicated closeout/invoicing and were removed (SPINE item 2); its signature-status roll-up contradicted the owner's ruling (a signature is the state recorded at signing) and was removed too",
@@ -380,7 +379,7 @@ describe("every engine is reached, or says why not", () => {
   it("keeps the count visible, so the gap cannot grow quietly", () => {
     const unwired = engines.filter(m => !isReached(m));
     // Moving this number is a deliberate act either way.
-    expect(unwired).toHaveLength(78);   // knowledge crawler hardening: +1 knowledge/guardedFetch, declared above; operator-run from scripts/knowledge-ingest.ts like knowledge/ingestion;   // SPINE item 4a Commit A: -1 jurisdiction — decideJurisdiction is the per-segment answer inside routeCommunicationGeography (called by readinessComposer, geoRouter, commsRouter, routeDependencies); its stale note ("profile lookup; callers use their own") described HOS selectProfile, not this module.   // Analytics Checkpoint B (merged): no change;   // ELD adds none: eld/{hosEngine,hosProjection,reasonCodes,dutyDay,dutyDayStore} are reached through eld.*;   // RI-P2 on current main: -1 osmLoadPlan, deleted once osmLoad enforced every rule it did (the three the v23.29 fold had dropped restored first);   // merge of main: measured on the merged tree; this branch: Marketplace reaches eventEmitter (0237) and complianceDocumentValidity (0240), both already reached on main;   // Intelligence Engine Checkpoint 2: +2 knowledge/extraction and knowledge/ingestion, declared above; operator-run from scripts/knowledge-ingest.ts   // Intelligence Engine Checkpoint 1: +4 knowledge/* (collectors, industryTaxonomy, provenance, sourceCatalogue), declared above; unwired until Checkpoint 2 calls the repository   // v23.31: -1 eventEmitter — customerCommercialService builds its outbox rows with buildOutboxRow, so the event vocabulary is reached from a router;   // merge of main: 86 → 85 openShifts wired (SPINE item 2), then -11 below   // Canadian provider runtime: -11 — advisoryImpact, feedCollector, feedIngest, feedHttp, feedScheduler and the six transport/* adapters are now reached: geoRouter → transportFeedRuntime (geo.transportFeeds, read-only) and spatialRouter → routeDependencies (live advisories in the approval fingerprint). Reached is not running: nothing in production calls runTransportFeedTick, so no feed is collected  
+    expect(unwired).toHaveLength(77); // current merged tree, including sourceRegistry.usage and work engines
     expect(engines.length).toBeGreaterThan(130);
   });
 });

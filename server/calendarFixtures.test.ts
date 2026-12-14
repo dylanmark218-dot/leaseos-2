@@ -45,6 +45,9 @@ const REVIEWED: Record<string, { dates: string[]; verdict: "clock_independent"; 
   "server/fieldroute.test.ts": { dates: ["2026-10-01"], verdict: "clock_independent", reason: "the document is created with expiresAt; only its creation is asserted" },
   "server/gst.test.ts": { dates: ["2026-10-01"], verdict: "clock_independent", reason: "period-bound arithmetic (2026-Q3 ends 1 October); no comparison with now" },
   "server/ifta.test.ts": { dates: ["2026-10-01"], verdict: "clock_independent", reason: "quarter-bound arithmetic; no comparison with now" },
+  // Reviewed 2026-10-01 as the date entered the three-week band: `asOf` is a fixed fiscal-year instant compared
+  // with a fixed acquisition date (2026-03-01) and a fixed year end (10-31); the file's real clock reads mint keys,
+  // date role grants, and date two registrations that are refused before any date is compared.
   "server/qualificationStore.test.ts": { dates: ["2026-10-01", "2026-11-10"], verdict: "clock_independent", reason: "the expired holding is evaluated against the shift's explicit STARTS, not now" },
   // capitalAssets — reviewed 2026-09-24 (c2d0005), when 2026-10-15 came into the window as the clock advanced.
   // All three are explicit parameters: 2026-10-31 is the fiscalYearEnd handed to
@@ -76,6 +79,8 @@ const REVIEWED: Record<string, { dates: string[]; verdict: "clock_independent"; 
   "server/fieldDevice.test.ts": { dates: ["2026-12-01"], verdict: "clock_independent", reason: "a deviceRetainUntil compared by planStoragePressure with the explicit NOW 2026-09-10. Real clock reads sign and queue packages and take part in no date comparison" },
   "server/portalHardening.test.ts": { dates: ["2026-12-01"], verdict: "clock_independent", reason: "tokenExpiresAt in the idRow fixture, judged by credentialCheck at the explicit NOW 2026-09-10. Real clock reads: TOTP codes, role grants" },
   "server/commercialSetup.test.ts": { dates: ["2026-12-15", "2027-01-01", "2027-01-15", "2027-02-01"], verdict: "clock_independent", reason: "rate effectivity (2027-01-01) is resolved at explicit `at` values (2026-12-15, 2027-01-15, 2027-02-01), pure and through the router. Real clock reads: role grants" },
+  "server/commercialLifecycle.test.ts": { dates: ["2026-12-31", "2027-01-01", "2027-01-15"], verdict: "clock_independent", reason: "contract and rate-window decisions compare explicit dates only; the file's one genuine new Date() stamps a snapshot and is not compared with effectiveTo or effectiveFrom" },
+  "server/tenantScopeProjectFinance.db.test.ts": { dates: ["2026-12-31"], verdict: "clock_independent", reason: "the date ranges accompany calls for another tenant's financial entity; ownership rejection prevents the range affecting returned data, and real clock reads stamp records or are supplied to refused foreign-record calls" },
 };
 
 function testFiles(dir: string, out: string[] = []): string[] {

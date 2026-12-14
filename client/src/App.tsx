@@ -47,6 +47,8 @@ import AssistantCalibration from "./pages/AssistantCalibration";
 import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
 import HosLogbookWorkspace from "./showcase/hos/HosLogbookWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
+import WorkCalendar from "./pages/WorkCalendar";
+import DispatchReadiness from "./dispatch/DispatchReadiness";
 import DispatchJobDetail from "./dispatch/DispatchJobDetail";
 import { TrackingPage } from "./tracking/TrackingPage";
 import { ClientPortal } from "./portal/client/ClientPortal";
@@ -167,16 +169,15 @@ function Router() {
       <Route path="/receivables" component={() => <DashboardRoute><Receivables /></DashboardRoute>} />
       <Route path="/trip-operations" component={() => <Redirect to="/showcase/trips" />} />
       <Route path="/training-academy" component={() => <DashboardRoute><TrainingAcademy /></DashboardRoute>} />
-      {/* Driver Portfolio — the driver's own credential wallet, against driverPortfolio.my* only */}
-      {/* Online inside the signed-in layout; offline on its own, so a cab with no signal still opens the saved copy. */}
       <Route path="/wallet" component={() => <WalletPage />} />
       <Route path="/wallet/credentials/:code">{(p: { code: string }) => <WalletPage code={decodeURIComponent(p.code)} />}</Route>
-      {/* Driver Portfolio — Safety / HR / management review; the server's FORBIDDEN is the only gate */}
       <Route path="/credentials" component={() => <DashboardRoute><CredentialReview /></DashboardRoute>} />
       <Route path="/credentials/operators/:operatorId">{(p: { operatorId: string }) => <DashboardRoute><EmployeePortfolio operatorId={Number(p.operatorId)} /></DashboardRoute>}</Route>
       {import.meta.env.DEV && DevDirectory && (
         <Route path="/dev" component={() => <Suspense fallback={null}><DevDirectory /></Suspense>} />
       )}
+      <Route path="/work/:rest*" component={() => <DashboardRoute><WorkCalendar /></DashboardRoute>} />
+      <Route path="/work" component={() => <DashboardRoute><WorkCalendar /></DashboardRoute>} />
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
     </Switch>
