@@ -25,6 +25,7 @@
 
 import type { ComplianceVerdict } from "./complianceDocumentValidity";
 import { authorize, type Permission, type RoleGrant } from "./recordsAuthorization";
+import { describeFailure, type SweepFailure } from "./complianceOperations";
 
 export type ExceptionCategory =
   | "critical" | "dispatch" | "billing" | "purchasing" | "workforce" | "fleet"
@@ -37,6 +38,12 @@ export type DeepLink = { portal: string; route: string };
 export type Exception = {
   /** Stable across evaluations for the same underlying record — the UI keys on it. */
   key: string;
+  /**
+   * 0172 — the organization the underlying record belongs to, when the source knows it. An
+   * exception carrying one is shown only to callers acting for that organization
+   * (`forTenant`). Sources that predate this leave it unset and are unaffected.
+   */
+  tenantId?: string;
   category: ExceptionCategory;
   severity: ExceptionSeverity;
   title: string;
@@ -99,6 +106,20 @@ export type ExceptionSources = {
   /** 0131 security incidents: a required notification unsent, or personal information suspected with no privacy decision. */
   securityIncidents?: { incidentRef: string; title: string; severity: string; personalInformationSuspected: boolean; assessed: boolean; unsentNotifications: { recipientType: string; dueAt: Date | null }[] }[];
   periodsSoftClosed: { financialEntityId: number; period: string; reviewItems: number; since: Date }[];
+  /**
+   * 0172 — training wallet. Current verified holdings near their governing date (a legal expiry, or a
+   * company-policy review date, labelled as such), uploads awaiting verification, and training
+   * requests waiting on the office. `boundToDispatch` marks a code an active dispatch requirement names.
+   */
+  walletRenewals?: { tenantId: string; holdingRef: string; userId: number; code: string; displayName: string; targetAt: Date; targetKind: "legal_expiry" | "employer_review"; boundToDispatch: boolean }[];
+  walletUnverified?: { tenantId: string; holdingRef: string; userId: number; code: string; recordedAt: Date }[];
+  /**
+   * 0187 — renewal-sweep failures. A SYSTEM failure: the sweep could not evaluate or notify. It says
+   * nothing about whether the credential is valid, and is never presented as expiry or as unknown
+   * qualification.
+   */
+  trainingSweepFailures?: { tenantId: string | null; runRef: string; failureKind: string; subjectRef: string | null; detail: string; at: Date }[];
+  trainingHandoffs?: { tenantId: string; handoffRef: string; userId: number; code: string; status: string; requestedAt: Date; dueAt: Date | null }[];
   /** The disposal-facility directory's open items: sources that disagree, regulator evidence nobody reviewed, same-LSD duplicates nobody resolved. */
   facilityDirectory?: {
     conflicting: { facilityKey: string; name: string }[];
@@ -490,6 +511,60 @@ export function deriveExceptions(s: ExceptionSources): Exception[] {
     });
   }
 
+  // 0172 — training wallet. Derived from the holdings; nothing stored here.
+  for (const w of s.walletRenewals ?? []) {
+    const days = Math.floor((w.targetAt.getTime() - now.getTime()) / DAY);
+    if (days > 30) continue;
+    const legal = w.targetKind === "legal_expiry";
+    const past = days < 0;
+    out.push({
+      key: `wallet:${w.holdingRef}:${w.targetKind}`, tenantId: w.tenantId, category: "workforce", severity: past ? (legal ? "high" : "medium") : days <= 7 ? "high" : "medium",
+      title: legal ? (past ? `${w.displayName} expired — employee ${w.userId}` : `${w.displayName} expires in ${days} day(s) — employee ${w.userId}`)
+        : `Company policy review ${past ? "overdue" : `due in ${days} day(s)`}: ${w.displayName} — employee ${w.userId}`,
+      reason: legal ? `Verified certificate expires ${w.targetAt.toISOString().slice(0, 10)}` : `Company-policy review date ${w.targetAt.toISOString().slice(0, 10)} — not a legal expiry`,
+      subjectType: "wallet_holding", subjectId: w.holdingRef, action: legal ? "Arrange renewal / request training" : "Schedule the company review",
+      deepLink: { portal: "training_academy", route: `/training/compliance?user=${w.userId}&code=${w.code}` }, requiredPermission: "training.wallet.manage",
+      since: null, dueAt: w.targetAt,
+    });
+    // Operationally relevant: a dispatch requirement names this code and it is within two weeks or gone.
+    if (legal && w.boundToDispatch && days <= 14) {
+      out.push({
+        key: `wallet-dispatch:${w.holdingRef}`, tenantId: w.tenantId, category: "dispatch", severity: past ? "high" : "medium",
+        title: `${w.displayName} ${past ? "expired" : `expires in ${days} day(s)`} — employee ${w.userId} is bound to dispatch requirements that need it`,
+        reason: "Only work requiring this credential is affected; other work is not grounded", subjectType: "wallet_holding", subjectId: w.holdingRef,
+        action: "Plan assignments around it or confirm a verified renewal", deepLink: { portal: "dispatch_operations", route: `/readiness?user=${w.userId}` },
+        requiredPermission: "dispatch.evaluate", since: null, dueAt: w.targetAt,
+      });
+    }
+  }
+  // 0187 — the renewal machinery failed. SYSTEM FAILURE: it says nothing about the credential.
+  for (const f of s.trainingSweepFailures ?? []) {
+    out.push({
+      key: `sweep-failure:${f.runRef}:${f.failureKind}:${f.subjectRef ?? "-"}`, ...(f.tenantId ? { tenantId: f.tenantId } : {}), category: "workforce", severity: "high",
+      title: `SYSTEM FAILURE — renewal sweep: ${f.failureKind.replaceAll("_", " ").toLowerCase()}`,
+      reason: describeFailure({ kind: f.failureKind as SweepFailure["kind"], tenantId: f.tenantId, subjectRef: f.subjectRef, detail: f.detail }),
+      subjectType: "scheduled_job_run", subjectId: f.runRef, action: "Investigate the failed step; the next scheduled run retries it",
+      deepLink: { portal: "training_academy", route: `/training/compliance?run=${f.runRef}` }, requiredPermission: "training.wallet.manage", since: f.at, dueAt: null,
+    });
+  }
+  for (const u of s.walletUnverified ?? []) {
+    out.push({
+      key: `wallet:${u.holdingRef}:verify`, tenantId: u.tenantId, category: "workforce", severity: "low",
+      title: `${u.code} uploaded — verification required (employee ${u.userId})`, reason: "An uploaded certificate is not a verified credential and satisfies nothing until checked",
+      subjectType: "wallet_holding", subjectId: u.holdingRef, action: "Verify against the document or issuer, or reject",
+      deepLink: { portal: "training_academy", route: `/training/compliance?holding=${u.holdingRef}` }, requiredPermission: "training.wallet.verify", since: u.recordedAt, dueAt: null,
+    });
+  }
+  for (const h of s.trainingHandoffs ?? []) {
+    if (!["REQUESTED", "ADMIN_REVIEW", "DOCUMENT_UPLOADED_UNVERIFIED", "UNKNOWN"].includes(h.status)) continue;
+    out.push({
+      key: `handoff:${h.handoffRef}`, tenantId: h.tenantId, category: "workforce", severity: h.dueAt && h.dueAt.getTime() - now.getTime() < 14 * DAY ? "high" : "medium",
+      title: `Training request ${h.code} — employee ${h.userId} (${h.status.replaceAll("_", " ").toLowerCase()})`, reason: "External training LeaseOS cannot issue; the office arranges it",
+      subjectType: "training_handoff", subjectId: h.handoffRef, action: h.status === "DOCUMENT_UPLOADED_UNVERIFIED" ? "Verify the uploaded certificate" : "Select a provider and book",
+      deepLink: { portal: "training_academy", route: `/training/requests/${h.handoffRef}` }, requiredPermission: "training.handoff.manage", since: h.requestedAt, dueAt: h.dueAt,
+    });
+  }
+
   for (const a of s.ungatedAssignments) {
     out.push({
       key: `ungated:${a.jobUnitId}`, category: "dispatch", severity: a.finding.includes("blocked") ? "high" : "medium",
@@ -534,6 +609,11 @@ export function visibleTo(args: { exceptions: readonly Exception[]; userId: numb
   return args.exceptions.filter(x => may(x.requiredPermission));
 }
 
+/** 0172 — drop exceptions that name another organization's records. Untagged ones pass unchanged. */
+export function forTenant(xs: readonly Exception[], tenantId: string): Exception[] {
+  return xs.filter(x => x.tenantId === undefined || x.tenantId === tenantId);
+}
+
 export function summarize(xs: readonly Exception[]): { total: number; bySeverity: Record<ExceptionSeverity, number>; byCategory: Partial<Record<ExceptionCategory, number>>; headline: string } {
   const bySeverity: Record<ExceptionSeverity, number> = { critical: 0, high: 0, medium: 0, low: 0 };
   const byCategory: Partial<Record<ExceptionCategory, number>> = {};
@@ -571,3 +651,47 @@ export function automationPolicyExceptions(
     dueAt: null,
   }));
 }
+
+/* ------------------------------------------------------------------ */
+/* 0187 — tenancy of every source, stated rather than inferred         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * How each Exception Centre source is bounded to an organization. `loadExceptionSources(scope)` applies
+ * the rule named here in the query itself; `exceptionSourceTenancy.test.ts` fails if a source is added
+ * to `ExceptionSources` without an entry. Absence of an organization column is never read as "global":
+ * a source is global only when it says so here, with the reason.
+ */
+export type SourceTenancy =
+  | { kind: "org_scoped"; via: string }
+  | { kind: "user_scoped"; via: string }
+  | { kind: "global_reference"; reason: string };
+
+export const EXCEPTION_SOURCE_TENANCY: Record<Exclude<keyof ExceptionSources, "now">, SourceTenancy> = {
+  criticalDefects: { kind: "org_scoped", via: "maintenanceDefects.unitId → coreRecordOwnership(unit)" },
+  roadsideOpen: { kind: "org_scoped", via: "roadsideServiceEvents.unitId → coreRecordOwnership(unit)" },
+  vendorBills: { kind: "org_scoped", via: "vendorBills.financialEntityId → financialEntities.orgRef" },
+  purchaseRequests: { kind: "org_scoped", via: "purchaseAuthorizations.financialEntityId → financialEntities.orgRef" },
+  credentialsAwaitingVerification: { kind: "org_scoped", via: "complianceDocuments filtered by credentialOwner before projection" },
+  credentialVerdicts: { kind: "org_scoped", via: "document histories for the scoped credential owners, evaluated by complianceRequirementValidity" },
+  integrationHub: { kind: "org_scoped", via: "dead letters, connectors and conflicts filtered by the acting orgRef" },
+  aiProposals: { kind: "org_scoped", via: "assistantProposals job → trip → unit ownership; none of those: single tenant only" },
+  aiQuestions: { kind: "user_scoped", via: "assistantQuestions.askedToUserId is a member of the organization" },
+  syncConflicts: { kind: "org_scoped", via: "syncConflicts.fieldDeviceId → fieldDevices.orgRef" },
+  revokedDevicesWithQueue: { kind: "org_scoped", via: "fieldDevices.orgRef" },
+  measurementDevices: { kind: "org_scoped", via: "measurementDevices.financialEntityId → financialEntities.orgRef" },
+  openCalibrationSweeps: { kind: "org_scoped", via: "calibrationSweeps → measurementDevices.financialEntityId" },
+  insurancePolicies: { kind: "org_scoped", via: "insurancePolicies.financialEntityId → financialEntities.orgRef" },
+  carrierProfileReviews: { kind: "org_scoped", via: "carrierProfileReviews.financialEntityId → financialEntities.orgRef (before the limit)" },
+  ungatedAssignments: { kind: "org_scoped", via: "jobUnits.jobId → jobs.orgRef" },
+  statementsWithFindings: { kind: "org_scoped", via: "fuelStatements.financialEntityId → financialEntities.orgRef" },
+  tanksOutOfTolerance: { kind: "org_scoped", via: "bulkFuelTanks.financialEntityId → financialEntities.orgRef" },
+  periodsSoftClosed: { kind: "org_scoped", via: "periodCloses.financialEntityId → financialEntities.orgRef" },
+  inspectorRequests: { kind: "user_scoped", via: "academyInspectorRequests.subjectUserId is a member of the organization" },
+  securityIncidents: { kind: "org_scoped", via: "securityIncidents.orgRef" },
+  facilityDirectory: { kind: "global_reference", reason: "the disposal-facility directory is shared regulatory reference data (AER/OGL licences); it names facilities, not any company's employees, jobs or money, and is gated by facility.directory.review" },
+  walletRenewals: { kind: "org_scoped", via: "workerQualifications.tenantId; Academy certificates by the holder's membership" },
+  walletUnverified: { kind: "org_scoped", via: "workerQualifications.tenantId" },
+  trainingHandoffs: { kind: "org_scoped", via: "externalTrainingHandoffs.tenantId" },
+  trainingSweepFailures: { kind: "org_scoped", via: "tenant feeds include only failures with an explicit matching tenant ID; tenantless aggregate diagnostics and scheduled-run history are platform-only" },
+};

@@ -24,7 +24,9 @@ import { z } from "zod";
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { getDb, userInScope } from "./db";
-import { crewMembers, crews, leaveRequests, shiftInterests, shiftPosts } from "../drizzle/schema";
+import { academyAssignments, academyCourses, academyCourseVersions, crewMembers, crews, externalTrainingHandoffs, leaveRequests, shiftInterests, shiftPosts } from "../drizzle/schema";
+import { employerReviewDate, policyFor } from "./_core/credentialLifecycle";
+import { settingsFor, tenantSettings } from "./trainingWalletService";
 import { resolveActingScope } from "./_core/actingScope";
 import type { DbOrTx } from "./_core/dbTypes";
 import {
@@ -74,13 +76,28 @@ async function buildEvents(d: DbOrTx, args: { tenantId: string; forUserId: numbe
   // organization). One event per qualification code, for the record that governs it; only verified
   // records appear, as before.
   const quals = await effectiveQualifications(d, { tenantId: args.tenantId, userId: args.forUserId, at: args.from });
+  const walletSettings = await tenantSettings(d, args.tenantId);
   for (const q of quals) {
     if (!q.source || q.state === "none" || q.state === "unverified" || q.state === "rejected") continue;
+    const policy = policyFor(q.code);
+    if (policy?.lifecycle === "no_expiry_endorsement") continue;
+    if (policy?.lifecycle === "employer_review") {
+      const reviewAt = employerReviewDate(q.issuedAt ?? q.recordedAt, settingsFor(walletSettings, q.code).employerReviewMonths);
+      if (reviewAt && reviewAt >= args.from && reviewAt <= args.to) {
+        events.push(project({
+          layer: "training", title: `Company policy review: ${policy.displayName}`, detail: "Company policy — not a legal expiry",
+          at: reviewAt, endsAt: null, allDay: true,
+          severity: severityOf({ dueAt: reviewAt, now: args.from, blocksWork: false }), visibility: "operational", ownerUserId: q.userId,
+          source: { sourceType: q.legacyFallback ? "workerQualification" : "academyQualification", sourceRef: q.sourceRef!, generatedBy: "qualification_review_projection" },
+        }));
+      }
+      continue;
+    }
     if (q.expiresAt && (q.expiresAt < args.from || q.expiresAt > args.to)) continue;
     events.push(project({
       layer: "compliance",
       title: q.expiresAt ? `${q.code} expires` : `${q.code} — no expiry recorded`,
-      detail: q.certificateNumber ?? q.academyQualificationRef,
+      detail: null,
       at: q.expiresAt ?? args.from, endsAt: null, allDay: true,
       // blocksWork is true: a ticket the work requires is a blocking expiry.
       severity: severityOf({ dueAt: q.expiresAt, now: args.from, blocksWork: true }),
@@ -90,6 +107,37 @@ async function buildEvents(d: DbOrTx, args: { tenantId: string; forUserId: numbe
         sourceType: q.source === "ACADEMY_QUALIFICATION" ? "academyQualification" : "workerQualification",
         sourceRef: q.sourceRef!, generatedBy: "qualification_projection",
       },
+    }));
+  }
+
+  /* 0172 — external training appointments, from the handoff that owns them. A booking is not a
+     credential; the event says so and points back to the request. */
+  const booked = await d.select().from(externalTrainingHandoffs).where(and(
+    eq(externalTrainingHandoffs.tenantId, args.tenantId),
+    eq(externalTrainingHandoffs.userId, args.forUserId),
+    lte(externalTrainingHandoffs.appointmentAt, args.to),
+    gte(externalTrainingHandoffs.appointmentAt, args.from),
+  )).limit(100);
+  for (const b of booked) {
+    if (!b.appointmentAt || b.status === "CANCELLED" || b.status === "NOT_REQUIRED") continue;
+    events.push(project({
+      layer: "training", title: `Training appointment: ${policyFor(b.qualificationCode)?.displayName ?? b.qualificationCode}`,
+      detail: "External training booking — the credential counts only once its certificate is verified",
+      at: b.appointmentAt, endsAt: b.appointmentEndsAt, allDay: false, severity: "informational", visibility: "operational", ownerUserId: b.userId,
+      source: { sourceType: "externalTrainingHandoff", sourceRef: b.handoffRef, generatedBy: "training_handoff_projection" },
+    }));
+  }
+
+  /* 0172 — Academy course due dates, from the assignment that owns them. */
+  const due = await d.select({ ref: academyAssignments.assignmentRef, dueAt: academyAssignments.dueAt, status: academyAssignments.status, userId: academyAssignments.userId, title: academyCourses.title })
+    .from(academyAssignments).innerJoin(academyCourseVersions, eq(academyCourseVersions.id, academyAssignments.courseVersionId)).innerJoin(academyCourses, eq(academyCourses.id, academyCourseVersions.courseId))
+    .where(and(eq(academyAssignments.userId, args.forUserId), lte(academyAssignments.dueAt, args.to), gte(academyAssignments.dueAt, args.from))).limit(100);
+  for (const a of due) {
+    if (!a.dueAt || a.status === "completed" || a.status === "cancelled") continue;
+    events.push(project({
+      layer: "training", title: `${a.status === "practical_pending" ? "Practical evaluation due" : "Course due"}: ${a.title}`, detail: null,
+      at: a.dueAt, endsAt: null, allDay: true, severity: severityOf({ dueAt: a.dueAt, now: args.from, blocksWork: false }), visibility: "operational", ownerUserId: a.userId,
+      source: { sourceType: "academyAssignment", sourceRef: a.ref, generatedBy: "academy_due_projection" },
     }));
   }
 

@@ -2,6 +2,10 @@
 
 Cataloged **46 canonical document definitions** from **81 source artifacts** across **10 uploaded template collections**.
 
+## Supplemental business and project forms
+
+The [general business and project forms](reference/leaseos_general_business_project_documents_templates/README.md) are blank reference PDFs. The collection includes ten templates and a master index. Consider the existing definitions, numbering policy and applicable jurisdiction before adopting a form. These PDFs are reference material outside the canonical catalog counts above.
+
 ## Core import rule
 
 **A template is optional.** Every definition must support Document Control without requiring a LeaseOS-generated template. A company may use the LeaseOS template, map its own template, or scan/import an external document while preserving issuer/provenance and external sequence numbers.

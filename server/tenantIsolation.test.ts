@@ -16,7 +16,9 @@ const schema = readFileSync("drizzle/schema.ts", "utf8");
 
 function tablesWithTenant(): { table: string; notNull: boolean }[] {
   const out: { table: string; notNull: boolean }[] = [];
-  const re = /export const \w+ = mysqlTable\("(\w+)", \{([\s\S]*?)\n\}\);/g;
+  // 0172: also match a table declared with an index callback — `}, t => [...]);` — which the
+  // earlier pattern skipped, hiding any tenant column on such a table from this pin.
+  const re = /export const \w+ = mysqlTable\("(\w+)", \{([\s\S]*?)\n\}(?:, [^\n]*)?\);/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(schema))) {
     const [, table, body] = m;
@@ -38,10 +40,11 @@ describe("the tenant surface is known", () => {
     // is what happened when leaveRequests arrived and this test failed first,
     // and again when AIL-1A (0252) gave assistantProposals an owner, and when AIL-1B (0253) added
     // organizationKnowledgeEntries, which is born with one.
-    expect(scoped).toHaveLength(21);
+    // Training adds credentialCompanySettings and externalTrainingHandoffs.
+    expect(scoped).toHaveLength(23);
     expect(scoped.map(t => t.table).sort()).toEqual([
-      "agentRuns", "assistantProposals", "assistantQueries", "billingAuthorityBands", "crews", "domainEventOutbox", "enforcementEvents",
-      "knowledgePassages", "leaveRequests", "messageChannels", "oosReleasePolicies", "operationalTasks", "organizationKnowledgeEntries", "outOfServiceOrders",
+      "agentRuns", "assistantProposals", "assistantQueries", "billingAuthorityBands", "credentialCompanySettings", "crews", "domainEventOutbox", "enforcementEvents",
+      "externalTrainingHandoffs", "knowledgePassages", "leaveRequests", "messageChannels", "oosReleasePolicies", "operationalTasks", "organizationKnowledgeEntries", "outOfServiceOrders",
       "retrievalMeasurements", "retrievalProbes", "shiftPosts", "workerQualifications", "workflowInstances", "workflowNotifications",
       "workflowRules",
     ]);
@@ -54,7 +57,7 @@ describe("the tenant surface is known", () => {
     // column would be a second place for the answer to disagree.
     expect(scoped.map(t => t.table)).not.toContain("shiftInterests");
     expect(scoped.filter(t => t.notNull).map(t => t.table).sort()).toEqual([
-      "domainEventOutbox", "operationalTasks", "organizationKnowledgeEntries", "workflowInstances", "workflowNotifications",
+      "credentialCompanySettings", "domainEventOutbox", "externalTrainingHandoffs", "operationalTasks", "organizationKnowledgeEntries", "workflowInstances", "workflowNotifications",
     ]);
     // assistantProposals is nullable only together with `legacy_unresolved` (0252's CHECK): a legacy
     // row whose owner was never proved, which strict equality leaves visible to nobody.

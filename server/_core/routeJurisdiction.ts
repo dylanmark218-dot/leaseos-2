@@ -48,6 +48,8 @@ export type SegmentJurisdictionEvidence = {
   sourceVerified: boolean;
   /** A segment that itself crosses a boundary, when boundary geometry can say so. */
   crossing: { fromProvince: string | null; toProvince: string | null } | null;
+  /** All jurisdictions traversed by a crossing segment; optional for legacy evidence producers. */
+  jurisdictionCandidates?: readonly string[];
   evidenceRefs: readonly string[];
 };
 
@@ -95,7 +97,10 @@ export function aggregateRouteJurisdictions(evidence: readonly SegmentJurisdicti
       }
       if (e.crossing) {
         crossed = true;
-        for (const side of [e.crossing.fromProvince, e.crossing.toProvince]) { const c = canonicalJurisdiction(side); if (c) jurisdictions.add(c); }
+        const candidates = e.jurisdictionCandidates?.length
+          ? e.jurisdictionCandidates
+          : [e.crossing.fromProvince, e.crossing.toProvince];
+        for (const side of candidates) { const c = canonicalJurisdiction(side); if (c) jurisdictions.add(c); }
       }
       // An unverified source is a hint: it can say probable at most.
       const rank = Math.min(RANK[e.confidence], e.sourceVerified ? RANK.confirmed : RANK.probable);

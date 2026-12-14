@@ -25,6 +25,7 @@ overrides:
   proxy-addr@<2.0.8: ^2.0.8
   source-map-js@<1.2.2: ^1.2.2
   vitest>tinypool: 2.1.2
+  'axios>follow-redirects': ^1.16.2
   ws@>=8.0.0 <8.23.0: ^8.23.0
 patchedDependencies:
   wouter@3.7.1: patches/wouter@3.7.1.patch

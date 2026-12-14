@@ -18,6 +18,7 @@ import { appRouter } from "./routers";
 import { actingScopeFor, getDb } from "./db";
 import { entityIdsInScope } from "./_core/entityScope";
 import { loadExceptionSources } from "./surfacesService";
+import { RENEWAL_SWEEP_JOB } from "./renewalOperations";
 import { ownerOf } from "./exceptionScope";
 import type { ExceptionSources } from "./_core/exceptionCentre";
 
@@ -83,6 +84,10 @@ const KEYS: { [K in keyof ExceptionSources]?: (s: ExceptionSources) => string[] 
   carrierProfileReviews: s => s.carrierProfileReviews.map(x => x.reviewRef),
   inspectorRequests: s => s.inspectorRequests.map(x => x.requestRef),
   securityIncidents: s => (s.securityIncidents ?? []).map(x => x.incidentRef),
+  walletRenewals: s => (s.walletRenewals ?? []).map(x => x.holdingRef),
+  walletUnverified: s => (s.walletUnverified ?? []).map(x => x.holdingRef),
+  trainingHandoffs: s => (s.trainingHandoffs ?? []).map(x => x.handoffRef),
+  trainingSweepFailures: s => (s.trainingSweepFailures ?? []).map(x => x.runRef),
   ungatedAssignments: s => s.ungatedAssignments.map(x => `${x.jobUnitId}`),
   statementsWithFindings: s => s.statementsWithFindings.map(x => x.statementRef),
   tanksOutOfTolerance: s => s.tanksOutOfTolerance.map(x => x.tankRef),
@@ -97,6 +102,21 @@ const cases = {} as Record<Source, Case>;
 let extraCreds: { credUserA: string; credTrailerA: string; credJobB: string };
 const verdictKey = new Map<string, string>();
 const ref = (p: string) => `${p}-${rnd()}`;
+
+async function trainingSources(tenantId: string, userId: number) {
+  const walletRenewals = ref("HOLD"), walletUnverified = ref("UPLOAD");
+  const trainingHandoffs = ref("HANDOFF"), trainingSweepFailures = ref("RUN");
+  await ins(`INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, verifiedByUserId, verifiedAt, expiresAt, recordedByUserId, recordedAt) VALUES
+    (?, ?, ?, 'FIRST_AID', 'verified', 1, NOW(), DATE_ADD(NOW(), INTERVAL 5 DAY), ?, NOW()),
+    (?, ?, ?, 'H2S_ALIVE', 'unverified', NULL, NULL, NULL, ?, NOW())`,
+    [walletRenewals, tenantId, userId, userId, walletUnverified, tenantId, userId, userId]);
+  await ins(`INSERT INTO externalTrainingHandoffs (handoffRef, tenantId, userId, qualificationCode, triggerKind, status, requestedByUserId, requestedAt, lastTransitionAt)
+    VALUES (?, ?, ?, 'H2S_ALIVE', 'employee_request', 'REQUESTED', ?, NOW(), NOW())`, [trainingHandoffs, tenantId, userId, userId]);
+  await ins(`INSERT INTO scheduledJobRuns (runRef, jobKey, slotKey, ownerId, status, startedAt, leaseUntil, failureCount, failuresJson)
+    VALUES (?, ?, ?, 'test', 'failed', NOW(), NOW(), 1, ?)`, [trainingSweepFailures, RENEWAL_SWEEP_JOB, trainingSweepFailures,
+    JSON.stringify([{ kind: "SWEEP_ABORTED", tenantId, subjectRef: null, detail: "test failure" }])]);
+  return { walletRenewals, walletUnverified, trainingHandoffs, trainingSweepFailures };
+}
 
 /** One fixture per source per owner. Returns the reference the source reports it under. */
 const make = {
@@ -191,6 +211,10 @@ d("TEN-EXC-1: every Exception Centre source is its organization's", () => {
       nobody: [await make.inspector(multi, await certificateOf(multi)), await make.inspector(a2, await certificateOf(b1)), await make.inspector(MISSING, MISSING)],
     };
     cases.securityIncidents = { a: await make.incident(A), b: await make.incident(B), nobody: [] };
+    const trainingA = await trainingSources(A, a2), trainingB = await trainingSources(B, b1);
+    for (const key of ["walletRenewals", "walletUnverified", "trainingHandoffs", "trainingSweepFailures"] as const) {
+      cases[key] = { a: trainingA[key], b: trainingB[key], nobody: [] };
+    }
     cases.ungatedAssignments = {
       a: await make.assignment(jA, uA, { operatorId: opA, checkOrg: A }), b: await make.assignment(jB, uB),
       nobody: [await make.assignment(jA, uB), await make.assignment(jA, uA, { operatorId: opB }), await make.assignment(jA, uA, { checkOrg: B }), await make.assignment(jA, uA, { checkOrg: null }), await make.assignment(MISSING, uA)],

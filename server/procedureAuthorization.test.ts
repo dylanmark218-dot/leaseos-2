@@ -102,6 +102,7 @@ const safetyProgramRouter = readFileSync("server/safetyProgramRouter.ts", "utf8"
 const sourceRegistryRouter = readFileSync("server/sourceRegistryRouter.ts", "utf8");   // approved external source registry (0233)
 // Analytics Checkpoint B: read-only metrics over existing records.
 const analyticsRouter = readFileSync("server/analyticsRouter.ts", "utf8");
+const trainingWalletRouter = readFileSync("server/trainingWalletRouter.ts", "utf8");
 const inventory = readFileSync("PROCEDURE_AUTHORIZATION_INVENTORY.md", "utf8");
 const dataSources = readFileSync("DATA_SOURCES.md", "utf8");
 
@@ -110,7 +111,7 @@ const dataSources = readFileSync("DATA_SOURCES.md", "utf8");
  * payrollRouter.ts both draw from it. Checking only one would let a declared
  * permission go unwired without anyone noticing.
  */
-const OPERATIONAL_SOURCES = [routers, peopleRouter, automationPolicyRouter, restrictedVaultRouter, payrollRouter, payrollCompensationRouter, payrollScheduleRouter, payrollTimeRouter, payrollExpenseRouter, sourceRegistryRouter, portalFundingRouter, purchasingRouter, deviceRouter, complianceRouter, requirementRouter, insuranceRouter, surfacesRouter, widgetsRouter, manifestCustodyRouter, securityIncidentsRouter, commercialOfficeRouter, facilityDirectoryRouter, dispatchRouter, iftaRouter, fuelOpsRouter, periodRouter, gstRouter, cashRouter, commercialRouter, closeoutRouter, shopRouter, assetRouter, projectRouter, integrationRouter, integrationHubRouter, telematicsRouter, workforceRouter, auditRouter, spatialRouter, commercialSetupRouter + customerCommercialRouter + invoicingRouter + geoRouter + commsRouter + hosRouter + enforcementRouter + timeOffRouter + openShiftsRouter + crewRouter + calendarRouter + readinessRouter + messageBoardRouter + agentRouter + liveAssistRouter + assistantAskRouter + companyKnowledgeRouter + contractorOperationsRouter + trainingAcademyRouter + paperworkRouter + documentControlRouter + attestRouter + clientServicesRouter + sourceProfileRouter + marketplaceRouter + eldRouter, maintenanceRouter, fleetPortfolioRouter + fleetAssetRouter + driverPortfolioRouter + safetyProgramRouter + analyticsRouter, billingRouter].join("\n");
+const OPERATIONAL_SOURCES = [routers, peopleRouter, automationPolicyRouter, restrictedVaultRouter, payrollRouter, payrollCompensationRouter, payrollScheduleRouter, payrollTimeRouter, payrollExpenseRouter, sourceRegistryRouter, portalFundingRouter, purchasingRouter, deviceRouter, complianceRouter, requirementRouter, insuranceRouter, surfacesRouter, widgetsRouter, manifestCustodyRouter, securityIncidentsRouter, commercialOfficeRouter, facilityDirectoryRouter, dispatchRouter, iftaRouter, fuelOpsRouter, periodRouter, gstRouter, cashRouter, commercialRouter, closeoutRouter, shopRouter, assetRouter, projectRouter, integrationRouter, integrationHubRouter, telematicsRouter, workforceRouter, auditRouter, spatialRouter, commercialSetupRouter + customerCommercialRouter + invoicingRouter + geoRouter + commsRouter + hosRouter + enforcementRouter + timeOffRouter + openShiftsRouter + crewRouter + calendarRouter + readinessRouter + messageBoardRouter + agentRouter + liveAssistRouter + assistantAskRouter + companyKnowledgeRouter + contractorOperationsRouter + trainingAcademyRouter + trainingWalletRouter + paperworkRouter + documentControlRouter + attestRouter + clientServicesRouter + sourceProfileRouter + marketplaceRouter + eldRouter, maintenanceRouter, fleetPortfolioRouter + fleetAssetRouter + driverPortfolioRouter + safetyProgramRouter + analyticsRouter, billingRouter].join("\n");
 
 const countBuilders = (src: string, builder: string) =>
   (src.match(new RegExp(`\\w+:\\s*${builder}\\b`, "g")) ?? []).length;
@@ -176,11 +177,10 @@ describe("records surface is fully role-authorized", () => {
 });
 
 /**
- * Builders that enforce the declared domain permission: `roleProcedure`, and (F1.3) the mixed builder for
- * procedures serving one organization's row and the global one — it enforces the same permission for the
- * organization's row and during bootstrap, and platform authority for the global row.
+ * Builders that enforce declared authority: `roleProcedure`, F1.3's mixed builder for organization/global
+ * records, and `platformAuthorityProcedure` for a global operation with no organization-scoped alternative.
  */
-const ROLE_GATED = /(?:roleProcedure|platformOrOrganizationProcedure)\("([^"]+)"/g;
+const ROLE_GATED = /(?:roleProcedure|platformOrOrganizationProcedure|platformAuthorityProcedure)\("([^"]+)"/g;
 
 describe("migrated operational procedures", () => {
   it("gates every declared operational procedure in routers.ts", () => {
@@ -210,12 +210,12 @@ describe("migrated operational procedures", () => {
     // 40-procedure payroll/finance surface, all gated from the start.
     // 85 operational + 40 payroll/finance + 10 portals/funding + 9 roadside/purchasing/AP + 6 devices/sync + 9 compliance + 6 requirement/calibration + 12 insurance.
     // The merged surface includes 18 clientServices.* (0245), 36 marketplace.* (#109), 8 Live Assist, 2 paperwork, 23 Document Control, and 10 auth-workspace procedures.
-    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1057);   // + sourceRegistry.usage   // payroll P3 + P4: +15 payrollTime.*, +3 payrollSchedule.{payGroupsList,payGroupSave,profileAssignPayGroup}, +11 payrollExpense.*;   // AIL-1B: +5 companyKnowledge.*;   // 0242: +10 fleet.* asset core (server/fleetAssetRouter.ts);   // Integration Checkpoint 2 (0250): +5 sourceProfile.{list,get,create,factRecord,factReview};   // v23.32 billing (0247): +38 billing.*;   // DC-G (0244): +1 commercialOffice.disposalTicketVerify (disposal.verify);   // Analytics Checkpoint B: +5 analytics.{catalog,metric,drilldown,mine,mineDrilldown};   // ELD: +5 eld.{eventsAppend,deviceIntegrity,hosStatus,dutyDayDesignate,dutyDayHistory} on top of main;   // 0245 (client-services): +18 clientServices.{jobCustomerAssign,trackingLink*,document*,ticket*,lineUpdate,auditTrail,auditVerify}. Marketplace (#109): +36 marketplace.* (0237–0240). Plus every count below, already on main.   // SEC-1: +1 securityIncidents.statusChange (state moves under incident.review, split from timelineAppend);   // 0233: +16 sourceRegistry.* (approved external source registry);   // 0228: +38 safetyProgram.* (Safety & Compliance Program Builder);   // driver portfolio (#16): +17 driverPortfolio.*;   // payroll P2: +12 payrollSchedule.*;   // payroll P1: +11 payrollCompensation.*;   // payroll P0: +3 payroll.{runCollect,runSubmit,earningApprove};   // 0221: +7 maintenance.{defectReport,defectTriage,defectSendToShop,taskAdd,taskSetStatus,returnToService,defectHistory} (fleet maintenance CP2);   // 0200: +9 fleet.{unitState,holdList,holdPlace,holdRelease,meterReadings,meterProgress,meterRecord,meterDecide,history} (portfolio foundation);   // 0199: +3 maintenance.{workOrderAssignment,workOrderAssign,workOrderCancel} (fleet maintenance CP1);   // SA1: +14 attest.* (server/attestRouter.ts);   // merge of main (b35bac4) into #59: main 723 + #59's 21 (7 board.*, 14 shifts.*);   // v23.31: +40 customerCommercial.* (customers, contacts, contracts, rate sheets, job commercial basis, expiry sweep);   // Canadian provider runtime: +1 geo.transportFeeds (read-only feed health and attribution, under geo.source.review);   // Integration Hub: +29 integrationHub.*
+    expect(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length).toBe(1099);   // +42 training wallet and Academy; payroll P3 + P4: +15 payrollTime.*, +3 payrollSchedule.{payGroupsList,payGroupSave,profileAssignPayGroup}, +11 payrollExpense.*;   // AIL-1B: +5 companyKnowledge.*;   // 0242: +10 fleet.* asset core (server/fleetAssetRouter.ts);   // Integration Checkpoint 2 (0250): +5 sourceProfile.{list,get,create,factRecord,factReview};   // v23.32 billing (0247): +38 billing.*;   // DC-G (0244): +1 commercialOffice.disposalTicketVerify (disposal.verify);   // Analytics Checkpoint B: +5 analytics.{catalog,metric,drilldown,mine,mineDrilldown};   // ELD: +5 eld.{eventsAppend,deviceIntegrity,hosStatus,dutyDayDesignate,dutyDayHistory} on top of main;   // 0245 (client-services): +18 clientServices.{jobCustomerAssign,trackingLink*,document*,ticket*,lineUpdate,auditTrail,auditVerify}. Marketplace (#109): +36 marketplace.* (0237–0240). Plus every count below, already on main.   // SEC-1: +1 securityIncidents.statusChange (state moves under incident.review, split from timelineAppend);   // 0233: +16 sourceRegistry.* (approved external source registry);   // 0228: +38 safetyProgram.* (Safety & Compliance Program Builder);   // driver portfolio (#16): +17 driverPortfolio.*;   // payroll P2: +12 payrollSchedule.*;   // payroll P1: +11 payrollCompensation.*;   // payroll P0: +3 payroll.{runCollect,runSubmit,earningApprove};   // 0221: +7 maintenance.{defectReport,defectTriage,defectSendToShop,taskAdd,taskSetStatus,returnToService,defectHistory} (fleet maintenance CP2);   // 0200: +9 fleet.{unitState,holdList,holdPlace,holdRelease,meterReadings,meterProgress,meterRecord,meterDecide,history} (portfolio foundation);   // 0199: +3 maintenance.{workOrderAssignment,workOrderAssign,workOrderCancel} (fleet maintenance CP1);   // SA1: +14 attest.* (server/attestRouter.ts);   // merge of main (b35bac4) into #59: main 723 + #59's 21 (7 board.*, 14 shifts.*);   // v23.31: +40 customerCommercial.* (customers, contacts, contracts, rate sheets, job commercial basis, expiry sweep);   // Canadian provider runtime: +1 geo.transportFeeds (read-only feed health and attribution, under geo.source.review);   // Integration Hub: +29 integrationHub.*; sourceRegistry.usage merged from main.
     expect(UNREVIEWED_BASELINE).toBe(0);
   });
 
   it("wires exactly as many roleProcedures as it declares permissions for", () => {
-    const wired = (OPERATIONAL_SOURCES.match(/(?:roleProcedure|platformOrOrganizationProcedure)\(/g) ?? []).length;
+    const wired = (OPERATIONAL_SOURCES.match(/(?:roleProcedure|platformOrOrganizationProcedure|platformAuthorityProcedure)\(/g) ?? []).length;
     expect(wired).toBe(Object.keys(OPERATIONAL_PROCEDURE_PERMISSIONS).length);
   });
 
@@ -347,7 +347,14 @@ describe("migrated operational procedures", () => {
 });
 
 describe("the data source document matches the seeded registry", () => {
-  it("states the number of verified and unverified seeds", () => {
+  it("states the corrected count of ten verified and twenty-seven unverified", () => {
+    // The research summary said nine of eleven were clean; three were unresolved,
+    // so it was eight. v22.17 added six spectrum and coverage sources, none of
+    // them licence-cleared, so nine are now blocked. The document and the seed
+    // must agree or a future reader trusts the wrong number. The Canadian 511 tranche cleared two
+    // (Ontario, Québec) and blocked five (MB, NB, YT, NL, SK). 0233 registered the facility directory's
+    // two regulator GIS services (SK Petroleum, BCER); the September catalogue tranche added seven
+    // more unverified candidates, bringing the total to 27.
     expect(dataSources).toContain("Ten verified, twenty-seven unverified");
     expect(VERIFIED_DATA_SOURCES).toHaveLength(10);
     expect(UNVERIFIED_DATA_SOURCES).toHaveLength(27);

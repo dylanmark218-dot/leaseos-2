@@ -379,6 +379,21 @@ training academy, auth workspace, client portal), `0178`–`0183` (document cont
 
 * **2026-09-23 (0169 reconciliation)**: added the cross-repository 0169 row, the academy branch's
   `0174` collision (new since C1a), and 0179. No file renamed.
+
+## State at the training-compliance rebase (2026-09-24, `main` = `60f3899`)
+
+`main` migration head: **`0179_trip_stop_provenance.sql`**. The register scan found numbers up to `0186` claimed by open branches.
+
+| Number | Migration file | Branch | PR | Status | Collision | Intended resolution |
+|---|---|---|---|---|---|---|
+| 0172 | `0172_training_wallet_renewal_handoff.sql` | `claude/training-academy-workforce-q3mdse` | none | open branch | none (C1a moved to 0174) | keeps 0172 |
+| 0173 | `0173_wallet_history_guards.sql` | `claude/training-academy-workforce-q3mdse` | none | open branch | none | keeps 0173 |
+| ~~0174~~ → 0187 | `0187_training_compliance_operations.sql` | `claude/training-academy-workforce-q3mdse` | none | open branch | was with main's `0174_dispatch_override_provenance.sql` | **renumbered 0174 → 0187** at this branch's merge of main: the first number free on main and on every open branch |
+| ~~0175~~ → 0188 | `0188_source_review_history_guards.sql` | `claude/training-academy-workforce-q3mdse` | none | open branch | was with the `0175` files on driver-portfolio, client-portal and auth-workspace | **renumbered 0175 → 0188** alongside it |
+
+## Change log
+
+* **2026-09-24 (training-compliance rebase)**: `claude/training-academy-workforce-q3mdse` renamed its own unmerged `0174`/`0175` to `0187`/`0188`. Neither had been applied outside development and CI databases. No other branch was touched.
 * **2026-09-24 (ELD ledger rebase)**: the ELD branch renamed its own ledger migration `0179 → 0187`
   after PR #17 put `0179_trip_stop_provenance.sql` on main. Recorded the document-control branch's
   `0179` as a new collision with main. No other branch's file renamed.
