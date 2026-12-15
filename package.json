@@ -11,7 +11,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "eval:secretary": "tsx server/_core/ai/eval/runEval.ts",
-    "db:push": "drizzle-kit generate && drizzle-kit migrate",
+    "db:push": "tsx scripts/migrate.ts up",
     "routes:list": "tsx scripts/dev-routes.ts",
     "coverage:list": "tsx scripts/dev-coverage.ts",
     "test:devtools": "vitest run server/devDirectory.test.ts server/devExclusion.test.ts client/src/devtools",

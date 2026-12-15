@@ -1,7 +1,8 @@
 /**
  * Production migration runner (work-order item 26).
  *   pnpm tsx scripts/migrate.ts status            — applied / pending / drift
- *   pnpm tsx scripts/migrate.ts up [--dry-run]     — apply pending files in order; refuses on drift; stops at the first failure
+ *   pnpm tsx scripts/migrate.ts up [--dry-run]     — apply pending files in order, from the first on an empty database; refuses on drift
+ *                                                    and on tables no ledger row accounts for; stops at the first failure (`pnpm db:push`)
  *   pnpm tsx scripts/migrate.ts baseline --yes     — record every file as applied on a database that already carries the schema
  * DATABASE_URL names the database. MIGRATED_BY names the person or pipeline in the ledger.
  */

@@ -65,6 +65,24 @@ d("the ledger advances a database", () => {
     expect((await baseline(conn, dir, { appliedBy: "test" })).refused).toContain("not empty");
   }, 30_000);
 
+  it("refuses a database whose tables no ledger row accounts for, applies nothing, and accepts it once baselined", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mig-"));
+    writeFileSync(join(dir, "0001_x.sql"), "CREATE TABLE never_created (id int);\n");
+    const db4 = `${dbName}_u`;
+    await admin.query(`CREATE DATABASE \`${db4}\``);
+    const c4 = await mysql.createConnection({ uri: URL!.replace(/\/[^/?]+(\?|$)/, `/${db4}$1`) });
+    try {
+      await c4.query("CREATE TABLE built_elsewhere (id int)");
+      const refused = await migrateUp(c4, dir, { appliedBy: "test" });
+      expect(refused.refused).toContain("has 1 table(s) but its ledger is empty");
+      expect(refused.applied).toEqual([]);
+      const [t] = await c4.query("SHOW TABLES LIKE 'never_created'") as unknown as [unknown[]];
+      expect(t.length).toBe(0);
+      await baseline(c4, dir, { appliedBy: "test" });
+      expect(await migrateUp(c4, dir, { appliedBy: "test" })).toEqual({ applied: [], stoppedAt: null, refused: null });
+    } finally { await c4.end(); await admin.query(`DROP DATABASE \`${db4}\``); }
+  }, 30_000);
+
   it("baseline records every file without running it on a database whose ledger is empty", async () => {
     const dir = mkdtempSync(join(tmpdir(), "mig-"));
     writeFileSync(join(dir, "0001_x.sql"), "CREATE TABLE never_created (id int);\n");
