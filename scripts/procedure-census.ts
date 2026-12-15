@@ -69,6 +69,9 @@ export const KIND_CLASS = {
   // #61: a domain permission for an own-organization target, platform (or single-owner bootstrap)
   // authority for a global one, and a refusal otherwise — never ungated.
   platformOrOrganizationProcedure: "gated",
+  // Global configuration with no organization-scoped alternative. Platform authority is proved,
+  // recorded, and refused otherwise — a gate, not a bypass, so sites are not pinned as ungated.
+  platformAuthorityProcedure: "gated",
   publicProcedure: "ungated", adminProcedure: "ungated",
   // #64 (v23.26): signed in and audited, but no role or permission is checked, so every site is
   // pinned like a public one. Its names are also pinned in SESSION_PROCEDURE_PERMISSIONS.
