@@ -20,7 +20,7 @@ jobs:
   # The required status check is `CI / test`. Renaming this job renames that
   # check, so branch protection has to be updated in the same change.
   test:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
 
     # Disposable database. Everything below now runs — including the 15 DB
     # tests and the award concurrency suite, neither of which could execute
