@@ -223,7 +223,6 @@ export function AgentGoalsPage(props: {
               Hub session token
               <input
                 className="rounded-md border bg-background px-3 py-2"
-                type="password"
                 autoComplete="off"
                 value={tokenDraft}
                 onChange={event => setTokenDraft(event.target.value)}

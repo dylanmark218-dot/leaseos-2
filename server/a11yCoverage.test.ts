@@ -90,6 +90,7 @@ describe("the accessibility suite keeps up with the screens", () => {
       "client/src/components/ManusDialog.tsx",
       "client/src/components/Map.tsx",
       "client/src/contexts/ThemeContext.tsx",
+      "client/src/desktop/AgentGoalsPage.tsx",
       "client/src/hooks/useMobile.tsx",
       "client/src/pages/AssistantAsk.tsx",
       "client/src/pages/AssistantCalibration.tsx",
