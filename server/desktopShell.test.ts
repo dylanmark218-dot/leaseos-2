@@ -31,6 +31,7 @@ import {
   loadHubGoals,
   normalizeHubToken,
   resolveHubBaseUrl,
+  type HubResponse,
   type HubTransport,
 } from "@/desktop/hubGoals";
 
@@ -188,21 +189,22 @@ describe("the scaffold matches the contract", () => {
 describe("Agents Hub goals client", () => {
   const goal = { id: GOAL_ID, goal: "Find the startup command", status: "running", summary: "Working", steps_used: 1, max_steps: 6, future_field: true };
 
-  function scripted(handler: (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => { status: number; text: string; headers?: Record<string, string> } | Promise<never>): { transport: HubTransport; calls: string[] } {
+  const answered = (status: number, body: unknown, headers?: Record<string, string>): HubResponse => ({ status, text: JSON.stringify(body), headers });
+
+  function scripted(handler: (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => HubResponse): { transport: HubTransport; calls: string[] } {
     const calls: string[] = [];
     const transport: HubTransport = async (url, init) => {
       calls.push(`${init.method} ${url}`);
-      const result = await handler(url, init);
-      return result;
+      return handler(url, init);
     };
     return { transport, calls };
   }
 
   it("uses GET /api/goals when the hub speaks version 1, and ignores unknown fields", async () => {
     const { transport, calls } = scripted(url => {
-      if (url.endsWith("/api/version")) return { status: 200, text: JSON.stringify({ api_version: 1, service: "nexus-agent-hub", goals: { list: "GET /api/goals" } }), headers: { "X-Nexus-Api-Version": "1" } };
-      if (url.endsWith("/api/goals")) return { status: 200, text: JSON.stringify({ goals: [goal] }), headers: { "x-nexus-api-version": "1" } };
-      return { status: 500, text: "{}" };
+      if (url.endsWith("/api/version")) return answered(200, { api_version: 1, service: "nexus-agent-hub", goals: { list: "GET /api/goals" } }, { "X-Nexus-Api-Version": "1" });
+      if (url.endsWith("/api/goals")) return answered(200, { goals: [goal] }, { "x-nexus-api-version": "1" });
+      return answered(500, {});
     });
     const snapshot = await loadHubGoals({ baseUrl: "http://127.0.0.1:8787", token: TOKEN, transport });
     expect(calls).toEqual(["GET http://127.0.0.1:8787/api/version", "GET http://127.0.0.1:8787/api/goals"]);
@@ -212,8 +214,8 @@ describe("Agents Hub goals client", () => {
 
   it("reports a newer hub and still lists the goals it understands", async () => {
     const { transport, calls } = scripted(url => {
-      if (url.endsWith("/api/version")) return { status: 200, text: JSON.stringify({ api_version: 4, goals: { list: "GET /api/goals" } }) };
-      return { status: 200, text: JSON.stringify({ goals: [goal] }) };
+      if (url.endsWith("/api/version")) return answered(200, { api_version: 4, goals: { list: "GET /api/goals" } });
+      return answered(200, { goals: [goal] });
     });
     const snapshot = await loadHubGoals({ baseUrl: "http://127.0.0.1:8787", token: TOKEN, transport });
     expect(calls[1]).toBe("GET http://127.0.0.1:8787/api/goals");
@@ -223,9 +225,9 @@ describe("Agents Hub goals client", () => {
 
   it("a hub on current main has no version route, so the list stays GET /api/state", async () => {
     const { transport, calls } = scripted(url => {
-      if (url.endsWith("/api/version")) return { status: 404, text: JSON.stringify({ error: "API route not found." }) };
-      if (url.endsWith("/api/state")) return { status: 200, text: JSON.stringify({ goals: [goal], jobs: [] }) };
-      return { status: 500, text: "{}" };
+      if (url.endsWith("/api/version")) return answered(404, { error: "API route not found." });
+      if (url.endsWith("/api/state")) return answered(200, { goals: [goal], jobs: [] });
+      return answered(500, {});
     });
     const snapshot = await loadHubGoals({ baseUrl: "http://127.0.0.1:8787", token: TOKEN, transport });
     expect(calls).toEqual(["GET http://127.0.0.1:8787/api/version", "GET http://127.0.0.1:8787/api/state"]);
