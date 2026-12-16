@@ -55,6 +55,8 @@ import { sourceProfileProps } from "../test/sourceProfileFixtures";
 import { DevDirectoryView } from "../devtools/DevDirectoryView";
 import { devDirectoryProps, fixtureCoverage } from "../devtools/devDirectoryFixtures";
 import { BackendCoverageView } from "../devtools/BackendCoverageView";
+import { AgentGoalsPage } from "../desktop/AgentGoalsPage";
+import type { HubTransport } from "../desktop/hubGoals";
 
 /** Integration checkpoint 1 — the HOS showcase, on the real engine's answer for one demonstration scenario. */
 const hos = (key: HosScenarioKey, schedules: SchedulesOnRecord = { kind: "loading" }) => (
@@ -412,6 +414,24 @@ const workProps = (tab: WorkCalendarViewProps["tab"]): WorkCalendarViewProps => 
   onReminderAction: () => {}, actingReminder: false, onCreateReminder: async () => {}, creatingReminder: false,
 });
 
+function agentGoalsStore() {
+  return { get: () => null, set: () => {}, remove: () => {} };
+}
+
+/** The desktop goals screen. The hub is mocked so the rules see the screen, not a network call. */
+function agentGoalsTransport(state: "ready" | "down"): HubTransport {
+  return async url => {
+    if (state === "down") throw new TypeError("Failed to fetch");
+    if (url.endsWith("/api/version")) {
+      return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+    }
+    return {
+      status: 200,
+      text: JSON.stringify({ goals: [{ id: "cd".repeat(16), goal: "Find the startup command", status: "running", summary: "Working", steps_used: 1, max_steps: 6 }] }),
+    };
+  };
+}
+
 const surfaces = [
   { name: "work — calendar", render: () => render(<WorkCalendarView {...workProps("calendar")} />) },
   { name: "work — tasks", render: () => render(<WorkCalendarView {...workProps("tasks")} />) },
@@ -583,6 +603,9 @@ const surfaces = [
   { name: "verification queue", render: () => render(<VerificationQueuePanel items={verificationItems} onVerify={noop} onReject={noop} onRequestCorrection={noop} busy={false} />) },
   { name: "source review", render: () => render(<SourceReviewPanel sources={sourceRows} onAct={noop} busy={false} />) },
   { name: "system exceptions", render: () => render(<SystemExceptionsPanel runs={sweepRuns} exceptions={[{ key: "k", title: "SYSTEM FAILURE — renewal sweep", reason: "Says nothing about the credential." }]} notice="A failed run says nothing about any credential." />) },
+  // Desktop only. The hub is mocked, the same way the screen's own jsdom suite mocks it.
+  { name: "agent goals — hub not running", render: () => render(<AgentGoalsPage shell="tauri" transport={agentGoalsTransport("down")} storage={agentGoalsStore()} env={{}} pollMs={60_000} />) },
+  { name: "agent goals — a running goal", render: () => render(<AgentGoalsPage shell="tauri" transport={agentGoalsTransport("ready")} storage={agentGoalsStore()} env={{}} pollMs={60_000} />) },
 ];
 
 describe("WCAG A/AA, the rules a renderer-free environment can decide", () => {
