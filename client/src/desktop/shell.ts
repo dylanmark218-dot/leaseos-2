@@ -10,6 +10,7 @@
 
 import {
   CLIENT_CONTRACT_VERSION,
+  classifySendFailure,
   clientContractHeaders,
   enrolmentPlatform,
   type ClientPlatform,
@@ -156,6 +157,16 @@ export async function reconcileDesktopHold(
   const clear = decideHoldClear({ hold: held?.hold ?? null, session, previousVersion: versions.previous, currentVersion: versions.current });
   if (clear) await engine.clearHold();
   return clear;
+}
+
+/**
+ * `session.context` refuses an anonymous caller instead of returning
+ * `unauthenticated`. That refusal is a sign-in, not a lost connection.
+ */
+export function sessionObservationFromError(error: unknown): SessionObservation {
+  return classifySendFailure(error) === "unauthenticated"
+    ? { state: "unconfirmed", why: "sign_in" }
+    : { state: "unreachable" };
 }
 
 /** Why a capture must not be saved yet, or null when the session is confirmed. */

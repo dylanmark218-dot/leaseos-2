@@ -2,10 +2,10 @@
  * The Agent goals screen. The hub is mocked. A stopped hub stays on one
  * message; it does not throw and it does not spin.
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentGoalsPage } from "./AgentGoalsPage";
-import { GOALS_API_VERSION, type HubTransport } from "./hubGoals";
+import { GOALS_API_VERSION, HUB_TOKEN_STORAGE_KEY, HUB_URL_STORAGE_KEY, type HubTransport } from "./hubGoals";
 import type { KeyValueStore } from "./shell";
 
 const GOAL_ID = "cd".repeat(16);
@@ -56,6 +56,7 @@ describe("Agent goals screen", () => {
     const { transport, calls } = hub(GOALS_API_VERSION);
     renderGoals(transport);
     expect(await screen.findByRole("heading", { name: "Find the startup command" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to LeaseOS" })).toBeTruthy();
     expect(screen.getByText("Status: Running")).toBeTruthy();
     expect(screen.queryByText(/speaks API version/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
@@ -129,5 +130,51 @@ describe("Agent goals screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
     expect(await screen.findByText("Status: Running")).toBeTruthy();
     expect(sent).toContain(TOKEN);
+  });
+
+  it("rejects a bad address before writing, and an empty token field does not clear the saved token", async () => {
+    const storage = memoryStore();
+    storage.set(HUB_URL_STORAGE_KEY, "http://127.0.0.1:8787");
+    storage.set(HUB_TOKEN_STORAGE_KEY, TOKEN);
+    const { transport } = hub(1);
+    render(<AgentGoalsPage shell="tauri" transport={transport} storage={storage} env={{}} pollMs={60_000} />);
+    expect(await screen.findByText("Status: Running")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Hub address"), { target: { value: "http://example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    expect(screen.getByText(/must stay on this computer/)).toBeTruthy();
+    expect(storage.get(HUB_URL_STORAGE_KEY)).toBe("http://127.0.0.1:8787");
+    expect(storage.get(HUB_TOKEN_STORAGE_KEY)).toBe(TOKEN);
+    fireEvent.change(screen.getByLabelText("Hub address"), { target: { value: "http://127.0.0.1:8790" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    expect(storage.get(HUB_URL_STORAGE_KEY)).toBe("http://127.0.0.1:8790");
+    expect(storage.get(HUB_TOKEN_STORAGE_KEY)).toBe(TOKEN);
+  });
+
+  it("does not let an older poll put a paused goal back to running", async () => {
+    let release: (value: { status: number; text: string }) => void = () => {};
+    const hanging = new Promise<{ status: number; text: string }>(resolve => { release = resolve; });
+    let goalsCalls = 0;
+    const transport: HubTransport = async (url, init) => {
+      if (url.endsWith("/api/version")) {
+        return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      }
+      if (init.method === "POST" && url.endsWith("/pause")) {
+        return { status: 200, text: JSON.stringify({ ...goal("paused"), summary: "Paused." }) };
+      }
+      goalsCalls += 1;
+      if (goalsCalls === 1) return { status: 200, text: JSON.stringify({ goals: [goal()] }) };
+      return hanging;
+    };
+    renderGoals(transport);
+    expect(await screen.findByText("Status: Running")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByText("Status: Paused")).toBeTruthy();
+    await act(async () => {
+      release({ status: 200, text: JSON.stringify({ goals: [goal("running")] }) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText("Status: Paused")).toBeTruthy();
+    expect(screen.queryByText("Status: Running")).toBeNull();
   });
 });

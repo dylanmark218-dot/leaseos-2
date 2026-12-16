@@ -3,12 +3,12 @@
  *
  * The website build sends no contract headers. The desktop build sends
  * `windows/tauri/<version>` (or the OS it was built for) and mounts a runtime
- * that confirms the session before a capture and clears a hold only when
+ * that clears a hold only when
  * sign-in or an app update actually happened. The goals client speaks Nexus
  * goals API version 1 and still lists goals from a hub on current main.
  */
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_HEADER, CONTRACT_HEADER, negotiateContract, parseClientIdentity } from "@shared/clientContract";
 import { FlagConnectivity, MemoryKeystore, MemoryStore, MemoryVault, SettableClock } from "@/runtime/adapters/memory";
 import { SyncEngine } from "@/runtime/syncEngine";
@@ -17,12 +17,14 @@ import { refreshViaHttp } from "@/lib/sessionRefresh";
 import { mountDesktopShell } from "@/desktop/mountShell";
 import {
   DESKTOP_APP_VERSION,
+  DESKTOP_VERSION_STORAGE_KEY,
   captureBlockedReason,
   decideHoldClear,
   desktopApiOrigin,
   desktopEnrolmentPlatform,
   desktopShellHeaders,
   reconcileDesktopHold,
+  sessionObservationFromError,
 } from "@/desktop/shell";
 import {
   GOALS_API_VERSION,
@@ -138,17 +140,39 @@ describe("desktop hold and capture", () => {
     expect(await sync.hold()).toBeNull();
   });
 
-  it("refuses a capture until the session is confirmed, and does not sync without a transport", async () => {
+  it("does not install capture until a transport exists, and does not sync without one", async () => {
     expect(captureBlockedReason({ state: "unconfirmed", why: "sign_in" })).toMatch(/Sign in/);
     expect(captureBlockedReason({ state: "confirmed", scope: { userRef: "7", tenantId: "acme" } })).toBeNull();
+    expect(sessionObservationFromError({ data: { code: "UNAUTHORIZED" } })).toEqual({ state: "unconfirmed", why: "sign_in" });
+    expect(sessionObservationFromError(new TypeError("Failed to fetch"))).toEqual({ state: "unreachable" });
     const runtime = mountDesktopShell({
       observe: async () => ({ state: "unconfirmed", why: "sign_in" }),
       platform: "windows",
       appVersion: DESKTOP_APP_VERSION,
       storage: { get: () => null, set: () => {}, remove: () => {} },
     });
-    await expect(runtime.capture({ key: "n", label: "Note", kind: "voice_note", formKey: null, category: "note", needsPhoto: false, needsVoice: true })).rejects.toThrow(/Sign in before capturing/);
+    expect(runtime.capture).toBeUndefined();
     await expect(runtime.syncNow()).resolves.toMatchObject({ attempted: false });
+  });
+
+  it("reconciles the hold at startup when the caller does not pass a store", async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+    });
+    try {
+      mountDesktopShell({
+        observe: async () => ({ state: "confirmed", scope: { userRef: "7", tenantId: "acme" } }),
+        platform: "windows",
+        appVersion: DESKTOP_APP_VERSION,
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(values.get(DESKTOP_VERSION_STORAGE_KEY)).toBe(DESKTOP_APP_VERSION);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -168,6 +192,9 @@ describe("the scaffold matches the contract", () => {
     expect(readFileSync("src-tauri/Cargo.toml", "utf8")).not.toMatch(/tauri-plugin/);
     expect(pkg.scripts["desktop:dev"]).toContain("scripts/desktop.mjs dev");
     expect(pkg.scripts["desktop:build:windows"]).toContain("build-windows");
+    const launcher = readFileSync("scripts/desktop.mjs", "utf8");
+    expect(launcher).toContain('shell: process.platform === "win32"');
+    expect(launcher).toContain('child.on("error"');
   });
 
   it("the website sources gate the desktop route, and the shell wires headers, session, and clearHold", () => {
@@ -180,9 +207,11 @@ describe("the scaffold matches the contract", () => {
     expect(main).toContain("desktopShellHeaders");
     expect(main).toContain("observeSession(");
     expect(mount).toContain("reconcileDesktopHold");
+    expect(mount).toContain("input.storage ?? browserStore()");
+    expect(mount).not.toContain("capture:");
     expect(readFileSync("client/src/desktop/shell.ts", "utf8")).toContain("clearHold");
+    expect(main).toContain("sessionObservationFromError");
     expect(mount).toContain("session: input.observe");
-    expect(mount).toContain("captureBlockedReason");
   });
 });
 

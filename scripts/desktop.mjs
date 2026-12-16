@@ -22,9 +22,18 @@ const env = {
 };
 
 const tauriArgs = mode === "build-windows" ? ["build", "--bundles", "nsis"] : ["dev"];
-const command = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-const child = spawn(command, ["exec", "tauri", ...tauriArgs], { stdio: "inherit", env });
+// Node 22 refuses to spawn pnpm.cmd without a shell (EINVAL). On Windows the
+// shell finds pnpm.cmd; elsewhere pnpm is an executable.
+const child = spawn("pnpm", ["exec", "tauri", ...tauriArgs], {
+  stdio: "inherit",
+  env,
+  shell: process.platform === "win32",
+});
 
+child.on("error", error => {
+  console.error(`Could not start the desktop shell: ${error.message}`);
+  process.exit(1);
+});
 child.on("exit", (code, signal) => {
   if (signal) {
     process.kill(process.pid, signal);

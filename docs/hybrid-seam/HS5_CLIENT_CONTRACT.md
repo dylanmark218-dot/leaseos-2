@@ -137,11 +137,12 @@ visibly instead of retrying forever.
   A held browser runtime still clears when the page reloads, because that runtime's store is memory.
 - **Record versions are a rule, not yet a column** on every editable table; server procedures
   adopt `classifyVersionedWrite` per record type.
-- **Session.** The Tauri shell mounts its runtime with `() => observeSession(await session.context())`
-  and refuses a capture until that answer is confirmed (`client/src/desktop/mountShell.ts`).
-  The evidence transport (enrol, upload, seal, package) is not connected yet, so the shell does not
-  run a sync pass that would mark queued captures failed for want of a binding. The browser fallback
-  helper still accepts `session` and still nothing calls it. Capacitor still does not pass `session`.
+- **Session.** The Tauri shell mounts its runtime with `observeSession` over `session.context`.
+  That procedure refuses an anonymous caller, and the shell reads that refusal as sign-in.
+  The evidence transport is not connected yet, so the shell does not install `capture` on the
+  window runtime — Quick Capture still opens the evidence page — and it does not run a sync pass
+  that would mark queued captures failed. The browser fallback helper still accepts `session` and
+  still nothing calls it. Capacitor still does not pass `session`.
 - **Packaged origin.** Desktop dev loads Vite at `http://127.0.0.1:1420` and proxies `/api` to the
   LeaseOS server, so OAuth and the `__Host-` nonce cookie stay on one origin. A packaged Windows
   webview is `http://tauri.localhost`. LeaseOS sends no CORS headers, and the nonce cookie cannot be

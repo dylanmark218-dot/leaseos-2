@@ -6,7 +6,8 @@
  * inside a Tauri webview, so opening that build in a browser does not show it.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { browserStore, runningInsideTauri, type KeyValueStore } from "./shell";
 import {
@@ -53,6 +54,10 @@ export function AgentGoalsPage(props: {
   const [rowMessage, setRowMessage] = useState<{ id: string; message: string } | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [, navigate] = useLocation();
+  // A list that started before a pause, resume, or cancel must not paint over that result.
+  const listEpoch = useRef(0);
+  const pollAbort = useRef<AbortController | null>(null);
 
   const address = resolveHubBaseUrl({ envUrl: env.VITE_AGENTS_HUB_URL, storedUrl });
   const baseUrl = address.ok ? address.url : null;
@@ -66,9 +71,11 @@ export function AgentGoalsPage(props: {
     const run = () => {
       current.abort();
       current = new AbortController();
+      pollAbort.current = current;
       const signal = current.signal;
+      const epoch = listEpoch.current;
       void loadHubGoals({ baseUrl, token, transport, signal }).then(next => {
-        if (cancelled || signal.aborted || next.state === "aborted") return;
+        if (cancelled || signal.aborted || next.state === "aborted" || epoch !== listEpoch.current) return;
         setSnapshot(prev => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       });
     };
@@ -85,29 +92,34 @@ export function AgentGoalsPage(props: {
 
   const onSave = () => {
     const nextUrl = urlDraft.trim();
-    if (!nextUrl) {
-      storage.remove(HUB_URL_STORAGE_KEY);
-      setStoredUrl(null);
-    } else {
+    let resolvedUrl: string | null = null;
+    if (nextUrl) {
       const resolved = resolveHubBaseUrl({ storedUrl: nextUrl });
       if (!resolved.ok) {
         setFormMessage(resolved.message);
         return;
       }
-      storage.set(HUB_URL_STORAGE_KEY, resolved.url);
-      setStoredUrl(resolved.url);
-      setUrlDraft(resolved.url);
+      resolvedUrl = resolved.url;
     }
     const nextToken = tokenDraft.trim();
-    if (!nextToken) {
-      storage.remove(HUB_TOKEN_STORAGE_KEY);
-      setStoredToken(env.VITE_AGENTS_HUB_TOKEN ?? null);
-    } else {
-      const normalized = normalizeHubToken(nextToken);
+    // An empty token field leaves the saved token. Clearing it is its own button.
+    let normalized: string | null = null;
+    if (nextToken) {
+      normalized = normalizeHubToken(nextToken);
       if (!normalized) {
         setFormMessage("That is not a hub session token. Paste the token, or the hub launch URL that contains #token=.");
         return;
       }
+    }
+    if (resolvedUrl == null) {
+      storage.remove(HUB_URL_STORAGE_KEY);
+      setStoredUrl(null);
+    } else {
+      storage.set(HUB_URL_STORAGE_KEY, resolvedUrl);
+      setStoredUrl(resolvedUrl);
+      setUrlDraft(resolvedUrl);
+    }
+    if (normalized) {
       storage.set(HUB_TOKEN_STORAGE_KEY, normalized);
       setStoredToken(normalized);
       setTokenDraft("");
@@ -116,8 +128,17 @@ export function AgentGoalsPage(props: {
     setReload(n => n + 1);
   };
 
+  const onClearToken = () => {
+    storage.remove(HUB_TOKEN_STORAGE_KEY);
+    setStoredToken(null);
+    setTokenDraft("");
+    setFormMessage(null);
+    setReload(n => n + 1);
+  };
+
   const onControl = (goal: HubGoal, action: "pause" | "resume" | "cancel") => {
     if (!address.ok || pendingId) return;
+    pollAbort.current?.abort();
     setPendingId(goal.id);
     void controlHubGoal({ baseUrl: address.url, token, id: goal.id, action, transport }).then(result => {
       setPendingId(current => (current === goal.id ? null : current));
@@ -130,6 +151,7 @@ export function AgentGoalsPage(props: {
         setSnapshot(result.snapshot);
         return;
       }
+      listEpoch.current += 1;
       setRowMessage(null);
       setSnapshot(prev => prev?.state === "ready"
         ? { ...prev, goals: prev.goals.map(item => item.id === result.goal.id ? result.goal : item) }
@@ -147,7 +169,10 @@ export function AgentGoalsPage(props: {
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Desktop</p>
             <h1 className="text-2xl font-semibold tracking-tight">Agent goals</h1>
           </div>
-          <Button type="button" variant="outline" onClick={() => setReload(n => n + 1)}>Check again</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => navigate("/")}>Back to LeaseOS</Button>
+            <Button type="button" variant="outline" onClick={() => setReload(n => n + 1)}>Check again</Button>
+          </div>
         </header>
 
         {!address.ok && <p role="status">{address.message}</p>}
@@ -231,8 +256,11 @@ export function AgentGoalsPage(props: {
               />
             </label>
             {formMessage && <p role="status">{formMessage}</p>}
-            <div>
+            <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={onSave}>Save hub connection</Button>
+              {storedToken && (
+                <Button type="button" variant="outline" onClick={onClearToken}>Clear saved token</Button>
+              )}
             </div>
           </div>
         </details>

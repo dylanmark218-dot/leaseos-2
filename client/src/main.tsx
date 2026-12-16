@@ -7,6 +7,7 @@ import {
   desktopEnrolmentPlatform,
   desktopShellHeaders,
   resolveDesktopPlatform,
+  sessionObservationFromError,
 } from "./desktop/shell";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
@@ -137,7 +138,14 @@ if (import.meta.env.VITE_LEASEOS_SHELL === "tauri") {
   });
   void import("./desktop/mountShell").then(({ mountDesktopShell }) => {
     mountDesktopShell({
-      observe: async () => observeSession(await trpcClient.session.context.query()),
+      observe: async () => {
+        try {
+          return observeSession(await trpcClient.session.context.query());
+        } catch (error) {
+          // session.context refuses an anonymous caller. That is sign-in, not a lost connection.
+          return sessionObservationFromError(error);
+        }
+      },
       platform: platform ? desktopEnrolmentPlatform(platform).platform : "other",
       appVersion: DESKTOP_APP_VERSION,
     });
