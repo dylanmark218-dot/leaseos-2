@@ -177,4 +177,43 @@ describe("Agent goals screen", () => {
     expect(screen.getByText("Status: Paused")).toBeTruthy();
     expect(screen.queryByText("Status: Running")).toBeNull();
   });
+
+  it("drops a pause that returns after the hub address changed", async () => {
+    const otherId = "ab".repeat(16);
+    let releasePause: (value: { status: number; text: string }) => void = () => {};
+    const pause = new Promise<{ status: number; text: string }>(resolve => { releasePause = resolve; });
+    let releaseNewList: (value: { status: number; text: string }) => void = () => {};
+    const newList = new Promise<{ status: number; text: string }>(resolve => { releaseNewList = resolve; });
+    let newListStarted = false;
+    const transport: HubTransport = async (url, init) => {
+      if (url.endsWith("/api/version")) {
+        if (url.includes(":8790")) newListStarted = true;
+        return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      }
+      if (init.method === "POST" && url.endsWith("/pause")) return pause;
+      if (url.includes(":8790")) {
+        newListStarted = true;
+        return newList;
+      }
+      return { status: 200, text: JSON.stringify({ goals: [goal()] }) };
+    };
+    renderGoals(transport);
+    expect(await screen.findByText("Status: Running")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.change(screen.getByLabelText("Hub address"), { target: { value: "http://127.0.0.1:8790" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    expect(newListStarted).toBe(true);
+    await act(async () => {
+      releasePause({ status: 200, text: JSON.stringify({ ...goal("paused"), summary: "Paused." }) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByText("Status: Paused")).toBeNull();
+    await act(async () => {
+      releaseNewList({ status: 200, text: JSON.stringify({ goals: [{ ...goal("running"), id: otherId, goal: "On the new hub" }] }) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.getByRole("heading", { name: "On the new hub" })).toBeTruthy();
+    expect(screen.getByText("Status: Running")).toBeTruthy();
+    expect(screen.queryByText("Status: Paused")).toBeNull();
+  });
 });

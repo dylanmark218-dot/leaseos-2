@@ -58,11 +58,14 @@ export function AgentGoalsPage(props: {
   // A list that started before a pause, resume, or cancel must not paint over that result.
   const listEpoch = useRef(0);
   const pollAbort = useRef<AbortController | null>(null);
+  // The hub a control was sent to. A late answer is dropped once this changes.
+  const connectionRef = useRef("");
 
   const address = resolveHubBaseUrl({ envUrl: env.VITE_AGENTS_HUB_URL, storedUrl });
   const baseUrl = address.ok ? address.url : null;
   const token = normalizeHubToken(storedToken);
   const tokenRejected = Boolean(storedToken?.trim()) && token == null;
+  connectionRef.current = `${baseUrl ?? ""}\n${token ?? ""}`;
 
   useEffect(() => {
     if (!visible || baseUrl == null || tokenRejected) return;
@@ -124,6 +127,9 @@ export function AgentGoalsPage(props: {
       setStoredToken(normalized);
       setTokenDraft("");
     }
+    const keptToken = normalized ?? token;
+    const nextAddress = resolveHubBaseUrl({ envUrl: env.VITE_AGENTS_HUB_URL, storedUrl: resolvedUrl });
+    connectionRef.current = `${nextAddress.ok ? nextAddress.url : ""}\n${keptToken ?? ""}`;
     setFormMessage(null);
     setReload(n => n + 1);
   };
@@ -132,16 +138,20 @@ export function AgentGoalsPage(props: {
     storage.remove(HUB_TOKEN_STORAGE_KEY);
     setStoredToken(null);
     setTokenDraft("");
+    const nextAddress = resolveHubBaseUrl({ envUrl: env.VITE_AGENTS_HUB_URL, storedUrl });
+    connectionRef.current = `${nextAddress.ok ? nextAddress.url : ""}\n`;
     setFormMessage(null);
     setReload(n => n + 1);
   };
 
   const onControl = (goal: HubGoal, action: "pause" | "resume" | "cancel") => {
     if (!address.ok || pendingId) return;
+    const startedFor = connectionRef.current;
     pollAbort.current?.abort();
     setPendingId(goal.id);
     void controlHubGoal({ baseUrl: address.url, token, id: goal.id, action, transport }).then(result => {
       setPendingId(current => (current === goal.id ? null : current));
+      if (connectionRef.current !== startedFor) return;
       if (!result.ok) {
         if (result.snapshot.state === "aborted") return;
         if (result.snapshot.state === "error") {
