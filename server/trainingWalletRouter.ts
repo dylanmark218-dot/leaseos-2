@@ -21,7 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { platformAuthorityProcedure, roleProcedure, router } from "./_core/trpc";
 import { getDb, listRoleGrantsInActingOrganization, listRoleNamesAnyScope, userInScope } from "./db";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
@@ -41,6 +41,7 @@ import { recentSweepRuns, renewalQueueFor, runRenewalSweepForTenant } from "./re
 import { COMPANY_POLICY_LABEL, DEFAULT_ESCALATION, handoffRecoveryNote, validateEscalation, walletStatus, type EscalationPolicy } from "./_core/complianceOperations";
 
 const ESCALATION_CATEGORIES = ["safety_ticket", "driver_licence", "company_review", "regulated_employer", "medical", "other"] as const;
+import { legacyHoldingInTenant, legacyHoldingUserIds, legacyHoldingsAwaitingVerification } from "./qualificationReads";
 import { academyAudit, academyHoldingsFor, asHolding, tenantsForUsers, deliverReminders, holdingRowsFor, isCurrentVerified, parseList, settingsFor, syncCredentialPolicies, tenantSettings } from "./trainingWalletService";
 
 const ref = (p: string) => `${p}-${randomUUID().toUpperCase()}`;
@@ -52,9 +53,6 @@ async function dbOrThrow() {
 type Db = Awaited<ReturnType<typeof dbOrThrow>>;
 
 async function tenantOf(db: Db, userId: number) { return (await resolveActingScope(db, userId)).tenantId; }
-function walletTenantWhere(tenantId: string) {
-  return tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, tenantId)) : eq(workerQualifications.tenantId, tenantId);
-}
 async function requirePerson(callerUserId: number, subjectId: number) {
   if (callerUserId === subjectId) return;
   const db = await dbOrThrow();
@@ -247,7 +245,7 @@ export const trainingWalletRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
       const tenantId = await tenantOf(db, ctx.user.id);
-      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), walletTenantWhere(tenantId))).limit(1))[0];
+      const row = await legacyHoldingInTenant(db, { tenantId, holdingRef: input.holdingRef });
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may verify their own credential" });
@@ -291,7 +289,7 @@ export const trainingWalletRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
       const tenantId = await tenantOf(db, ctx.user.id);
-      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), walletTenantWhere(tenantId))).limit(1))[0];
+      const row = await legacyHoldingInTenant(db, { tenantId, holdingRef: input.holdingRef });
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may review their own credential" });
@@ -308,8 +306,7 @@ export const trainingWalletRouter = router({
   verificationQueue: roleProcedure("trainingWallet.verificationQueue").query(async ({ ctx }) => {
     const db = await dbOrThrow();
     const tenantId = await tenantOf(db, ctx.user.id);
-    const tenantWhere = walletTenantWhere(tenantId);
-    const pending = await db.select().from(workerQualifications).where(and(tenantWhere, inArray(workerQualifications.verificationState, ["unverified", "extracted"]))).orderBy(workerQualifications.recordedAt).limit(300);
+    const pending = await legacyHoldingsAwaitingVerification(db, tenantId);
     const userIds = Array.from(new Set(pending.map(r => r.userId)));
     const people = userIds.length ? await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, userIds)) : [];
     const all = await holdingRowsFor(db, tenantId, userIds);
@@ -354,7 +351,7 @@ export const trainingWalletRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await dbOrThrow();
       const tenantId = await tenantOf(db, ctx.user.id);
-      const row = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, input.holdingRef), walletTenantWhere(tenantId))).limit(1))[0];
+      const row = await legacyHoldingInTenant(db, { tenantId, holdingRef: input.holdingRef });
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       await requirePerson(ctx.user.id, row.userId);
       if (row.userId === ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "Nobody may review their own credential" });
@@ -378,7 +375,7 @@ export const trainingWalletRouter = router({
       const db = await dbOrThrow();
       const tenantId = await tenantOf(db, ctx.user.id);
       const { correctsHoldingRef, ...rest } = input;
-      const old = (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, correctsHoldingRef), eq(workerQualifications.userId, ctx.user.id), walletTenantWhere(tenantId))).limit(1))[0];
+      const old = await legacyHoldingInTenant(db, { tenantId, holdingRef: correctsHoldingRef, userId: ctx.user.id });
       if (!old) throw new TRPCError({ code: "NOT_FOUND", message: "Credential not found" });
       if (!old.correctionRequestedAt || (old.verificationState !== "unverified" && old.verificationState !== "extracted")) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No correction is outstanding on that record" });
       if (rest.code !== old.code) throw new TRPCError({ code: "BAD_REQUEST", message: `A correction is for the same credential (${old.code}); record a different credential separately` });
@@ -621,7 +618,7 @@ export const trainingWalletRouter = router({
       for (const k of ["providerContact", "providerUrl", "bookingReference", "appointmentAt", "appointmentEndsAt"] as const) if (input[k] !== undefined) (patch as Record<string, unknown>)[k] = input[k];
       if (to && to !== h.status) {
         const linkedRef = input.linkedHoldingRef ?? h.linkedHoldingRef;
-        const linked = linkedRef ? (await db.select().from(workerQualifications).where(and(eq(workerQualifications.holdingRef, linkedRef), eq(workerQualifications.userId, h.userId), walletTenantWhere(tenantId))).limit(1))[0] : null;
+        const linked = linkedRef ? await legacyHoldingInTenant(db, { tenantId, holdingRef: linkedRef, userId: h.userId }) ?? null : null;
         const heldNow = heldForWork((await holdingRowsFor(db, tenantId, [h.userId])).map(asHolding), h.qualificationCode, now).held;
         const t = handoffTransition({ from: h.status, to, actor: "admin", linkedHolding: linked ? { verificationState: linked.verificationState, code: linked.code } : null, qualificationCode: h.qualificationCode, heldNow });
         if (!t.permitted) throw new TRPCError({ code: "PRECONDITION_FAILED", message: t.blockers.join("; ") });
@@ -682,7 +679,7 @@ export const trainingWalletRouter = router({
       const window = input?.expiryWindowDays ?? 90;
       // People in this organization: holders, learners and requesters here. Crew/role narrow it.
       let people = Array.from(new Set([
-        ...(await db.select({ u: workerQualifications.userId }).from(workerQualifications).where(eq(workerQualifications.tenantId, tenantId)).limit(5000)).map(r => r.u),
+        ...(await legacyHoldingUserIds(db, tenantId)),
         ...(await db.select({ u: externalTrainingHandoffs.userId }).from(externalTrainingHandoffs).where(eq(externalTrainingHandoffs.tenantId, tenantId)).limit(5000)).map(r => r.u),
       ]));
       const inScope: number[] = [];

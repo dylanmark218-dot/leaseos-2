@@ -145,9 +145,13 @@ describe("census", () => {
     expect(adapterCalls).toBeGreaterThan(0);
   });
 
-  it("24. no production writer of workerQualifications exists, and none was added", () => {
+  it("24. the training wallet is the only production writer of workerQualifications", () => {
+    // D-05: no second qualification authority, and the read adapter writes nothing. Before the wallet
+    // there was no production writer at all. #100 made this table the credential wallet: an upload is
+    // recorded unverified, verification supersedes the previous holding, and 0173's triggers freeze a
+    // verified holding's facts. A second writer still fails here.
     const writers = productionFiles.filter((f) => /insert\(workerQualifications\)|update\(workerQualifications\)|INTO\s+`?workerQualifications/.test(readFileSync(f, "utf8"))).map(rel);
-    expect(writers).toEqual([]);
+    expect(writers).toEqual(["server/trainingWalletRouter.ts"]);
   });
 
   it("operatorCapabilities gained no reader or writer, and no second qualification authority exists", () => {

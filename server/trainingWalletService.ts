@@ -9,7 +9,7 @@
  */
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { stableHash } from "./_core/trainingAcademy";
 import { academyAuditEvents, academyQualifications, organizationMemberships, organizations, credentialCompanySettings, credentialRenewalPolicies, workerQualifications, workflowNotifications } from "../drizzle/schema";
 import {
@@ -19,6 +19,7 @@ import {
 import type { HeldVerdict, RequirementScope } from "./_core/qualificationValidity";
 import { deliverAcross, handoffRecoveryNote, validateEscalation, type CredentialCategory, type DeliveryAdapter, type DeliveryChannel, type DeliveryOutcome, type EscalationPolicy } from "./_core/complianceOperations";
 import type { getDb } from "./db";
+import { legacyHoldingsForUsers } from "./qualificationReads";
 import { TERMINAL, type HandoffStatus } from "./_core/externalTrainingHandoff";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -37,13 +38,9 @@ export const asHolding = (r: Row): WalletHolding => ({
 
 /** Every holding a person has in the acting tenant, as the canonical rule reads it. */
 export async function holdingRowsFor(db: Db, tenantId: string, userIds: readonly number[]): Promise<Row[]> {
-  if (!userIds.length) return [];
   // Null tenant IDs are legacy records from the pre-organization single-tenant
   // deployment. They must not become shared credentials across organizations.
-  const tenantScope = tenantId === SINGLE_TENANT_ID
-    ? or(eq(workerQualifications.tenantId, tenantId), isNull(workerQualifications.tenantId))
-    : eq(workerQualifications.tenantId, tenantId);
-  return db.select().from(workerQualifications).where(and(tenantScope, inArray(workerQualifications.userId, Array.from(new Set(userIds))))).limit(5000);
+  return legacyHoldingsForUsers(db, tenantId, userIds);
 }
 export async function holdingsFor(db: Db, tenantId: string, userId: number): Promise<WalletHolding[]> {
   return (await holdingRowsFor(db, tenantId, [userId])).map(asHolding);
