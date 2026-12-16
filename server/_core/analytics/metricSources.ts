@@ -24,7 +24,7 @@ import {
   maintenanceDefects, nearMissReports, operators, trips, units, workOrders,
 } from "../../../drizzle/schema";
 import {
-  complianceDocumentScopeWhere, getDb, jobScopeSubquery, jobUnitOperatorScopeWhere, orgScopeWhere,
+  complianceDocumentScopeWhere, getDb, jobUnitOperatorScopeWhere, orgScopeWhere,
   ownershipScopeWhere, type TenantScope,
 } from "../../db";
 import { documentExpiry, type ComplianceDocumentRow } from "../complianceDocumentValidity";

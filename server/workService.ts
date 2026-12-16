@@ -28,8 +28,8 @@ import type { NotificationState } from "./_core/escalation";
 import { createHash } from "node:crypto";
 import { type RecurrenceRule } from "./_core/recurrence";
 import {
-  acknowledge, advanceIfRecurring, cancel as cancelReminder, channelsFor, complete as completeReminder, escalationFor, fire, isMissed, markMissed,
-  notificationKeyFor, parseEscalationPolicy, planDeviceActions, reschedule as rescheduleReminder, snooze as snoozeReminder,
+  acknowledge, advanceIfRecurring, channelsFor, complete as completeReminder, escalationFor, fire, isMissed, markMissed,
+  notificationKeyFor, parseEscalationPolicy, planDeviceActions, snooze as snoozeReminder,
   type DeviceAction, type ReminderChanges, type ReminderOutcome, type ReminderShape,
 } from "./_core/reminders";
 import { isTerminal, type TaskShape } from "./_core/workTasks";

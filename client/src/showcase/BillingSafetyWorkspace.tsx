@@ -11,14 +11,11 @@ import {
   Calculator,
   Clock3,
   DollarSign,
-  FileText,
   LifeBuoy,
   Phone,
   Plus,
   Save,
   ShieldCheck,
-  Truck,
-  Wrench,
 } from "lucide-react";
 
 const demoRates = [

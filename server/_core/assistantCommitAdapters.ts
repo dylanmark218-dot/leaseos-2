@@ -598,7 +598,7 @@ function planDisposalTicket(
   }
 
   const ticketNo = asString(requiredField(fields, "facilityTicketNumber", refusals), "facilityTicketNumber", refusals);
-  if (ticketNo && !/^[A-Za-z0-9\-\/ ]{2,80}$/.test(ticketNo)) {
+  if (ticketNo && !/^[A-Za-z0-9\-/ ]{2,80}$/.test(ticketNo)) {
     refusals.push("facilityTicketNumber contains characters no facility prints");
   }
 

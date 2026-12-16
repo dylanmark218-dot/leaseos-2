@@ -69,7 +69,7 @@ describe("the telematics router reaches telemetry rows only through the boundary
     const offending: string[] = [];
     for (const [mod, names] of imports) {
       for (const n of TELEMETRY_TABLES) if (names.has(n)) offending.push(`${n} from ${mod}`);
-      if (names.has("*") && /drizzle\/schema$/.test(mod)) offending.push(`namespace import of ${mod}`);
+      if (names.has("*") && mod.endsWith("drizzle/schema")) offending.push(`namespace import of ${mod}`);
     }
     expect(offending).toEqual([]);
   });

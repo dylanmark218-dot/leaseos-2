@@ -12,7 +12,7 @@ import { and, eq, gte, inArray, isNull, lte, notInArray, or, sql, like, desc } f
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { storageKeyInput } from "./_core/storageKey";
-import { commercialApprovalPolicies, commercialCategoryTypes, commercialNumberingPolicies, commercialRoleTypes, commercialSettings, facilities, jobs, organizationCommercialRoles, organizationRecordLinks, organizations, userRoleAssignments, vendors, disposalTickets, facilityStatements, facilityStatementLines, units, customerAccounts, customerCredits, customerPayments, invoices, paymentAllocations, commercialApprovals, commercialApprovalSignatures, vendorBills, commercialGlAccounts, commercialGlMappings, invoiceLines, contractorPayables, commercialJobChains, commercialDocuments, commercialDocumentLinks, commercialDocumentDeliveries, evidenceRecords, fieldTicketDocuments, retentionPolicies, documentDefinitions } from "../drizzle/schema";
+import { commercialApprovalPolicies, commercialCategoryTypes, commercialNumberingPolicies, commercialRoleTypes, commercialSettings, facilities, jobs, organizationCommercialRoles, organizationRecordLinks, organizations, vendors, disposalTickets, facilityStatements, facilityStatementLines, units, customerAccounts, customerCredits, invoices, paymentAllocations, commercialApprovals, commercialApprovalSignatures, vendorBills, commercialGlAccounts, commercialGlMappings, invoiceLines, contractorPayables, commercialJobChains, commercialDocuments, commercialDocumentLinks, commercialDocumentDeliveries, evidenceRecords, fieldTicketDocuments, retentionPolicies, documentDefinitions } from "../drizzle/schema";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
 import { ledgerSubjectRef } from "./billingNumbers";
 import { financeScopeFor, requireOwnedEntity } from "./_core/entityScope";
@@ -533,7 +533,7 @@ export const commercialOfficeRouter = router({
    */
   gl: router({
     accountSet: roleProcedure("commercialOffice.glAccountSet")
-      .input(z.object({ code: z.string().regex(/^[A-Za-z0-9.\-]{1,32}$/), name: z.string().min(1).max(120), kind: z.enum(["revenue", "cost_of_sales", "expense", "asset", "liability", "equity", "tax"]), status: z.enum(["active", "retired"]).default("active") }))
+      .input(z.object({ code: z.string().regex(/^[A-Za-z0-9.-]{1,32}$/), name: z.string().min(1).max(120), kind: z.enum(["revenue", "cost_of_sales", "expense", "asset", "liability", "equity", "tax"]), status: z.enum(["active", "retired"]).default("active") }))
       .mutation(async ({ ctx, input }) => {
         const { db, bookOrgRef } = await bookFor(ctx.user.id);
         const existing = (await db.select({ id: commercialGlAccounts.id }).from(commercialGlAccounts).where(and(eq(commercialGlAccounts.code, input.code), bookOrgRef ? eq(commercialGlAccounts.bookOrgRef, bookOrgRef) : isNull(commercialGlAccounts.bookOrgRef))).limit(1))[0];

@@ -2,8 +2,7 @@
  * v22.14 — Legal land both ways, entrances as records, imported roads evaluated.
  * The fixtures are the same real Alberta features captured for v22.13.
  */
-import { beforeAll, describe, expect, it } from "vitest";
-import mysql from "mysql2/promise";
+import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { lsdIdentity, parseLsd } from "./_core/dls";
 import { accessConfidence, configurationFingerprint, corridorSegments, reverseLookup, roadAsSegment, type ImportedRoad, type ParcelShape } from "./_core/legalLand";
@@ -112,10 +111,8 @@ describe("an imported road as evaluator input", () => {
 
 const URL = process.env.DATABASE_URL;
 const d = URL ? describe : describe.skip;
-let pool: mysql.Pool;
 let userSeq = 5_700_000 + Math.floor(Math.random() * 50_000);
 const nextUser = () => userSeq++;
-beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, connectionLimit: 4 }); });
 const callerFor = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 async function withRole(role: DomainRole) { const id = nextUser(); await grantUserRole({ userId: id, role, scopeType: "global", grantedByUserId: 1, grantedAt: new Date() }); return id; }
 

@@ -26,7 +26,6 @@ import {
   parseEnvelope,
   type KeyDescriptor,
   type SecretKeyProvider,
-  type SecretPurpose,
 } from "./secretCrypto";
 
 /** 32 bytes of key material, as 64 hex characters — the shape `mfaKey()` already validates. */

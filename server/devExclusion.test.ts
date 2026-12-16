@@ -45,8 +45,8 @@ describe("1 — source", () => {
     expect(app).toMatch(/const DevDirectory = import\.meta\.env\.DEV \? lazy\(\(\) => import\("\.\/devtools\/DevDirectory"\)\) : null;/);
     expect(app.match(/devtools\//g)).toHaveLength(1);
     expect(app).toMatch(/\{import\.meta\.env\.DEV && DevDirectory && \(\s*<Route path="\/dev"/);
-    for (const f of [...sources("client/src/devtools")]) {
-      for (const line of readFileSync(f, "utf8").split("\n").filter(l => /server\/_core/.test(l) && /^import/.test(l))) {
+    for (const f of sources("client/src/devtools")) {
+      for (const line of readFileSync(f, "utf8").split("\n").filter(l => /server\/_core/.test(l) && l.startsWith("import"))) {
         expect(line, f).toMatch(/^import type /);
       }
     }

@@ -16,7 +16,7 @@ import {
   measurementDevices, operatorEquipmentAuthorizations,
 } from "../drizzle/schema";
 import {
-  calibrationEffectOnUse, calibrationImpact, calibrationStatus, equipmentAuthorization, evaluateWorkContext, packsActivatedBy,
+  calibrationEffectOnUse, calibrationImpact, calibrationStatus, evaluateWorkContext, packsActivatedBy,
   type CalibrationEvent, type DependentMeasurement, type MeasurementUse, type WorkContext,
 } from "./_core/requirementEngine";
 import { COMPLIANCE_REQUIREMENT_SEEDS, EQUIPMENT_REQUIREMENT_SEEDS } from "./_core/complianceRequirementSeeds";

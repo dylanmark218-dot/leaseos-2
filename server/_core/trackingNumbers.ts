@@ -63,7 +63,7 @@ export async function nextTrackingNumber(
 ): Promise<Allocation> {
   const at = args.at ?? new Date();
   const branch = args.branch ?? "";
-  const seed: SequenceFormat = { prefix: args.sequenceType, ...DEFAULT_FORMAT, ...(args.format ?? {}) } as SequenceFormat;
+  const seed: SequenceFormat = { prefix: args.sequenceType, ...DEFAULT_FORMAT, ...args.format } as SequenceFormat;
   const periodKey = periodKeyFor(seed.resetPeriod, at);
 
   // DC-C (0180): every legacy caller stays on the default scope; a business-scoped series is minted

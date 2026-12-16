@@ -88,12 +88,6 @@ async function scene(n = 3) {
   const out = await caller(disp).dispatch.createPosting({ jobId: j, roles: codes.slice(0, n).map(roleCode => ({ roleCode })) });
   return { a, disp, jobId: j, ...out };
 }
-const roleRow = async (roleId: number) =>
-  (await pool.query<mysql.RowDataPacket[]>("SELECT * FROM dispatchRoles WHERE id = ?", [roleId]))[0][0]!;
-const events = async (roleId: number) =>
-  (await pool.query<mysql.RowDataPacket[]>("SELECT * FROM dispatchRoleAssignmentEvents WHERE roleId = ? ORDER BY id", [roleId]))[0];
-const count = async (sql: string, p: unknown[] = []) =>
-  Number((await pool.query<mysql.RowDataPacket[]>(sql, p))[0][0]!.n);
 
 /** The subject a dispatcher would evaluate, taken from the slot rather than from jobUnits. */
 async function subjectOf(dispatcher: number, jobId: number, roleId: number) {

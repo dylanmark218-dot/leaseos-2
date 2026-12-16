@@ -87,9 +87,9 @@ function browser() {
     const headers: Record<string, string> = { cookie: sent, "content-type": "application/json" };
     if (opts.origin !== null) headers.origin = opts.origin ?? sameOrigin();
     if (opts.referer) headers.referer = opts.referer;
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method, headers, body: method === "POST" ? JSON.stringify(opts.body ?? {}) : undefined,
-    });
+    const init: RequestInit = { method, headers };
+    if (method === "POST") init.body = JSON.stringify(opts.body ?? {});
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, init);
     const setCookies = response.headers.getSetCookie();
     for (const h of setCookies) await jar.setCookie(h, ORIGIN + path);
     return { status: response.status, text: await response.text(), sent, setCookies };

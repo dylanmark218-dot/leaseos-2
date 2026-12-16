@@ -338,7 +338,7 @@ d("a critical defect clears only through explicit, defect-specific resolution", 
   it("M18. release evidence is matched by defect identity, not by presence on the unit", async () => {
     const s = await scenario("M18");
     const critA = await addDefect(s.unitId, "critical", 4, "Brake air leak");
-    const critB = await addDefect(s.unitId, "critical", 3, "Steering play beyond limit");
+    await addDefect(s.unitId, "critical", 3, "Steering play beyond limit");
     const wo = await addWorkOrder(s.unitId, critA);
     const rel = await releaseFor(mechanic, wo, [critA], new Date(Date.now() - HOUR));
     await caller(mechanic).records.maintenance.resolveDefect({ defectId: critA, releaseId: rel.releaseId ?? null, note: "Brake chamber replaced" });

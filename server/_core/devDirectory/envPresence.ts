@@ -35,7 +35,7 @@ function sourceFiles(dir: string): string[] {
     const full = path.join(dir, entry);
     if (entry === "node_modules") return [];
     if (statSync(full).isDirectory()) return sourceFiles(full);
-    return /\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry) && !/\.d\.ts$/.test(entry) ? [full] : [];
+    return /\.tsx?$/.test(entry) && !/\.test\.tsx?$/.test(entry) && !entry.endsWith(".d.ts") ? [full] : [];
   });
 }
 

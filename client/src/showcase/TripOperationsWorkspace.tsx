@@ -14,7 +14,6 @@ import {
   Play,
   Route,
   Timer,
-  Truck,
   Upload,
   Wrench,
 } from "lucide-react";
@@ -84,7 +83,7 @@ export default function TripOperationsWorkspace() {
   const [clock, setClock] = useState<string | null>(null);
   const stopData = (
     tripStops?.length
-      ? tripStops.map((s, i) => ({
+      ? tripStops.map(s => ({
           id: s.id,
           stopType: s.stopType,
           sequence: s.sequence,
@@ -118,9 +117,6 @@ export default function TripOperationsWorkspace() {
   });
   const createStop = trpc.fieldRoute.tripStops.create.useMutation({
     onSuccess: () => toast.success("Trip event saved to the log."),
-  });
-  const createZone = trpc.fieldRoute.operatingZones.create.useMutation({
-    onSuccess: () => toast.success("Operating zone saved and mapped."),
   });
   const createDuty = trpc.fieldRoute.dutyRecords.create.useMutation({
     onSuccess: () =>

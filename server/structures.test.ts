@@ -25,7 +25,7 @@ describe("a restriction applies on a date, or it does not apply at all", () => {
   });
   it("applies the verified row over the unverified, the latest within each, and sets aside what the window excludes — naming it", () => {
     const rows = [
-      restriction({ id: 1, restrictionRef: "R-OLD", limitValue: 20_000, ...{ effectiveFrom: d1("2026-03-01"), effectiveTo: d1("2026-06-01") } }),
+      restriction({ id: 1, restrictionRef: "R-OLD", limitValue: 20_000, effectiveFrom: d1("2026-03-01"), effectiveTo: d1("2026-06-01") }),
       restriction({ id: 2, restrictionRef: "R-UNVERIFIED", verificationStatus: "unverified", limitValue: 25_000 }),
       restriction({ id: 3, restrictionRef: "R-CURRENT", limitValue: 29_000 }),
       restriction({ id: 4, restrictionRef: "R-FUTURE", limitValue: 15_000, effectiveFrom: d1("2027-03-01") }),
@@ -136,7 +136,7 @@ d("structures and route staleness through the database", () => {
     const dispatcher = await withRole("dispatcher");
     const safety = await withRole("safety");
     const shop = await withRole("shop_lead");
-    const shopLead2 = await withRole("shop_lead");
+    await withRole("shop_lead");
     const segmentId = key("SEG").slice(0, 60);
     const [unit] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO units (unitNumber, vehicleType, inspectionStatus, maintenanceStatus, createdAt) VALUES (?, 'vac truck', 'due', 'review', NOW())", [key("U").slice(0, 20)]);
     const unitId = Number(unit.insertId);

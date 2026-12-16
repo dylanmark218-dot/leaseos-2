@@ -23,7 +23,7 @@
  * reason to leak to.
  */
 
-import { project, severityOf, type CalendarLayer, type ProjectedEvent, type Severity, type VisibleEvent, type Visibility } from "./calendarProjection";
+import { project, type CalendarLayer, type ProjectedEvent, type Severity, type VisibleEvent, type Visibility } from "./calendarProjection";
 import { occurrencesBetween, type RecurrenceRule } from "./recurrence";
 
 export type EventState = "confirmed" | "projected" | "recommended" | "required" | "cancelled";

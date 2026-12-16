@@ -125,7 +125,8 @@ export function parseRoutes(root: string, appFile: string, source: string): Rout
         else collect(expr);
       }
       if (ts.isJsxElement(node)) node.children.forEach(collect);
-      for (const name of [...names]) {
+      // Snapshot first: collect() appends component names while this loop runs.
+      for (const name of names.slice()) {
         const local = locals.get(name);
         if (local?.body) collect(local.body);
       }

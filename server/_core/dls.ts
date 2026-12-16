@@ -35,7 +35,7 @@ export function parseLsd(input: string): { ok: true; value: Lsd } | { ok: false;
   const cleaned = input
     .replace(/\b(LSD|LS|SEC|SECTION|TWP|TOWNSHIP|RGE|RANGE|MER|MERIDIAN)\b\.?/gi, " ")
     .replace(/W\s*(\d)\s*M\b/gi, "W$1")
-    .replace(/[\/,]/g, "-")
+    .replace(/[/,]/g, "-")
     .trim();
   const m = /^\s*(\d{1,2})\s*[-\s]\s*(\d{1,2})\s*[-\s]\s*(\d{1,3})\s*[-\s]\s*(\d{1,2})\s*[-\s]?\s*W?\s*(\d)\s*M?\s*$/i.exec(cleaned);
   if (!m) return { ok: false, field: "format", reason: "An LSD reads LSD-SEC-TWP-RGE-W#M, for example 10-22-045-06-W5" };

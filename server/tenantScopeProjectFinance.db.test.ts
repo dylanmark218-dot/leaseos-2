@@ -93,7 +93,6 @@ async function world(orgRef: string | null) {
   const [ld] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO loads (loadNumber, jobId, billingBookId) VALUES (?, ?, ?)", [`LD-${rnd()}`, jobId, bb.insertId]);
   return { orgRef, entityId, jobId, jobCode, accountRef, accountId, quoteRef, issuedQuoteRef, issuedHash, invoiceNumber, budgetRef, ticketNumber, ticketId, documentRef, adjustmentRef, termsRef, tripId: Number(tr.insertId), loadId: Number(ld.insertId) };
 }
-type World = Awaited<ReturnType<typeof world>>;
 const ghost = () => 900_000_000 + Math.floor(Math.random() * 1_000_000);
 const notFound = (message: string) => ({ code: "NOT_FOUND", message });
 

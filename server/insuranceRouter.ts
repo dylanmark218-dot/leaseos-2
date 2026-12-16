@@ -10,14 +10,14 @@
 import { TRPCError } from "@trpc/server";
 import { requireCallerUnits } from "./unitScope";
 import { z } from "zod";
-import { and, eq, inArray, isNull, or, gte } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
 import { requireOwnedEntity } from "./_core/entityScope";
 import { claimInScope, policyInScope, requireCoveredEntity, requireEvidence, requireIncidentReport, requireJob, requireRoadsideEventId, vendorBillIdInScope } from "./financeScope";
 import { requireProvableOwnership } from "./ownershipDomain";
 import { getDb } from "./db";
 import {
-  complianceDocuments, evidenceRelationships, incidentReports, insuranceCertificates, insuranceClaimCosts, insuranceClaimRecoveries,
+  evidenceRelationships, incidentReports, insuranceCertificates, insuranceClaimCosts, insuranceClaimRecoveries,
   insuranceClaims, insuranceCoveredEntities, insurancePolicies, insurancePolicyCoverages, insuranceProviders, insuranceRequirements,
 } from "../drizzle/schema";
 import { policiesForFinancialEntity } from "./_core/insuranceCoverage";
@@ -116,7 +116,7 @@ export const insuranceRouter = router({
 
   requirementSet: moneyScoped(roleProcedure("insurance.requirementSet"))
     .input(z.object({ customerRef: z.string().min(1).max(220), requirements: z.array(z.object({ coverageType: z.string().min(1).max(80), minimumLimit: z.number().nonnegative().nullable().optional(), additionalInsuredRequired: z.boolean().default(false), contractingEntityRef: z.string().max(220).nullable().optional() })).min(1) }))
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" });
       // F1.1 — requirements are keyed by a free-text customer name and carry no owner, and this REPLACES every

@@ -7,7 +7,6 @@ import { readFileSync } from "node:fs";
 import {
   fingerprintChanged, hasFabricatedProcedure, historicalReadiness, normalizeAll,
   normalizeWidgetDefinition, notStored, recorded, truthfulTitle,
-  type NormalizedWidget,
 } from "./_core/widgetSemantics";
 import { definitionFor, WIDGET_KEYS } from "./_core/widgetRegistry";
 

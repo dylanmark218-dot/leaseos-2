@@ -32,7 +32,7 @@ import {
 } from "../drizzle/schema";
 import {
   CREDENTIAL_POLICIES, DEFAULT_WARNING_THRESHOLDS, HANDOFF_CAPABILITIES, crewCoverage, heldForWork, lifecycleFacts, normalizeThresholds,
-  operationalView, planRenewalReminders, policyFor, shortageForecast, studiedButNotHeld, supersedePlan, walletRecordDecision, walletVerificationDecision,
+  operationalView, policyFor, shortageForecast, studiedButNotHeld, supersedePlan, walletRecordDecision, walletVerificationDecision,
   type VerificationMethod, type WalletBoundary, type WalletHolding,
 } from "./_core/credentialLifecycle";
 import { ADMIN_MARKS, HANDOFF_STATUSES, TERMINAL, handoffTransition, openDuplicate, providerOptions, requestAuthority, workerFacingStatus, type HandoffStatus } from "./_core/externalTrainingHandoff";
@@ -41,7 +41,7 @@ import { recentSweepRuns, renewalQueueFor, runRenewalSweepForTenant } from "./re
 import { COMPANY_POLICY_LABEL, DEFAULT_ESCALATION, handoffRecoveryNote, validateEscalation, walletStatus, type EscalationPolicy } from "./_core/complianceOperations";
 
 const ESCALATION_CATEGORIES = ["safety_ticket", "driver_licence", "company_review", "regulated_employer", "medical", "other"] as const;
-import { academyAudit, academyHoldingsFor, asHolding, tenantsForUsers, deliverReminders, holdingRowsFor, isCurrentVerified, parseList, settingsFor, syncCredentialPolicies, tenantSettings } from "./trainingWalletService";
+import { academyAudit, asHolding, deliverReminders, holdingRowsFor, isCurrentVerified, parseList, settingsFor, syncCredentialPolicies, tenantSettings } from "./trainingWalletService";
 
 const ref = (p: string) => `${p}-${randomUUID().toUpperCase()}`;
 async function dbOrThrow() {
@@ -165,7 +165,7 @@ async function walletFor(db: Db, tenantId: string, userId: number, includePrivat
   const rows = await holdingRowsFor(db, tenantId, [userId]);
   const holdings = rows.map(asHolding);
   const settings = await tenantSettings(db, tenantId);
-  const codes = Array.from(new Set([...rows.map(r => r.code)]));
+  const codes = Array.from(new Set(rows.map(r => r.code)));
   const academyQuals = await db.select().from(academyQualifications).where(eq(academyQualifications.userId, userId)).orderBy(desc(academyQualifications.id));
   const assignments = await db.select({ ref: academyAssignments.assignmentRef, status: academyAssignments.status, completedAt: academyAssignments.completedAt, courseCode: academyCourses.courseCode, title: academyCourses.title, boundary: academyCourses.credentialBoundary, qualificationCode: academyCourses.externalCredentialCode, dueAt: academyAssignments.dueAt })
     .from(academyAssignments).innerJoin(academyCourseVersions, eq(academyCourseVersions.id, academyAssignments.courseVersionId)).innerJoin(academyCourses, eq(academyCourses.id, academyCourseVersions.courseId))

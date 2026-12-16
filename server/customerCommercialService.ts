@@ -20,7 +20,7 @@ import {
 } from "../drizzle/schema";
 import { getDb, jobInScope, operatorForUserInScope, type TenantScope } from "./db";
 import { financeScopeFor, notFound, type MoneyScope } from "./_core/entityScope";
-import type { Db, DbOrTx, Tx } from "./_core/dbTypes";
+import type { Db, DbOrTx } from "./_core/dbTypes";
 import { buildOutboxRow } from "./_core/eventEmitter";
 import { nextTrackingNumber } from "./_core/trackingNumbers";
 import { parseConditions } from "./_core/rateApplicability";
@@ -30,7 +30,7 @@ import {
   versionContentHash, versionTransition, CONTRACT_EDITABLE_STATUSES, VERSION_LINE_EDITABLE,
   type BillableCommercialContext, type ContractEvent, type FieldCommercialSubset, type SnapshotContact, type SnapshotDefinition, type SnapshotParty, type SnapshotPayload,
 } from "./_core/commercialLifecycle";
-import { CONTACT_PARTY_ROLES, isRateLineKind, type ContractStatus, type PartyRole, type ReferenceKind, type SheetVersionStatus } from "../shared/commercialVocabulary";
+import { CONTACT_PARTY_ROLES, isRateLineKind, type ContractStatus, type PartyRole, type ReferenceKind } from "../shared/commercialVocabulary";
 import type { DispatchBlocker } from "./_core/dispatchReadiness";
 
 /* ----------------------------------------------------------------- plumbing */
@@ -705,7 +705,6 @@ export async function rateSheetGet(s: CommercialScope, rateSheetRef: string, con
 
 /* --------------------------------------------------------- job commercial */
 
-type ContextRow = typeof jobCommercialContexts.$inferSelect;
 async function jobForScope(s: CommercialScope, jobId: number) {
   const j = await jobInScope(jobId, s.scope);
   if (!j) throw notFound(`Job ${jobId}`);

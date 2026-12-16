@@ -27,7 +27,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { getDb, operatorForUserInScope, userInScope } from "./db";
 import { driverLicenceStanding } from "./licenceReads";
-import { crewMembers, crews, leaveRequests, operators, shiftPosts } from "../drizzle/schema";
+import { crewMembers, leaveRequests, shiftPosts } from "../drizzle/schema";
 import { resolveActingScope } from "./_core/actingScope";
 import type { DbOrTx } from "./_core/dbTypes";
 import { readyForShift, type ReadinessCheck } from "./_core/shiftReadiness";

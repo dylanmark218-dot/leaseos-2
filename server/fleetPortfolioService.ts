@@ -49,7 +49,7 @@ export async function meterObservations(db: DbOrTx, unitId: number): Promise<(Me
   const out: (MeterObservation & { ledger?: { verificationStatus: string; enteredByUserId: number; confidence: string; note: string | null; sourceRef: string | null } })[] = [];
   const add = (o: Omit<MeterObservation, "ref" | "value" | "recordedAt"> & { value: number | null | undefined; recordedAt: Date | null | undefined }, extra?: object) => {
     if (o.value == null || !Number.isFinite(o.value) || !o.recordedAt) return;
-    out.push({ ...o, value: o.value, recordedAt: o.recordedAt, ref: `${o.sourceTable}#${o.sourceId}.${o.sourceField}`, ...(extra ?? {}) });
+    out.push({ ...o, value: o.value, recordedAt: o.recordedAt, ref: `${o.sourceTable}#${o.sourceId}.${o.sourceField}`, ...extra });
   };
   const accepted: Standing = "accepted";
 

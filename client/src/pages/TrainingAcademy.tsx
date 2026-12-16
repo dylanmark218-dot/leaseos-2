@@ -31,7 +31,6 @@ function statusText(status: string) {
 }
 
 export default function TrainingAcademy() {
-  const utils = trpc.useUtils();
   const catalog = trpc.academy.catalog.useQuery();
   const my = trpc.academy.myTraining.useQuery();
   const tickets = trpc.academy.ticketPortfolio.useQuery();

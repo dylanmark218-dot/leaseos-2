@@ -52,7 +52,6 @@ describe("a graph built from real imported road data", () => {
   });
   it("finds the shortest path across the real fabric and names disconnection rather than searching forever", () => {
     const graph = buildGraph(segments);
-    const biggest = Array.from(graph.nodes.values()).filter(n => n.componentId === graph.edges.find(e => e.componentId)!.componentId);
     const main = graph.edges.reduce((acc, e) => { acc[e.componentId] = (acc[e.componentId] ?? 0) + 1; return acc; }, {} as Record<number, number>);
     const mainComponent = Number(Object.entries(main).sort((a, b) => b[1] - a[1])[0]![0]);
     const inMain = graph.edges.filter(e => e.componentId === mainComponent);

@@ -9,7 +9,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { roleProcedure } from "./_core/trpc";
 import { actingScopeFor, getDb, operatorForUserInScope, unitInScope } from "./db";
 import { unitComponents, units } from "../drizzle/schema";

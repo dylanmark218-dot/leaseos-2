@@ -8,14 +8,12 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { applicableRestrictions, fingerprintHash, structureAttributes } from "./_core/structures";
+import { fingerprintHash } from "./_core/structures";
 import { recheckRouteApproval, routeDependencies } from "./routeDependencies";
 import { actingScopeFor, getDb, jobInScope, unitInScope } from "./db";
-import { accessRoadSegments, roadGraphBuilds, roadGraphEdges, roadRadioAssignments, routeApprovals, structures, bridges, inboundEvents, integrationClients, locationIdentities, roadRestrictions, routeEvidenceEntries, routeRequests, units, vehicleProfiles } from "../drizzle/schema";
-import { resolveAssignment } from "./_core/commRoute";
+import { roadGraphBuilds, roadGraphEdges, routeApprovals, structures, inboundEvents, integrationClients, locationIdentities, roadRestrictions, routeEvidenceEntries, routeRequests, units, vehicleProfiles } from "../drizzle/schema";
 import { parseLsd, parseUwi, theoreticalCentroid } from "./_core/dls";
 import { routeAgainstNetwork, routingSourceStatus } from "./_core/routingSource";
-import { evaluateRoute, type RoadSegmentInput, type SegmentAttribute, type VehicleValues } from "./_core/routeEvaluation";
 import { evaluateSegments, NoVehicleProfile } from "./routeLegality";
 import type { RequiredCheck } from "./_core/routingCompiler";
 

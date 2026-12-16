@@ -291,7 +291,7 @@ d("enrol, activate, push, rotate, revoke — and the refusals between", () => {
     const driver = await withRole("driver");
     const safety = await withRole("safety");
     const A = deviceKey(), B = deviceKey(), STRANGER = deviceKey();
-    const kA = A.fingerprint, kB = B.fingerprint;
+    const kA = A.fingerprint;
     const bytesText = key("bytes");
     const c = sha(bytesText), m = sha(key("manifest"));
     // Four real uploads whose stored bytes hash to `c`, and one whose stored bytes do not.

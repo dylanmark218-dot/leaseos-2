@@ -98,7 +98,6 @@ import { isDomainRole, permissionsForDomainRole } from "./_core/recordsAuthoriza
 import {
   listActiveUserRoles,
   recordAuthorizationDecision,
-  actingScopeFor,
   evidenceInScope,
   jobInScope,
   operatorInScope,
@@ -275,7 +274,6 @@ import {
   acknowledgeReadBack,
   rejectProposal,
   type Proposal,
-  type ProposedField,
 } from "./_core/aiProposal";
 import {
   buildOutputSchema,

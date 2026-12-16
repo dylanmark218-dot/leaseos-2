@@ -35,7 +35,7 @@ import { dispatchPostings, dispatchRoles, shiftInterests, shiftOffers, shiftPost
 import { resolveActingScope, SINGLE_TENANT_ID, type ActingScope } from "./_core/actingScope";
 import type { DbOrTx, Tx } from "./_core/dbTypes";
 import {
-  canTransitionOffer, canTransitionPost, effectiveOfferStatus, expressInterest, intendToAssign, isLiveOffer, isTerminalPost, NotEligible, RESPONSE_KINDS, responseVolunteers, shiftEligibility, summarize,
+  canTransitionOffer, canTransitionPost, effectiveOfferStatus, expressInterest, intendToAssign, isTerminalPost, NotEligible, RESPONSE_KINDS, responseVolunteers, shiftEligibility, summarize,
   type AvailabilityPreferences, type Candidate, type OfferStatus, type PostStatus,
 } from "./_core/openShifts";
 import {

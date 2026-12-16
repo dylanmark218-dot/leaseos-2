@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   attach, attachWithinOrganization, AttachmentRefused, NEVER_ATTACHABLE,
   sameOrganization, stillVisible, viewAll, viewAttachment,
-  type ObjectAuthorizer, type ObjectKind,
+  type ObjectAuthorizer,
 } from "./_core/attachmentAuthorization";
 
 const AT = new Date("2026-10-20T09:00:00Z");

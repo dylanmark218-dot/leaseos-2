@@ -51,7 +51,7 @@ async function main() {
 
   const bare = await caller(dispatcher).geo.routeCompute({ ...from, ...to, vehicle, requiredChecks: checks });
   if (bare.outcome !== "evaluated" || !bare.path) { line(`ROUTE    ${bare.outcome}: ${bare.reasons.join("; ")}`); return; }
-  line("ROUTE    " + `${bare.path.segments.length} segments, ${bare.path.kilometres} km via ${bare.path.segments.find(s => s.label && !/^Access road/.test(s.label))?.label ?? bare.path.segments[0].label}`);
+  line("ROUTE    " + `${bare.path.segments.length} segments, ${bare.path.kilometres} km via ${bare.path.segments.find(s => s.label && !s.label.startsWith("Access road"))?.label ?? bare.path.segments[0].label}`);
   line("VERDICT  " + `${bare.verdict!.dispatchStatus} · legal ${bare.verdict!.legal} · unknown ${bare.verdict!.unknownCount} · failing ${bare.verdict!.failingCount}`);
 
   /* ---- 4. the same route, before anybody has said anything about radio ---- */

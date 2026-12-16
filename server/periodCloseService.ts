@@ -7,7 +7,6 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { getDb, type TenantScope } from "./db";
 import { ownedBy, ownerOf } from "./exceptionScope";
-import { ownedEntityWhere, type FinanceScope } from "./_core/entityScope";
 import { bankAccounts, bankStatementLines, bankStatements, customerPayments, gstReturns, bulkFuelDispenses, bulkFuelReadings, bulkFuelTanks, expenseRecords, fuelStatementLines, fuelStatements, fuelTransactions, iftaReturns, jurisdictionDistanceRecords, periodCloses, vendorBills } from "../drizzle/schema";
 import { closeReadiness, periodBounds, periodOf, periodState, writePermitted, type CloseFacts, type PeriodState } from "./_core/periodClose";
 import { reconcileTank } from "./_core/bulkFuel";

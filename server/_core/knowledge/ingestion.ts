@@ -82,7 +82,7 @@ export async function ingestSource(sourceId: string, deps: IngestDeps): Promise<
   if (!kind) { note("collector", false, `no collector is built for "${source.sourceKind ?? "(unset)"}" sources`); return report("refused", url); }
 
   const licence = licenceFor(sourceId);
-  const policy: CrawlPolicy = { ...DEFAULT_CRAWL_POLICY, ...(source.crawlPolicyJson as Partial<CrawlPolicy> | null ?? {}) };
+  const policy: CrawlPolicy = { ...DEFAULT_CRAWL_POLICY, ...(source.crawlPolicyJson as Partial<CrawlPolicy> | null) };
   const subject: FetchSubject = {
     sourceId, active: source.active,
     domains: Array.isArray(source.domainsJson) ? (source.domainsJson as string[]) : [],

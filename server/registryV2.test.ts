@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  ADAPTER_REMOVAL_CRITERIA, authorityFor, canRenderHistorically, isV2, liveOnlyFields,
+  ADAPTER_REMOVAL_CRITERIA, authorityFor, canRenderHistorically, liveOnlyFields,
   migrationReport, V2_DESCRIPTORS, V2_KEYS, type WidgetDescriptorV2,
 } from "./_core/widgetRegistryV2";
 import {

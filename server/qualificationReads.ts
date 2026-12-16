@@ -33,7 +33,6 @@ import { academyQualifications, complianceDocuments, workerQualifications } from
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { complianceDocumentValidity } from "./_core/complianceDocumentValidity";
 import type { DbOrTx } from "./_core/dbTypes";
-import type { DocumentType } from "./_core/documentExtraction";
 import { type Validity, type ValidityState } from "./_core/documentValidity";
 import { academyVerdict, byRecordedThenSuperseded, heldFromValidity, qualificationValidity, type NotHeldCode, type QualificationHolding } from "./_core/qualificationValidity";
 import { userInScope } from "./db";
@@ -76,7 +75,6 @@ export type EffectiveQualification = {
   discrepancies: QualificationDiscrepancy[];
 };
 
-type AcademyRow = typeof academyQualifications.$inferSelect;
 type LegacyRow = typeof workerQualifications.$inferSelect;
 type DocRow = typeof complianceDocuments.$inferSelect;
 

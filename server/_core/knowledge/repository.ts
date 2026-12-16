@@ -547,7 +547,7 @@ export async function recordSnapshot(req: SnapshotRequest): Promise<SnapshotResu
       parserVersion: req.extraction && cls.sha256 ? req.extraction.parserVersion.slice(0, 40) : null,
       extractionError: req.extraction?.status === "failed" && cls.sha256 ? req.extraction.error.slice(0, 500) : null,
       provenanceJson: {
-        ...(req.provenance ?? {}),
+        ...req.provenance,
         licenceAssessmentId: licence.assessment_id,
         fingerprintBasis: cls.fingerprintBasis,
         ...(req.rawObjectKey && !trustworthy ? { rawObjectKeyDiscarded: true } : {}),

@@ -234,7 +234,8 @@ d("TEN-EXC-1: every Exception Centre source is its organization's", () => {
   for (const source of Object.keys(KEYS) as Source[]) {
     it(`${source}: A's to A, B's to B, unresolved or mixed-organization records to nobody`, async () => {
       const c = cases[source];
-      const [sa, sa2, sb, sd] = await Promise.all([sourcesFor(a1), sourcesFor(a2), sourcesFor(b1), loadExceptionSources(await books(SINGLE.tenantId), new Date())]);
+      const singleBooks = await books(SINGLE.tenantId);
+      const [sa, sa2, sb, sd] = await Promise.all([sourcesFor(a1), sourcesFor(a2), sourcesFor(b1), loadExceptionSources(singleBooks, new Date())]);
       const [ka, ka2, kb, kd] = [sa, sa2, sb, sd].map(s => KEYS[source]!(s));
       expect(ka).toContain(c.a);
       expect(ka2).toContain(c.a);   // a colleague in the same organization sees the same record

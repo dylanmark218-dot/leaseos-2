@@ -503,7 +503,7 @@ describe("payroll and tax authorization boundaries", () => {
     // from the session. There is no permission that reads someone else's.
     const anyOthersOrganizer = (Object.keys(
       RECORDS_PROCEDURE_PERMISSIONS
-    ) as string[]).filter(k => /personal|organizer/i.test(k) && !/^finance\.my/.test(k));
+    ) as string[]).filter(k => /personal|organizer/i.test(k) && !k.startsWith("finance.my"));
     expect(anyOthersOrganizer).toEqual([]);
   });
 

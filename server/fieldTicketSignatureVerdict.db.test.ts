@@ -63,13 +63,6 @@ async function ticket(opts: { sign: boolean }) {
   return { ticketNumber: t.ticketNumber as string, ticketId: Number(row.id), jobId: Number(job.insertId), lineA: a.lineId as number, lineB: b.lineId as number, office };
 }
 
-/** Everything the signature recorded, and the ticket's copy of its status. */
-async function signatureEvidence(ticketId: number) {
-  const [sigs] = await pool.query<mysql.RowDataPacket[]>("SELECT id, revision, result, signerName, signerCompany, capturedAt, payloadHash, signedScopeStatement FROM fieldTicketSignatures WHERE fieldTicketId = ? ORDER BY id", [ticketId]);
-  const [[t]] = await pool.query<mysql.RowDataPacket[]>("SELECT status, signatureStatus FROM fieldTickets WHERE id = ?", [ticketId]);
-  return { signatures: sigs, ticket: t };
-}
-
 type Case = {
   name: string; sign: boolean;
   /** Shape the records after signing (or not). */

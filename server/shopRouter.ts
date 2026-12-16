@@ -22,8 +22,6 @@ import { claimDecision, claimEligibility, countAdjustment, installDecision, issu
 
 const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 const TREAD_LIMIT_MM = { steer: 4.0, drive: 2.4, trailer: 2.4, any: 2.4 } as const; // configuration, not regulation: the shop's own thresholds
-const KIND = z.enum(["receive", "issue", "return_to_stock", "core_out", "core_returned", "warranty_return", "scrap", "transfer_in", "transfer_out"]);
-
 async function dbOrThrow() { const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return db; }
 async function partByNumber(partNumber: string) { const db = await dbOrThrow(); const p = (await db.select().from(parts).where(eq(parts.partNumber, partNumber)).limit(1))[0]; if (!p) throw new TRPCError({ code: "NOT_FOUND", message: `Part ${partNumber} not found` }); return p; }
 async function positionsFor(partId: number) { const db = await dbOrThrow(); const rows = await db.select().from(partMovements).where(eq(partMovements.partId, partId)); return stockPositions(rows.map(r => ({ partId: r.partId, bin: r.bin, kind: r.kind, qtySigned: r.qtySigned, unitCostCents: r.unitCostCents, at: r.at }) as Movement)); }

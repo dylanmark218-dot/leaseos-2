@@ -21,7 +21,7 @@ const code = (body: string) => body
 function productionFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(e =>
     e.isDirectory() ? (e.name === "node_modules" ? [] : productionFiles(join(dir, e.name)))
-      : /\.ts$/.test(e.name) && !/\.(test|spec)\.ts$/.test(e.name) ? [join(dir, e.name)] : []);
+      : e.name.endsWith(".ts") && !/\.(test|spec)\.ts$/.test(e.name) ? [join(dir, e.name)] : []);
 }
 /** A filter on the person link: `eq(operators.userId, …)`, `inArray(operators.userId, …)` and the like. */
 const FILTER = /\b(eq|inArray|or|and|isNull|isNotNull)\(\s*operators\.userId\b/;

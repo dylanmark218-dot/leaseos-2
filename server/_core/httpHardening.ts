@@ -21,7 +21,7 @@
  *   limit is N×. It is a floor against a single noisy client, not a
  *   substitute for limits at the proxy/WAF.
  */
-import type { Express, NextFunction, Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 
 // ---------------------------------------------------------------------------
 // Security headers

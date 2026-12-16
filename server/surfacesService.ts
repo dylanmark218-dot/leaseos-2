@@ -7,12 +7,11 @@
  * and walks an entity's history into a timeline. Nothing here is a new store.
  */
 
-import { and, desc, eq, gte, inArray, isNotNull, isNull, like, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, like, lte, or, sql } from "drizzle-orm";
 import { resolveActingScope, SINGLE_TENANT_ID } from "./_core/actingScope";
-import { anchoredScope, complianceDocumentScopeWhere, getDb, jobInScope, jobScopeSubquery, orgScopeWhere, ownershipScopeWhere, tripInScope, tripScopeSubquery, unitInScope, type TenantScope } from "./db";
+import { anchoredScope, getDb, jobInScope, orgScopeWhere, ownershipScopeWhere, tripInScope, unitInScope, type TenantScope } from "./db";
 import { projectComplianceDocument } from "./_core/complianceProjection";
-import { bookOrgWhere, entityIdsInScope, ownedEntityWhere, type FinanceScope } from "./_core/entityScope";
-import { jobKeyedWhere, unitKeyedWhere, userKeyedWhere } from "./financeScope";
+import { bookOrgWhere, ownedEntityWhere, type FinanceScope } from "./_core/entityScope";
 import { credentialOwner, ownedBy, ownerOf } from "./exceptionScope";
 import {
   assistantCommitReceipts, assistantProposals, assistantQuestions, calibrationEvents, carrierProfileReviews,

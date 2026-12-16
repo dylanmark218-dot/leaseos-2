@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { createHash, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { appRouter } from "./routers";
-import { CONSENT_VERSION_V1, CONSENT_TEXT_V1 } from "../shared/attest";
+import { CONSENT_TEXT_V1 } from "../shared/attest";
 import { markPayloadHash, sessionPayloadBytes } from "./_core/attest/attestPayload";
 
 const DB_URL = process.env.DATABASE_URL;

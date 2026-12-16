@@ -58,12 +58,6 @@ async function scriptOcr(entries: [ScannedPage, DeviceOcrResult][]) {
   return new ScriptedOcrEngine(m);
 }
 
-async function scriptBarcodes(entries: [ScannedPage, { format: string; value: string }[]][]) {
-  const m = new Map<string, { format: string; value: string }[]>();
-  for (const [p, r] of entries) m.set(await sha256Hex(p.bytes), r);
-  return new ScriptedBarcodeScanner(m);
-}
-
 function deviceWith(scanner: ScriptedDocumentScanner, ocrEngine = new ScriptedOcrEngine(new Map()), barcodes = new ScriptedBarcodeScanner(new Map())) {
   const clock = new SettableClock(new Date("2026-09-21T15:00:00Z"));
   const keystore = new MemoryKeystore(clock);

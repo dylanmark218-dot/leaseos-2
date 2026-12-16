@@ -145,7 +145,7 @@ export function evaluateWorkContext(args: {
   part("worker", args.ctx.worker ? { subjectType: "operator", jurisdiction: args.ctx.jurisdiction, attributes: args.ctx.worker.attributes } : null, args.ctx.worker?.credentials ?? []);
   part("equipment", args.ctx.equipment ? { subjectType: "equipment", jurisdiction: args.ctx.jurisdiction, attributes: { ...args.ctx.equipment.attributes, equipmentType: args.ctx.equipment.equipmentType } } : null, args.ctx.equipment?.credentials ?? []);
   args.ctx.attachments.forEach((a, i) =>
-    part(`attachment${i + 1}`, { subjectType: "attachment", jurisdiction: args.ctx.jurisdiction, attributes: { ...(a.attributes ?? {}), attachmentType: a.attachmentType } }, a.credentials ?? [])
+    part(`attachment${i + 1}`, { subjectType: "attachment", jurisdiction: args.ctx.jurisdiction, attributes: { ...a.attributes, attachmentType: a.attachmentType } }, a.credentials ?? [])
   );
 
   // The combination itself.

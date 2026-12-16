@@ -116,8 +116,6 @@ export const BOUNDARY_KEYS = Object.keys(BOUNDARY_KEY_SET) as readonly BoundaryK
  */
 export const UNREACHABLE_BOUNDARIES: readonly BoundaryKey[] = ["setupStartedAt"];
 
-const isBoundaryKey = (key: string): key is BoundaryKey =>
-  Object.prototype.hasOwnProperty.call(BOUNDARY_KEY_SET, key);
 const isFieldSource = (v: unknown): v is FieldSource =>
   typeof v === "string" && Object.prototype.hasOwnProperty.call(FIELD_SOURCE_SET, v);
 const isFieldStatus = (v: unknown): v is FieldStatus =>

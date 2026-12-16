@@ -9,7 +9,7 @@ import mysql from "mysql2/promise";
 import { destinationAcceptanceForJob } from "./_core/destinationAcceptance";
 import { evaluateDispatchReadiness, type ReadinessInput } from "./_core/dispatchReadiness";
 import { deriveExceptions } from "./_core/exceptionCentre";
-import { actingScopeFor, getDb } from "./db";
+import { getDb } from "./db";
 import { loadExceptionSources } from "./surfacesService";
 import { appRouter } from "./routers";
 

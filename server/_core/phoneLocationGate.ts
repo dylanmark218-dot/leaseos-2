@@ -21,7 +21,7 @@
  * driver's decision nowhere in the reason.
  */
 
-import type { Coverage, MonitoringPurpose } from "./monitoringNotice";
+import type { Coverage } from "./monitoringNotice";
 
 /** Where a location stream can legitimately come from. */
 export type LocationSource =

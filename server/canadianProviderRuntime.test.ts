@@ -121,7 +121,7 @@ describe("(17) Saskatchewan has nothing to collect, and nothing scrapes it", () 
     // Structural: the host appears in production code only as the provider's public page.
     const walk = (dir: string): string[] => readdirSync(dir).flatMap(e => {
       const p = join(dir, e);
-      return statSync(p).isDirectory() ? (e === "node_modules" ? [] : walk(p)) : /\.ts$/.test(p) && !/\.test\.ts$/.test(p) ? [p] : [];
+      return statSync(p).isDirectory() ? (e === "node_modules" ? [] : walk(p)) : p.endsWith(".ts") && !p.endsWith(".test.ts") ? [p] : [];
     });
     const hits = walk("server").filter(p => /hotline\.gov\.sk\.ca/.test(readFileSync(p, "utf8")));
     expect(hits).toEqual(["server/_core/transport/providerRegistry.ts"]);
