@@ -122,19 +122,31 @@ visibly instead of retrying forever.
 - **macOS enrolment.** `fieldDevices.platform` (schema + `device.enroll`) has no `macos`; a Mac
   enrols as `other` via `enrolmentPlatform()`, which reports `exact: false`. Closing it needs a
   migration.
-- **Headers are not sent yet.** No installed shell exists; `clientContractHeaders()` is the helper
-  the Tauri and Capacitor builds must add to the tRPC link. The website correctly sends none.
+- **Headers.** The Tauri desktop build sends `clientContractHeaders()` on the tRPC link and on
+  `auth.refresh` (`client/src/desktop/shell.ts`, wired from `client/src/main.tsx`). It does this
+  only when `VITE_LEASEOS_SHELL=tauri`. The website build leaves that unset and still sends none.
+  Capacitor does not send them yet. A platform the shell cannot name is omitted rather than guessed,
+  because a platform/shell pair this tree does not ship is refused.
 - **Upload receipts carry no hash yet.** `fieldRoute.evidence.upload` returns `{ id, key,
   alreadyUploaded }`, so `checkUploadReceipt` has nothing to compare against at upload time. The
   hash is still verified end to end: the server recomputes it at package time and rejects a
   mismatch per item. Returning the stored hash from the upload is a server change.
-- **Nothing calls `clearHold()` yet.** The sign-in and app-update flows of the installed shells
-  must call it. Until they exist, a held browser runtime clears when the page reloads (memory store).
+- **`clearHold()`.** The Tauri shell clears a `reauth` hold once `session.context` is confirmed,
+  and an `upgrade` hold only when the desktop app version changed since the hold was recorded.
+  A reload of the same version does not clear an upgrade hold. Capacitor still does not call it.
+  A held browser runtime still clears when the page reloads, because that runtime's store is memory.
 - **Record versions are a rule, not yet a column** on every editable table; server procedures
   adopt `classifyVersionedWrite` per record type.
-- **No shell passes `session` yet.** `mountBrowserFallbackRuntime(transport, session)` accepts it,
-  but nothing mounts that runtime today. Each installed shell must pass
-  `() => observeSession(await session.context())`.
+- **Session.** The Tauri shell mounts its runtime with `() => observeSession(await session.context())`
+  and refuses a capture until that answer is confirmed (`client/src/desktop/mountShell.ts`).
+  The evidence transport (enrol, upload, seal, package) is not connected yet, so the shell does not
+  run a sync pass that would mark queued captures failed for want of a binding. The browser fallback
+  helper still accepts `session` and still nothing calls it. Capacitor still does not pass `session`.
+- **Packaged origin.** Desktop dev loads Vite at `http://127.0.0.1:1420` and proxies `/api` to the
+  LeaseOS server, so OAuth and the `__Host-` nonce cookie stay on one origin. A packaged Windows
+  webview is `http://tauri.localhost`. LeaseOS sends no CORS headers, and the nonce cookie cannot be
+  planted on another host, so a packaged build cannot sign in against a remote server until that is
+  designed. See `docs/desktop/WINDOWS.md`.
 - **The queue is bound at the first confirmed send, not at capture.** Captures queued on a device
   that has never confirmed a session go to whoever confirms first. Binding at capture time needs
   the outbox to know the session, which is a shell concern. Until the shells do that, they should

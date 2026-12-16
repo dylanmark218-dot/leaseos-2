@@ -5,6 +5,8 @@
   "license": "MIT",
   "scripts": {
     "dev": "NODE_ENV=development tsx watch server/_core/dev.ts",
+    "desktop:dev": "node scripts/desktop.mjs dev",
+    "desktop:build:windows": "node scripts/desktop.mjs build-windows",
     "build": "vite build && node scripts/build-server.mjs",
     "start": "NODE_ENV=production node dist/index.js",
     "check": "tsc --noEmit",
@@ -86,6 +88,7 @@
   "devDependencies": {
     "@builder.io/vite-plugin-jsx-loc": "^0.1.1",
     "@tailwindcss/typography": "^0.5.20",
+    "@tauri-apps/cli": "^2.8.4",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "6",
     "@testing-library/react": "16",

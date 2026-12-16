@@ -1,0 +1,133 @@
+/**
+ * The Agent goals screen. The hub is mocked. A stopped hub stays on one
+ * message; it does not throw and it does not spin.
+ */
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentGoalsPage } from "./AgentGoalsPage";
+import { GOALS_API_VERSION, type HubTransport } from "./hubGoals";
+import type { KeyValueStore } from "./shell";
+
+const GOAL_ID = "cd".repeat(16);
+const TOKEN = "b".repeat(43);
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function memoryStore(): KeyValueStore {
+  const values = new Map<string, string>();
+  return {
+    get: key => values.get(key) ?? null,
+    set: (key, value) => { values.set(key, value); },
+    remove: key => { values.delete(key); },
+  };
+}
+
+function goal(status = "running") {
+  return { id: GOAL_ID, goal: "Find the startup command", status, summary: "Working", steps_used: 1, max_steps: 6 };
+}
+
+function hub(version: number | "legacy", rows = [goal()]): { transport: HubTransport; calls: string[] } {
+  const calls: string[] = [];
+  const transport: HubTransport = async (url, init) => {
+    calls.push(`${init.method} ${url}`);
+    if (url.endsWith("/api/version")) {
+      if (version === "legacy") return { status: 404, text: JSON.stringify({ error: "API route not found." }) };
+      return { status: 200, text: JSON.stringify({ api_version: version, service: "nexus-agent-hub", goals: { list: "GET /api/goals" } }), headers: { "x-nexus-api-version": String(version) } };
+    }
+    if (init.method === "POST" && url.endsWith("/pause")) {
+      return { status: 200, text: JSON.stringify({ ...goal("paused"), summary: "Paused." }) };
+    }
+    return { status: 200, text: JSON.stringify({ goals: rows }) };
+  };
+  return { transport, calls };
+}
+
+function renderGoals(transport: HubTransport, shell: "tauri" | "browser" = "tauri") {
+  return render(
+    <AgentGoalsPage shell={shell} transport={transport} storage={memoryStore()} env={{}} pollMs={60_000} />,
+  );
+}
+
+describe("Agent goals screen", () => {
+  it("lists a version 1 hub and pauses one goal", async () => {
+    const { transport, calls } = hub(GOALS_API_VERSION);
+    renderGoals(transport);
+    expect(await screen.findByRole("heading", { name: "Find the startup command" })).toBeTruthy();
+    expect(screen.getByText("Status: Running")).toBeTruthy();
+    expect(screen.queryByText(/speaks API version/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(await screen.findByText("Status: Paused")).toBeTruthy();
+    expect(calls.some(call => call === `POST http://127.0.0.1:8787/api/goals/${GOAL_ID}/pause`)).toBe(true);
+    expect(calls.some(call => call.startsWith("GET") && call.endsWith("/api/goals"))).toBe(true);
+    expect(calls.some(call => call.endsWith("/api/state"))).toBe(false);
+  });
+
+  it("says when the hub is newer than this app and still shows the goal", async () => {
+    const { transport } = hub(4);
+    renderGoals(transport);
+    expect(await screen.findByText(/speaks API version 4/)).toBeTruthy();
+    expect(screen.getByText("Status: Running")).toBeTruthy();
+  });
+
+  it("lists a hub that is still on current main", async () => {
+    const { transport, calls } = hub("legacy");
+    renderGoals(transport);
+    expect(await screen.findByText("Status: Running")).toBeTruthy();
+    expect(calls.some(call => call.endsWith("/api/state"))).toBe(true);
+    expect(calls.filter(call => call.endsWith("/api/goals"))).toEqual([]);
+  });
+
+  it("stays on Agents Hub is not running when nothing answers", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let calls = 0;
+    const transport: HubTransport = async () => {
+      calls += 1;
+      throw new TypeError("Failed to fetch");
+    };
+    renderGoals(transport);
+    expect(await screen.findByText("Agents Hub is not running.")).toBeTruthy();
+    await screen.findByText(/Nothing answered at http:\/\/127\.0\.0\.1:8787/);
+    expect(calls).toBe(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("is not part of a browser session", () => {
+    const transport: HubTransport = async () => { throw new Error("should not be called"); };
+    const { container } = renderGoals(transport, "browser");
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("a finished goal has no pause, resume, or cancel", async () => {
+    const { transport } = hub(1, [goal("completed")]);
+    renderGoals(transport);
+    expect(await screen.findByText("Status: Completed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("asks for the session token when the hub refuses an empty one, and does not send a bad token", async () => {
+    const sent: string[] = [];
+    const transport: HubTransport = async (url, init) => {
+      const token = init.headers["X-Hub-Token"] ?? "";
+      sent.push(token);
+      if (!token) return { status: 401, text: JSON.stringify({ error: "A valid hub session token is required.", api_version: 1 }) };
+      if (url.endsWith("/api/version")) return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      return { status: 200, text: JSON.stringify({ goals: [goal()] }) };
+    };
+    renderGoals(transport);
+    expect(await screen.findByText(/does not have its session token/)).toBeTruthy();
+    expect(sent.every(token => token === "")).toBe(true);
+    fireEvent.change(screen.getByLabelText("Hub session token"), { target: { value: "nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    expect(screen.getByText(/not a hub session token/)).toBeTruthy();
+    expect(sent.every(token => token === "")).toBe(true);
+    fireEvent.change(screen.getByLabelText("Hub session token"), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    expect(await screen.findByText("Status: Running")).toBeTruthy();
+    expect(sent).toContain(TOKEN);
+  });
+});
