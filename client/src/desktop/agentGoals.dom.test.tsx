@@ -122,11 +122,15 @@ describe("Agent goals screen", () => {
     renderGoals(transport);
     expect(await screen.findByText(/does not have its session token/)).toBeTruthy();
     expect(sent.every(token => token === "")).toBe(true);
-    fireEvent.change(screen.getByLabelText("Hub session token"), { target: { value: "nope" } });
+    const tokenField = screen.getByLabelText("Agents Hub session token");
+    expect((tokenField as HTMLInputElement).type).toBe("password");
+    expect((tokenField as HTMLInputElement).autocomplete).toBe("off");
+    expect((tokenField as HTMLInputElement).value).toBe("");
+    fireEvent.change(tokenField, { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
     expect(screen.getByText(/not a hub session token/)).toBeTruthy();
     expect(sent.every(token => token === "")).toBe(true);
-    fireEvent.change(screen.getByLabelText("Hub session token"), { target: { value: TOKEN } });
+    fireEvent.change(screen.getByLabelText("Agents Hub session token"), { target: { value: TOKEN } });
     fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
     expect(await screen.findByText("Status: Running")).toBeTruthy();
     expect(sent).toContain(TOKEN);
