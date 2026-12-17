@@ -160,16 +160,17 @@ d("one eligibility rule, enforced where work is taken", () => {
     expect(await interestRows(p.postRef, dispatcher)).toBe(0);
   }, 60_000);
 
-  it("keeps another organization out: its worker cannot reach the post, and is not eligible for it", async () => {
+  it("keeps another organization out: its worker cannot reach the post, and the poster's side is not shown that person", async () => {
     const A = await org(), B = await org();
     const dispatcherA = await member(A, ["dispatcher"]);
     const outsider = await eligibleDriver(B);
     const p = await post(dispatcherA);
     await expect(caller(outsider.userId).shifts.expressInterest({ postRef: p.postRef })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller(outsider.userId).shifts.eligibility({ postRef: p.postRef })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    const view = await caller(dispatcherA).shifts.eligibility({ postRef: p.postRef, userId: outsider.userId });
-    expect(view.eligible).toBe(false);
-    expect(view.reasons.map(x => x.code)).toEqual(["not_in_organization"]);
+    // Tenant isolation (the same contract as readiness.forShift / forTime): a guessed user id
+    // from another organization is not found. The engine's not_in_organization reason is what
+    // shiftEligibility returns when it is asked; this procedure does not ask it.
+    await expect(caller(dispatcherA).shifts.eligibility({ postRef: p.postRef, userId: outsider.userId })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await interestRows(p.postRef, outsider.userId)).toBe(0);
   }, 60_000);
 });

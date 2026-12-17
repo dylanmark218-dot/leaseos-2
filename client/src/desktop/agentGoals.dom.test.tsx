@@ -220,4 +220,82 @@ describe("Agent goals screen", () => {
     expect(screen.getByText("Status: Running")).toBeTruthy();
     expect(screen.queryByText("Status: Paused")).toBeNull();
   });
+
+  it("disables every goal action while one change is in flight", async () => {
+    const otherId = "ab".repeat(16);
+    const pause = new Promise<{ status: number; text: string }>(() => {});
+    const transport: HubTransport = async (url, init) => {
+      if (url.endsWith("/api/version")) {
+        return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      }
+      if (init.method === "POST") return pause;
+      return { status: 200, text: JSON.stringify({ goals: [goal(), { ...goal(), id: otherId, goal: "Second goal" }] }) };
+    };
+    renderGoals(transport);
+    expect(await screen.findByRole("heading", { name: "Second goal" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Pause" })[0]!);
+    for (const button of screen.getAllByRole("button", { name: "Pause" })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    for (const button of screen.getAllByRole("button", { name: "Cancel" })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+  });
+
+  it("lets a slow poll finish instead of aborting it on the next tick", async () => {
+    let goalsCalls = 0;
+    let release: (value: { status: number; text: string }) => void = () => {};
+    const transport: HubTransport = async (url, init) => {
+      if (url.endsWith("/api/version")) {
+        return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      }
+      goalsCalls += 1;
+      return await new Promise((resolve, reject) => {
+        release = resolve;
+        init.signal?.addEventListener("abort", () => {
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+        });
+      });
+    };
+    render(<AgentGoalsPage shell="tauri" transport={transport} storage={memoryStore()} env={{}} pollMs={30} />);
+    expect(await screen.findByText("Checking the Agents Hub…")).toBeTruthy();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
+    expect(goalsCalls).toBe(1);
+    await act(async () => {
+      release({ status: 200, text: JSON.stringify({ goals: [goal()] }) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByRole("heading", { name: "Find the startup command" })).toBeTruthy();
+  });
+
+  it("hides the previous hub's goals as soon as the address changes", async () => {
+    let goalsStarted = false;
+    let releaseNew: (value: { status: number; text: string }) => void = () => {};
+    const transport: HubTransport = async (url) => {
+      if (url.endsWith("/api/version")) {
+        return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      }
+      if (url.includes(":8790")) {
+        goalsStarted = true;
+        return new Promise(resolve => { releaseNew = resolve; });
+      }
+      return { status: 200, text: JSON.stringify({ goals: [goal()] }) };
+    };
+    renderGoals(transport);
+    expect(await screen.findByRole("heading", { name: "Find the startup command" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Hub address"), { target: { value: "http://127.0.0.1:8790" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    expect(screen.queryByRole("heading", { name: "Find the startup command" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(screen.getByText("Checking the Agents Hub…")).toBeTruthy();
+    await act(async () => {
+      for (let i = 0; i < 10 && !goalsStarted; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(goalsStarted).toBe(true);
+    await act(async () => {
+      releaseNew({ status: 200, text: JSON.stringify({ goals: [{ ...goal(), id: "ab".repeat(16), goal: "On the new hub" }] }) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(await screen.findByRole("heading", { name: "On the new hub" })).toBeTruthy();
+  });
 });
