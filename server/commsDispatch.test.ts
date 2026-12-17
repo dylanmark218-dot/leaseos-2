@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import {
   ADVISORY_POLICY, communicationBlockers, planCommunications, transmitAuthorization,
-  type CoverageObservation, type RadioChannel, type RoadRadioAssignment, type UnitRadioCapability,
+  type RadioChannel, type RoadRadioAssignment, type UnitRadioCapability,
 } from "./_core/commRoute";
 import { appRouter } from "./routers";
 import { grantUserRole } from "./db";

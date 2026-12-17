@@ -9,17 +9,17 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { requireCallerUnits } from "./unitScope";
-import { and, between, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import { accessRoadSegments, atsLegalSubdivisions, communicationCoverage, companyRadioAuthorizations, externalDataSources, geoImportRuns, locationIdentities, radioChannels, roadGraphBuilds, roadGraphEdges, roadGraphNodes, roadRadioAssignments, siteAccessConfirmations, siteAccessPoints, unitRadioCapabilities } from "../drizzle/schema";
 import { planCommunications, type CoverageObservation, type GeoCondition, type PathSegment } from "./_core/commRoute";
 import { resolveRouteCommunicationGeography } from "./routeCommunicationGeography";
 import { getDb, seedExternalDataSources } from "./db";
 import { roleProcedure, router } from "./_core/trpc";
-import { ACCESS_ROADS_ENDPOINT, ACCESS_ROADS_LAYER, ATS_LSD_ENDPOINT, ATS_LSD_LAYER, boundingBox, locateAccess, parseLsdFeature, parseRoadFeature, type FeatureCollection, type LngLat } from "./_core/geoImport";
+import { ACCESS_ROADS_ENDPOINT, ACCESS_ROADS_LAYER, ATS_LSD_ENDPOINT, ATS_LSD_LAYER, locateAccess, parseLsdFeature, parseRoadFeature, type FeatureCollection, type LngLat } from "./_core/geoImport";
 import { lsdIdentity, parseLsd } from "./_core/dls";
 import { UNREGISTERED_SOURCE, accessConfidence, corridorSegments, reverseLookup, roadAsSegment, type ImportedRoad, type ParcelShape } from "./_core/legalLand";
 import { evaluateRoute, type RoadSegmentInput } from "./_core/routeEvaluation";
-import { NOT_ROUTABLE, buildGraph, shortestPath, snapToGraph, type Graph, type GraphSegment } from "./_core/roadGraph";
+import { buildGraph, shortestPath, snapToGraph, type Graph, type GraphSegment } from "./_core/roadGraph";
 import type { RequiredCheck } from "./_core/routingCompiler";
 import { transportFeedStatus } from "./transportFeedRuntime";
 

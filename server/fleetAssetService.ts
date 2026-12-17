@@ -18,7 +18,7 @@ import { classifyBlocker, mergeFindings, type ComplianceFinding } from "./_core/
 import type { DispatchBlocker } from "./_core/dispatchReadiness";
 import { assessCoverage } from "./_core/insuranceRisk";
 import { complianceDocumentValidity } from "./_core/complianceDocumentValidity";
-import { componentAttachment, componentBlockers, lifecycleBlocker, lifecycleTransition, unitSideVerdict, UNIT_SIDE_NOT_EVALUATED, type ComponentState } from "./_core/fleetAssets";
+import { componentAttachment, componentBlockers, lifecycleBlocker, lifecycleTransition, unitSideVerdict, UNIT_SIDE_NOT_EVALUATED } from "./_core/fleetAssets";
 import { operationalState, type OperationalState, type StateReason } from "./_core/fleetPortfolio";
 import { assetClassOf, vehicleTypeFor, type AssetClass, type AssetIdentityInput, type ComponentRelationship, type LifecycleStatus } from "../shared/fleetAssetTypes";
 import { ownershipScopeWhere, type TenantScope } from "./db";
@@ -40,8 +40,6 @@ const IDENTITY_FIELDS = [
   "assetType", "assetSubtype", "companyAssetNumber", "vin", "serialNumber", "plate", "plateJurisdiction", "make", "model", "modelYear",
   "manufacturer", "ownershipType", "acquiredAt", "homeTerminal", "assignedBranchRef", "assignedDivision", "defaultOperatorId", "regulatoryClass", "notes",
 ] as const;
-type IdentityField = (typeof IDENTITY_FIELDS)[number];
-
 export function identityOf(u: UnitRow) {
   return {
     unitId: u.id, unitNumber: u.unitNumber, assetClass: u.assetClass, assetType: u.assetType, assetSubtype: u.assetSubtype, vehicleType: u.vehicleType,
@@ -263,7 +261,8 @@ export async function listAssets(db: DbOrTx, scope: TenantScope, f: ListFilters)
   const [{ total }] = await db.select({ total: sql<number>`count(*)` }).from(units).where(where);
   const rows = await db.select().from(units).where(where).orderBy(units.unitNumber).limit(LIST_CAP);
   const states = await Promise.all(rows.map(async u => {
-    const [state, holds, assignment] = await Promise.all([operationalState(await portfolioFacts(db, u.id)), activeHolds(db, u.id), currentAssignment(db, u.id)]);
+    const facts = await portfolioFacts(db, u.id);
+    const [state, holds, assignment] = await Promise.all([operationalState(facts), activeHolds(db, u.id), currentAssignment(db, u.id)]);
     return { u, state, holds, assignment };
   }));
   const units_ = states

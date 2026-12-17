@@ -182,7 +182,7 @@ function parseIpv6(text: string): number[] | null {
   if (!head || !tail) return null;
   const missing = 8 - head.length - tail.length;
   if (compressed ? missing < 1 : missing !== 0) return null;
-  const all = head.concat(new Array<number>(compressed ? missing : 0).fill(0), tail);
+  const all = head.concat(Array.from({ length: compressed ? missing : 0 }, () => 0), tail);
   const bytes: number[] = [];
   for (const w of all) bytes.push(w >> 8, w & 0xff);
   return bytes;

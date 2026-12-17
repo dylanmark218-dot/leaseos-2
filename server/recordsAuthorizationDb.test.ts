@@ -3,7 +3,6 @@ import mysql from "mysql2/promise";
 import {
   grantUserRole,
   listActiveUserRoleNames,
-  listActiveUserRoles,
   recordAuthorizationDecision,
   revokeUserRole,
 } from "./db";

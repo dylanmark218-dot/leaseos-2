@@ -59,12 +59,12 @@ async function notification(tenantId: string, o: { role?: string; userId?: numbe
 const titlesIn = async (userId: number) => (await callerFor(userId).surfaces.inbox()).items.map(i => i.title);
 
 let A: string, B: string;
-let mA: number, dA: number, sA: number, mB: number, dB: number, sB: number, sDefault: number, both: number;
+let mA: number, dA: number, sA: number, dB: number, sB: number, sDefault: number, both: number;
 d("TEN-INBOX-1: a role match does not create tenant ownership", () => {
   beforeAll(async () => {
     A = await org(); B = await org();
     mA = await person([A], ["management"]); dA = await person([A], ["driver"]); sA = await person([A], ["safety"]);
-    mB = await person([B], ["management"]); dB = await person([B], ["driver"]); sB = await person([B], ["safety"]);
+    await person([B], ["management"]); dB = await person([B], ["driver"]); sB = await person([B], ["safety"]);
     sDefault = await person([], ["safety"]);
     both = await person([A, B], ["safety"]);
   });

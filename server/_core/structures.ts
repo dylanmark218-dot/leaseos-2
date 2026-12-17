@@ -9,7 +9,6 @@
  *     by somebody remembering.
  */
 import { createHash } from "node:crypto";
-import type { RequiredCheck } from "./routingCompiler";
 import type { SegmentAttribute } from "./routeEvaluation";
 
 /* ---- a restriction applies on a date, or not at all ---- */

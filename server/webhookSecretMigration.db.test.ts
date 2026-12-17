@@ -31,7 +31,7 @@ import { createEnvironmentKeyProvider } from "./_core/secretCrypto";
 import { signPayload, verifySignature } from "./_core/integrationGateway";
 import { encryptSecret as legacyEnc } from "./_core/externalIdentityPolicy";
 import { createSecret, describeSecret } from "./secretStore";
-import { dispatchWebhooks, setWebhookPoster, sweepWebhookRetries } from "./webhookDispatchService";
+import { dispatchWebhooks, setWebhookPoster } from "./webhookDispatchService";
 
 /*
  * The dispatcher builds its own keys from the environment — `mfaKey()` for the legacy shared key and

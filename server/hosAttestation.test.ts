@@ -157,7 +157,7 @@ d("recording an attestation, end to end", () => {
     const [o] = await pool.execute<mysql.ResultSetHeader>("INSERT INTO operators (name, createdAt) VALUES (?, NOW())", [`Paper ${rnd()}`]);
     const operatorId = Number(o.insertId);
     const today = new Date().toISOString().slice(0, 10);
-    const first = await callerFor(dispatcher).hos.attestHours({
+    await callerFor(dispatcher).hos.attestHours({
       operatorId, dutyDate: today, method: "driver_declaration",
       statement: "Driver says he is well inside his hours today.", hoursAvailableMinutesStated: 600,
     });

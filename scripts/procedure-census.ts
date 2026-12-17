@@ -48,7 +48,7 @@ function* walk(dir: string): Generator<string> {
     const full = path.join(dir, entry);
     if (entry === "node_modules") continue;
     if (statSync(full).isDirectory()) yield* walk(full);
-    else if (/\.ts$/.test(entry) && !/\.test\.ts$/.test(entry) && !/\.d\.ts$/.test(entry)) yield full;
+    else if (entry.endsWith(".ts") && !entry.endsWith(".test.ts") && !entry.endsWith(".d.ts")) yield full;
   }
 }
 
@@ -93,7 +93,7 @@ function importedConstructors(sf: ts.SourceFile): Map<string, string> {
     if (!clause || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
     for (const el of clause.namedBindings.elements) {
       const original = (el.propertyName ?? el.name).text;
-      if (/Procedure$/.test(original)) names.set(el.name.text, original);
+      if (original.endsWith("Procedure")) names.set(el.name.text, original);
     }
   }
   return names;
@@ -188,7 +188,7 @@ export function judge(census: Census, pin: Pin): Verdict {
 
 export const PIN_PATH = "server/_core/procedureCensus.pin.json";
 
-if (process.argv[1] && /procedure-census\.ts$/.test(process.argv[1])) {
+if (process.argv[1] && process.argv[1].endsWith("procedure-census.ts")) {
   const root = process.cwd();
   const census = censusOf(root);
   if (process.argv.includes("--json")) {

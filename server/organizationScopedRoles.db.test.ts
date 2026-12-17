@@ -130,7 +130,7 @@ d("TEST 1 — one account, two organizations, a different job in each", () => {
   }, 60_000);
 
   it("refuses the other company's capability at the API, not just in the menu", async () => {
-    const { A, B, userId } = await dualEmployed();
+    const { A, userId } = await dualEmployed();
     const unit = await pool.execute<mysql.ResultSetHeader>(
       "INSERT INTO units (unitNumber, vehicleType) VALUES (?,?)",
       [`U-${rnd()}`, "hydrovac"]

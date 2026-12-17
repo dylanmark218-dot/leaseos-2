@@ -68,7 +68,7 @@ class Walker {
   private resolveModule(from: string, spec: string): string | null {
     if (!spec.startsWith(".")) return null;
     const base = path.normalize(path.join(path.dirname(from), spec));
-    const hit = [`${base}.ts`, path.join(base, "index.ts"), base].find(c => /\.ts$/.test(c) && existsSync(path.join(this.root, c)));
+    const hit = [`${base}.ts`, path.join(base, "index.ts"), base].find(c => c.endsWith(".ts") && existsSync(path.join(this.root, c)));
     return hit ?? null;
   }
 

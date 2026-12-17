@@ -38,7 +38,6 @@ import { customerJobFor, customerLoadsFor, customerOpenTicketsFor, releasedDocum
 import { readReleasedDocument } from "./customerDocuments";
 import { recordCustomerAction, type CustomerActor } from "./customerActionService";
 import { appendCustomerAuditEvent } from "./_core/customerAudit";
-import { orgRefForTicket } from "./serviceTicketService";
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { customerStatus } from "./_core/customerJobView";
 import { fieldTicketSignatureVerdict } from "./_core/fieldTicketSignature";

@@ -34,7 +34,6 @@ function fieldTicketOrigin(inv: { origin: string; invoiceNumber: string }) {
   if (inv.origin !== "field_ticket") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Invoice ${inv.invoiceNumber} was drafted from billing charges — it is reviewed, approved, issued and voided through billing.*` });
 }
 
-const ref = (p: string) => `${p}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 async function db() { const d = await getDb(); if (!d) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database unavailable" }); return d; }
 
 /** F1 — the ticket must be the caller's (through its job), and so must the book its customer account keys to. */

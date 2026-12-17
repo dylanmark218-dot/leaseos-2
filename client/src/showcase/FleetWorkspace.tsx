@@ -1,5 +1,4 @@
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PanelSourceBadge } from "./SourcedPanel";
 import { demonstration, fromQuery } from "./panelSource";
@@ -11,7 +10,6 @@ import {
   AlertTriangle,
   ArrowRight,
   BadgeCheck,
-  BatteryCharging,
   BrainCircuit,
   CalendarClock,
   Camera,
@@ -23,8 +21,6 @@ import {
   FileCheck2,
   FileText,
   Fingerprint,
-  Flame,
-  Gauge,
   HardHat,
   IdCard,
   KeyRound,
@@ -32,7 +28,6 @@ import {
   PackageCheck,
   Phone,
   QrCode,
-  Radio,
   ScanLine,
   Send,
   ShieldAlert,

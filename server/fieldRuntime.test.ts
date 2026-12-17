@@ -181,7 +181,7 @@ function transportFor(userId: number, faults: { dropAfterUploads?: number; dropO
 d("a driver starts the day offline", () => {
   it("captures for hours, drops the connection mid-sync, reconnects, and the office receives everything exactly once", async () => {
     const driver = await withRole("driver");
-    const safety = await withRole("safety");
+    await withRole("safety");
     const { clock, keystore, vault, store, outbox } = rig();
     const net = new FlagConnectivity(false);
     const transport = transportFor(driver);

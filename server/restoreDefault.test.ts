@@ -2,7 +2,7 @@
 /**
  * B26 — restore default goes through the one validated save path.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { previewDefaultBoard, restoreDefaultBoard, type StoredLayout, type WidgetLayoutStore } from "./_core/widgetService";
 import type { NormalizedItem } from "./_core/widgetLayoutWrite";
 import type { RoleActor } from "./_core/roleActor";

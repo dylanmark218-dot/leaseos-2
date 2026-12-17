@@ -17,10 +17,10 @@ import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import {
   attestArtifacts, attestDocumentRevisions, attestEvents, attestFields, attestMarks, attestSigners, attestSigningSessions,
   commercialDocuments, coreRecordOwnership, domainEventOutbox, evidenceRecords, evidenceSeals, fieldDevices, fieldTicketRevisions, fieldTickets, jobs, organizationMemberships,
-  type AttestDocumentRevisionRow, type AttestFieldRow, type AttestSignerRow,
+  type AttestDocumentRevisionRow, type AttestFieldRow,
 } from "../../../drizzle/schema";
 import {
-  ATTEST_AUTH_METHODS, ATTEST_FIELD_TYPES, ATTEST_INPUT_KINDS, ATTEST_MARK_KINDS, CONSENT_TEXTS, EVENT_FOR_FIELD,
+  ATTEST_AUTH_METHODS, ATTEST_FIELD_TYPES, ATTEST_INPUT_KINDS, ATTEST_MARK_KINDS, EVENT_FOR_FIELD,
   type AttestAuthMethod, type AttestEventType, type AttestFieldType, type AttestInputKind, type AttestMarkKind, type AttestRejectionCode, type AttestRevisionState, type AttestSubjectType,
 } from "../../../shared/attest";
 import { SINGLE_TENANT_ID } from "../actingScope";
@@ -605,7 +605,7 @@ export async function submitSession(db: Db, actor: SubmitActor, scope: SubmitSco
       deviceRef: input.deviceAttestation?.deviceRef ?? null, keyFingerprint: input.deviceAttestation?.keyFingerprint ?? null, capturedOffline: input.capturedOffline ?? false,
       consentVersion: input.consentVersion, consentTextHash: consentHash, state: "rejected", rejectionCode: rejection.code, rejectionReason: rejection.reason.slice(0, 500), startedAt: now,
     });
-    await appendEvent(tx, chain, { eventType: "signing_rejected", actor: actorRow, sessionId: Number(sIns[0].insertId), occurredAt: now, detail: { code: rejection.code, reason: rejection.reason, ...(rejection.detail ?? {}) } });
+    await appendEvent(tx, chain, { eventType: "signing_rejected", actor: actorRow, sessionId: Number(sIns[0].insertId), occurredAt: now, detail: { code: rejection.code, reason: rejection.reason, ...rejection.detail } });
     await emitOutbox(tx, chain.revision, actorRow, "attest.signing_rejected", { code: rejection.code, signerRef: input.signerRef }, now);
   });
   return refuse(trpcCodeForRejection(rejection.code), `${rejection.code}: ${rejection.reason}`, rejection.code, rejection.detail ?? {});

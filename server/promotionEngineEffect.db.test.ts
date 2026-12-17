@@ -153,7 +153,7 @@ d("a promotion moves exactly one determination", () => {
   });
 
   it("does not apply a future amendment to today's determination", async () => {
-    const { userId, operatorId } = await driver();
+    await driver();
     const jurisdiction = `Z${rnd()}`;   // Z + 7 characters fills the column (varchar 8): two-character suffixes collided across suites in one database
     const profileKey = `FIX-${rnd()}`;
     await profile(profileKey, jurisdiction);

@@ -21,17 +21,16 @@ import {
 import { ENV } from "./_core/env";
 import { secretKeyProvider } from "./_core/secretKeys";
 import {
-  createCredential, disableCredential, fingerprint as credentialFingerprint, listCredentials, resolveForOutbound, rotateCredential,
-  type AuthScheme, type CredentialMetadata, type CredentialOwnership,
+  createCredential, disableCredential, listCredentials, resolveForOutbound, rotateCredential,
+  type AuthScheme, type CredentialMetadata,
 } from "./providerCredentialService";
 import {
-  claimNewAttempt, dispatchWebhooks, sweepWebhookRetries, WEBHOOK_CLAIM_LEASE_MS,
+  claimNewAttempt, dispatchWebhooks, WEBHOOK_CLAIM_LEASE_MS,
 } from "./webhookDispatchService";
 import { egressGet } from "./_core/egressHttp";
 import { EgressRefused, type EgressLimits } from "./_core/egressGuard";
 import { canonicalJson, envelopeForInbound, payloadHash, sha256 } from "./_core/integrationHub/envelope";
 import type { AuthMethod } from "./_core/integrationHub/registry";
-import { connectorDefinition } from "./_core/integrationHub/registry";
 import { applyContract, contractChecksum, DataSyncContract, idempotencyKeyFor, sharedContract, SHARED_CONTRACTS, type DataSyncContract as Contract } from "./_core/integrationHub/contracts";
 import { afterAttempt, assessConnectorHealth, readinessVerdict, shouldAttempt } from "./_core/integrationHub/health";
 import { nextDeadLetterState, requeueAllowed, type AttemptHistoryEntry, type DeadLetterAction } from "./_core/integrationHub/deadLetter";

@@ -95,6 +95,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Same command developers run. Oxlint's default exit code is 0 when it
+      # only found warnings, so the script passes `--max-warnings 0`.
+      - name: Lint
+        run: pnpm lint
+
       # Dependency advisories at high or critical fail the build. The 2026-09-21
       # hardening pass recorded 2 critical and 39 high and nothing stopped them
       # shipping; audit/hardening-2026-09-24/REMEDIATION.md took both to zero.

@@ -84,7 +84,7 @@ describe("untrusted layout rows", () => {
   it("names a widget that no longer exists rather than rendering a blank", () => {
     const plan = planBoard([item("axleWeightEstimate")], ctx());
     expect(plan.settled[0]?.payload).toMatchObject({ state: "failed" });
-    expect((plan.settled[0]?.payload as { reason: string }).reason).toContain("axleWeightEstimate");
+    expect((plan.settled[0]!.payload as { reason: string }).reason).toContain("axleWeightEstimate");
   });
 
   it("falls back to the default variant instead of honouring an unsupported one", () => {
@@ -96,7 +96,7 @@ describe("untrusted layout rows", () => {
     const plan = planBoard([item("unitReadiness")], ctx({ implicitSubjects: {} }));
     expect(plan.settled[0]?.payload).toMatchObject({ state: "unknown" });
     // The failure this pins: a readiness tile describing the wrong truck.
-    expect((plan.settled[0]?.payload as { reason: string }).reason).toContain("unit");
+    expect((plan.settled[0]!.payload as { reason: string }).reason).toContain("unit");
   });
 
   it("prefers the pinned subject over the implicit one", () => {

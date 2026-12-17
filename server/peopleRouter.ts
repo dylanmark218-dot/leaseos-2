@@ -30,7 +30,6 @@ import { z } from "zod";
 import { and, eq, isNull } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import {
-  acceptInvitationTransactionally,
   actingScopeFor,
   cancelInvitation,
   createInvitation,

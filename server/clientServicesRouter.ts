@@ -133,7 +133,7 @@ export const clientServicesRouter = router({
         if (!ident || customerAccountId == null || ident.customerAccountId !== customerAccountId) throw new TRPCError({ code: "NOT_FOUND", message: "Contact not found on this account" });
         externalIdentityId = ident.id;
       }
-      const linkScope: TrackingScope = { ...DEFAULT_SCOPE, ...(input.scope ?? {}) };
+      const linkScope: TrackingScope = { ...DEFAULT_SCOPE, ...input.scope };
       const live = liveRuleFrom(input.livePreset, input.liveExpiresAt);
       const token = newTrackingToken();
       const linkRef = (await nextTrackingNumber(d, { sequenceType: "TL" })).trackingNumber;
@@ -210,7 +210,7 @@ export const clientServicesRouter = router({
       const l = await ownLink(input.linkRef, scope.tenantId);
       if (l.status === "revoked" || l.status === "superseded") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Tracking link is ${l.status} — regenerate it instead` });
       const before = linkView(l);
-      const nextScope: TrackingScope = { ...parseScope(l.scopeJson), ...(input.scope ?? {}) };
+      const nextScope: TrackingScope = { ...parseScope(l.scopeJson), ...input.scope };
       const live = input.livePreset ? liveRuleFrom(input.livePreset, input.liveExpiresAt ?? l.liveExpiresAt) : {};
       const patch = {
         scopeJson: serializeScope(nextScope),

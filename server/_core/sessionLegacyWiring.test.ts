@@ -123,7 +123,7 @@ describe("LWI-2 — past the window, the real verifier refuses it", () => {
     const legacy = await mintLegacy(INSIDE_GRACE);
     const stillUnexpired = CUTOVER + 182 * 24 * 60 * 60 * 1000;
 
-    const [{ decodeJwt }] = await Promise.all([import("jose")]);
+    const { decodeJwt } = await import("jose");
     const exp = decodeJwt(legacy).exp!;
 
     expect(exp * 1000, "the token has not expired on its own terms").toBeGreaterThan(stillUnexpired);

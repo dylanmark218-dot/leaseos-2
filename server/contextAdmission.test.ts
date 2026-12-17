@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "fs";
 import {
-  admitSource, AdmissionRefused, authenticatedUserBlock, project, projectionOmits,
+  admitSource, authenticatedUserBlock, project, projectionOmits,
   systemPromptBlock, type ActingContext, type ContextResolver, type ResolvedSource,
 } from "./_core/contextAdmission";
 import { assembleContext } from "./_core/contextAssembly";

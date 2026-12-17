@@ -973,7 +973,7 @@ export const workRouter = router({
         if (op) {
           // P0-A1 — read through the HOS boundary as the caller: an operator the caller's organization
           // does not own is refused as not-found there, and that refusal is this answer's too.
-          const r = await determinationFor(d, ctx.user.id, { ...(input.hos ?? {}), at: from, operatorId: op.id });
+          const r = await determinationFor(d, ctx.user.id, { ...input.hos, at: from, operatorId: op.id });
           hos = { determination: r.determination, asOf: from, ref: `hos.status:${op.id}@${from.toISOString()}` };
         }
         // Readiness: the composer's own verdict for this person on this unit, never re-derived.

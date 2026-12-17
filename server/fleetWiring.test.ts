@@ -19,7 +19,7 @@ const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap(entry => {
     const p = join(dir, entry);
     if (statSync(p).isDirectory()) return entry === "node_modules" ? [] : walk(p);
-    return /\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && !/\.fake\.ts$/.test(p) ? [p] : [];
+    return /\.tsx?$/.test(p) && !/\.test\.tsx?$/.test(p) && !p.endsWith(".fake.ts") ? [p] : [];
   });
 const productionFiles = () => [...walk("server"), ...walk("scripts")];
 const indexOf = (body: string, needle: string) => {

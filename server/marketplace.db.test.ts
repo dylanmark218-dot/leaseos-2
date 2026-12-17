@@ -157,8 +157,8 @@ d("a sealed tender from posting to award", () => {
       expect(b.pricingWithheld).toMatch(/sealed tender/);
       expect(b.current?.pricing.visible).toBe(false);
       // The client reads a projection: eligibility and check results, never the bidder's detail.
-      expect(["eligible", "eligible_with_warnings"]).toContain((b.current?.submissionReadiness as { eligibility: string }).eligibility);
-      expect(b.currentReadiness?.eligibility).toBe((b.current?.submissionReadiness as { eligibility: string }).eligibility);
+      expect(["eligible", "eligible_with_warnings"]).toContain((b.current!.submissionReadiness as { eligibility: string }).eligibility);
+      expect(b.currentReadiness?.eligibility).toBe((b.current!.submissionReadiness as { eligibility: string }).eligibility);
       expect(b.readinessChangedSinceSubmission).toBe(false);
     }
     const sealedPosting = await callerFor(clientOffice).marketplace.postingGet({ postingRef: created.postingRef });

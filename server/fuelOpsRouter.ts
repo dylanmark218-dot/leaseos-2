@@ -17,7 +17,6 @@ import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
 import { requireOwnedEntity } from "./_core/entityScope";
 import { fuelStatementInScope, fuelTankInScope, fuelTransactionInScope, requireEvidence, requireFuelAccountOfEntity } from "./financeScope";
-import { toCents } from "./_core/money";
 import { getDb } from "./db";
 import { bulkFuelDispenses, bulkFuelReadings, bulkFuelTanks, fleetFuelCards, fuelStatementLines, fuelStatements, fuelTransactions, units } from "../drizzle/schema";
 import { fuelAnomalies, reconcileStatement, reconcileTank, type LedgerFuel } from "./_core/bulkFuel";

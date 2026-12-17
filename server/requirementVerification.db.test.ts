@@ -106,7 +106,7 @@ beforeAll(async () => {
 async function proposal(o: { blocked?: boolean; effectiveFrom?: Date; key?: string; packKey?: string; subjectType?: "operator" | "equipment"; citation?: Partial<ReturnType<typeof cite>>; jurisdiction?: string; by?: number } = {}) {
   const requirementKey = o.key ?? `test.c1b2b.${rnd()}`;
   const jurisdiction = o.jurisdiction ?? `CA-ZZ-${rnd()}`;
-  const citation = { ...cite(), ...(o.citation ?? {}) };
+  const citation = { ...cite(), ...o.citation };
   const r = await callerFor(o.by ?? cast.proposer).compliance.requirementLoad({
     requirementKey, family: "test", title: `Fixture ${requirementKey}`, subjectType: o.subjectType ?? "operator", jurisdiction,
     satisfiedByDocTypes: [`fixture_doc_${requirementKey}`], missingSeverity: o.blocked === false ? "review" : "blocked",

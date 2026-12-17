@@ -4,7 +4,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
 import { bookOrgWhere, ownedEntityWhere, type FinanceScope } from "./_core/entityScope";
 import { auditPackageInScope, auditSubjectInScope, jobKeyedWhere, requireAuditSubject, unitKeyedWhere, userKeyedWhere, vendorByRefInScope, type Db } from "./financeScope";
@@ -14,7 +14,7 @@ import { dispatchEligibilityChecks } from "../drizzle/schema";
 import { type SQL } from "drizzle-orm";
 import { type CapabilityResult } from "./_core/interEngineStatus";
 import { capabilityItems, dispatchContractFor } from "./_core/readinessCapabilities";
-import { auditPackageAccess, auditPackageItems, auditPackages, ccaSchedules, clientAdjustments, competencySignoffs, complianceDocuments, disposalTickets, drivingEvents, dutyRecords, faultCodes, fieldTicketDocuments, fieldTicketEvents, fieldTicketRevisions, fieldTicketSignatures, fieldTickets, gstReturns, iftaReturns, inspections, insuranceClaims, insurancePolicies, loads, maintenanceDefects, operators, programAcknowledgements, recallUnitStatus, safetyEvents, tailgateMeetings, tireInstallations, trainingRecords, units, workOrderReleases, workOrders, writtenProgramVersions, vendors, vendorBills, commercialApprovals, commercialApprovalSignatures, contractorPayables, facilityStatements, facilityStatementLines, commercialDocuments, commercialDocumentLinks, commercialDocumentDeliveries } from "../drizzle/schema";
+import { auditPackageAccess, auditPackageItems, auditPackages, ccaSchedules, clientAdjustments, competencySignoffs, complianceDocuments, disposalTickets, drivingEvents, dutyRecords, faultCodes, fieldTicketDocuments, fieldTicketEvents, fieldTicketRevisions, fieldTicketSignatures, fieldTickets, gstReturns, iftaReturns, inspections, insuranceClaims, insurancePolicies, loads, maintenanceDefects, operators, programAcknowledgements, recallUnitStatus, safetyEvents, tailgateMeetings, tireInstallations, trainingRecords, units, workOrderReleases, workOrders, writtenProgramVersions, vendorBills, commercialApprovals, commercialApprovalSignatures, contractorPayables, facilityStatements, facilityStatementLines, commercialDocuments, commercialDocumentLinks, commercialDocumentDeliveries } from "../drizzle/schema";
 import { assemble, releaseDecision, sha256, type PackageKind, type RawItem } from "./_core/auditPackage";
 import { renderPdf } from "./_core/ticketPdf";
 import { storagePut, storageGetSignedUrl } from "./storage";

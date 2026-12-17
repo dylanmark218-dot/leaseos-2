@@ -699,8 +699,6 @@ d("eld.dutyDayDesignate records where a duty day begins, as history that is only
 /* ================================================================== */
 
 d("the device ELD outbox delivers to the real ledger", () => {
-  const MIN = 60_000;
-
   /** A device as the field runtime holds it: its own keystore, enrolled and activated through the production procedures. */
   async function outboxFor(userId: number, o: { online?: boolean; sendAs?: number } = {}) {
     const clock = new SettableClock(new Date());

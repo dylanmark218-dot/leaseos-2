@@ -24,7 +24,6 @@ import {
   legalHolds,
   maintenanceDefects,
   nearMissReports,
-  operators,
   organizationMemberships,
   recordRetentionState,
   syncPackageItems,

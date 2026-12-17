@@ -11,7 +11,7 @@ function serverFiles(dir = "server"): string[] {
   return readdirSync(dir).flatMap(name => {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) return serverFiles(p);
-    return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [p] : [];
+    return name.endsWith(".ts") && !name.endsWith(".test.ts") ? [p] : [];
   });
 }
 const sources = serverFiles().map(f => ({ f, src: readFileSync(f, "utf8") }));

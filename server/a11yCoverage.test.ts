@@ -74,7 +74,7 @@ describe("the accessibility suite keeps up with the screens", () => {
 
   it("names every client component it does not treat as a surface, with a reason", () => {
     const components = walk("client/src")
-      .filter(f => /\.tsx$/.test(f) && !f.endsWith(".test.tsx") && !/\/(components\/ui|test)\//.test(f) && !/(main|App)\.tsx$/.test(f));
+      .filter(f => f.endsWith(".tsx") && !f.endsWith(".test.tsx") && !/\/(components\/ui|test)\//.test(f) && !/(main|App)\.tsx$/.test(f));
     const uncovered = components.filter(f => {
       const name = f.split("/").pop()!.replace(/\.tsx$/, "");
       return !new RegExp(`<${name}\\b`).test(suite) && !(f in NOT_A_SURFACE);

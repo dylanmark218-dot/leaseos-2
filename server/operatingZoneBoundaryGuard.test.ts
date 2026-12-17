@@ -71,7 +71,7 @@ describe("the geofence engine obtains zones only through the boundary, and only 
     const offending: string[] = [];
     for (const [mod, names] of imports) {
       for (const n of ["operatingZones", "listOperatingZones", "listActiveOperatingZones", "createOperatingZone"]) if (names.has(n)) offending.push(`${n} from ${mod}`);
-      if (names.has("*") && /drizzle\/schema$/.test(mod)) offending.push(`namespace import of ${mod}`);
+      if (names.has("*") && mod.endsWith("drizzle/schema")) offending.push(`namespace import of ${mod}`);
     }
     expect(offending).toEqual([]);
   });

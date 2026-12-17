@@ -134,7 +134,7 @@ export const integrationRouter = router({
       const orgRef = (await resolveActingScope(db, ctx.user.id)).tenantId;
       const key = mfaKey();
       if (!key) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Webhook secrets need LEASEOS_PORTAL_MFA_KEY on the server; it is not configured" });
-      if (!/^https:\/\//.test(input.url)) throw new TRPCError({ code: "BAD_REQUEST", message: "Webhooks are delivered over https only" });
+      if (!input.url.startsWith("https://")) throw new TRPCError({ code: "BAD_REQUEST", message: "Webhooks are delivered over https only" });
       // Static policy now (main's egress guard), so a private or loopback destination is refused
       // when it is saved; delivery re-checks the resolved address at connect time (egressPost).
       try { checkEgressUrl(input.url); } catch (e) { if (e instanceof EgressRefused) throw new TRPCError({ code: "BAD_REQUEST", message: e.message }); throw e; }

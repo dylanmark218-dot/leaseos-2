@@ -71,7 +71,7 @@ export function renderEnvExample(vars: EnvVariable[]): string {
 
 export const ENV_EXAMPLE_PATH = ".env.example";
 
-if (process.argv[1] && /env-example\.ts$/.test(process.argv[1])) {
+if (process.argv[1] && process.argv[1].endsWith("env-example.ts")) {
   const root = process.cwd();
   // Presence is judged against an empty environment: the file must not depend on who generates it.
   const text = renderEnvExample(envPresence(root, {}));

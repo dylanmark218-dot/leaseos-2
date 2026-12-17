@@ -7,14 +7,12 @@ import { trpc } from "@/lib/trpc";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
-  Archive,
   ArrowRight,
   Check,
   ClipboardCheck,
   FileCheck2,
   FileText,
   Flag,
-  History,
   Mail,
   QrCode,
   Send,

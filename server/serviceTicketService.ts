@@ -45,7 +45,7 @@ export async function transitionBilling(tx: Tx, args: { ticketId: number; action
   if (!r.changed) return { from: t.billingState, to: t.billingState, changed: false };
   const org = await orgRefForTicket(tx, t.id);
   await tx.update(fieldTickets).set({ billingState: r.to, billingVersion: t.billingVersion + 1, updatedAt: new Date() }).where(eq(fieldTickets.id, t.id));
-  await appendCustomerAuditEvent(tx, { orgRef: org.orgRef, eventType: args.eventType, subjectType: "fieldTicket", subjectRef: t.ticketNumber, jobId: org.jobId, fieldTicketId: t.id, actorUserId: args.actor.userId ?? null, externalIdentityId: args.actor.externalIdentityId ?? null, trackingLinkId: args.actor.trackingLinkId ?? null, ipHash: args.actor.ipHash ?? null, payload: { from: t.billingState, to: r.to, version: t.billingVersion + 1, ...(args.payload ?? {}) } });
+  await appendCustomerAuditEvent(tx, { orgRef: org.orgRef, eventType: args.eventType, subjectType: "fieldTicket", subjectRef: t.ticketNumber, jobId: org.jobId, fieldTicketId: t.id, actorUserId: args.actor.userId ?? null, externalIdentityId: args.actor.externalIdentityId ?? null, trackingLinkId: args.actor.trackingLinkId ?? null, ipHash: args.actor.ipHash ?? null, payload: { from: t.billingState, to: r.to, version: t.billingVersion + 1, ...args.payload } });
   return { from: t.billingState, to: r.to, changed: true };
 }
 

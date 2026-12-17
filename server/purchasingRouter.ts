@@ -11,7 +11,7 @@ import { decide as ledgerDecide } from "./_core/commercialApprovalService";
 import { z } from "zod";
 import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
 import { moneyScoped, roleProcedure, router } from "./_core/trpc";
-import { ownsEntity, requireOwnedEntity } from "./_core/entityScope";
+import { requireOwnedEntity } from "./_core/entityScope";
 import { customerAccountInScope, purchaseAuthorizationInScope, requireEvidence, requireJob, requireTrip, roadsideEventInScope, vendorBillInScope, vendorInScope } from "./financeScope";
 import { assertPeriodOpen } from "./periodCloseService";
 import { fromCents, toCents } from "./_core/money";
@@ -22,7 +22,7 @@ import { reportDefect, roleActingFor } from "./defectLifecycleService";
 import { orgRefOf } from "./fleetPortfolioService";
 import {
   purchaseAuthorizations, roadsideServiceEvents, spendingLimits,
-  vendorBillLines, vendorBills, vendors, customerRecoveryProposals, customerAccounts } from "../drizzle/schema";
+  vendorBillLines, vendorBills, customerRecoveryProposals } from "../drizzle/schema";
 import {
   assessAccrual, decideApproval, fourWayMatch, proposeCustomerRecovery,
   reconcileBillLines, roadsideConsequences, routeApproval, type SpendingLimit,

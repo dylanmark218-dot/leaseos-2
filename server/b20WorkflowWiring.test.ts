@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import {
-  applyEventConsequences,
   bootstrapRuleSeeds,
   loadRules,
   type PoolLike,

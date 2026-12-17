@@ -1,7 +1,6 @@
 import { MapView } from "@/components/Map";
 import DashboardLayout from "@/components/DashboardLayout";
 import { trpc } from "@/lib/trpc";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PanelSourceBadge } from "./SourcedPanel";
@@ -18,12 +17,9 @@ import { useLocation } from "wouter";
 import {
   Activity,
   AlertTriangle,
-  ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
-  BatteryMedium,
   BriefcaseBusiness,
-  Bell,
   CalendarDays,
   Camera,
   Check,
@@ -31,7 +27,6 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
-  CircleDot,
   Clock3,
   ClipboardCheck,
   CloudOff,
@@ -43,30 +38,21 @@ import {
   Filter,
   Gauge,
   HardHat,
-  Layers3,
   MapPin,
   Mic,
   MoreHorizontal,
   Navigation,
-  PackageCheck,
-  Pause,
-  Phone,
-  Play,
   Plus,
-  Radio,
   Ruler,
   Route,
   Search,
   ShieldAlert,
-  ShieldCheck,
   Signal,
   SlidersHorizontal,
   Timer,
   Truck,
   Upload,
-  UserRound,
   Warehouse,
-  Wifi,
   X,
   ZoomIn,
   ZoomOut,
@@ -844,7 +830,7 @@ function BriefcaseIcon({ className }: { className?: string }) {
 function MapWorkspace() {
   const mapRef = useRef<google.maps.Map | null>(null);
   const [query, setQuery] = useState("14-22 W5");
-  const [selected, setSelected] = useState("lease");
+  const [_selected, setSelected] = useState("lease");
   const [layers, setLayers] = useState({
     roads: true,
     assets: true,

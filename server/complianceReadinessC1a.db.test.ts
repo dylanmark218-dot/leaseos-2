@@ -564,8 +564,8 @@ d("SPINE item 2 — a resource booked on another posting refuses the award", () 
     const p2 = await secondPosting(s);
     const second = await awardOn(s, p2, { startsAt: new Date(w.startsAt.getTime() + 600_000), endsAt: new Date(w.endsAt.getTime() + 600_000) });
     expect(second.ok).toBe(false);
-    expect(second.refusals?.some(r => /^Resource conflict — unit /.test(r))).toBe(true);
-    expect(second.refusals?.some(r => /^Resource conflict — operator /.test(r))).toBe(true);
+    expect(second.refusals?.some(r => r.startsWith("Resource conflict — unit "))).toBe(true);
+    expect(second.refusals?.some(r => r.startsWith("Resource conflict — operator "))).toBe(true);
     expect(await bookingsOn(p2)).toBe(0);
   });
 

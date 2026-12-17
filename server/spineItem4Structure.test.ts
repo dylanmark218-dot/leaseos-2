@@ -46,7 +46,7 @@ describe("SPINE item 4a — one route-jurisdiction answer", () => {
   });
   it("legal-land source standing does not feed the route jurisdiction set", () => {
     for (const f of ["server/_core/routeJurisdiction.ts", "server/_core/jurisdiction.ts", "server/routeCommunicationGeography.ts"]) {
-      expect(importsOf(f).map(i => i.from).filter(m => /legalLand$/.test(m)), f).toEqual([]);
+      expect(importsOf(f).map(i => i.from).filter(m => m.endsWith("legalLand")), f).toEqual([]);
     }
   });
 });

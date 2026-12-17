@@ -13,12 +13,11 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
-import { actingScopeFor, evidenceInScope, getDb, jobInScope, operatorInScope, unitInScope, userInScope } from "./db";
+import { actingScopeFor, evidenceInScope, getDb } from "./db";
 import { assertCallerOwnsEntity } from "./_core/entityScope";
-import { requireProvableOwnership } from "./ownershipDomain";
-import { requireSubjectInScope, type ComplianceOwnerType } from "./complianceSubjectScope";
+import { requireSubjectInScope } from "./complianceSubjectScope";
 import { decideComplianceCredential, recordCredentialEntry } from "./credentialVerificationService";
-import { carrierProfileReviews, complianceConsents, complianceDocuments, complianceRequirements, writtenProgramVersions } from "../drizzle/schema";
+import { carrierProfileReviews, complianceConsents, complianceDocuments, writtenProgramVersions } from "../drizzle/schema";
 import {
   abstractRequestPermitted, buildPassport, composeJobPassport, isMedicalDocType, MEDICAL_FITNESS_DOC_TYPES, medicalFitnessForDispatch, nextRenewalDue,
   type Credential, type Passport, type Requirement, type Subject,
@@ -78,8 +77,6 @@ async function loadCredentials(ownerType: string, ownerId: number): Promise<Cred
     verificationStatus: r.verificationStatus, privateDetail: r.privateDetail, jurisdiction: r.jurisdiction,
   }));
 }
-
-type OwnerType = ComplianceOwnerType;
 
 async function passportFor(tenantId: string, subjectType: Subject["subjectType"], subjectId: number, jurisdiction: string, attributes: Record<string, unknown>): Promise<Passport> {
   const [requirements, credentials] = await Promise.all([loadRequirements(tenantId), loadCredentials(subjectType, subjectId)]);

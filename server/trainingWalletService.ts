@@ -121,7 +121,7 @@ export async function tenantSettings(db: Pick<Db, "select">, tenantId: string): 
 }
 export function settingsFor(s: TenantSettings, code: string): Partial<CompanyCredentialSettings> {
   // With an escalation ladder configured, the ladder's own thresholds govern; the flat list is the older setting.
-  return { warningThresholdDays: s.escalation ? undefined : s.thresholds ?? undefined, ...(s.perCode[code] ?? {}) };
+  return { warningThresholdDays: s.escalation ? undefined : s.thresholds ?? undefined, ...s.perCode[code] };
 }
 
 /**

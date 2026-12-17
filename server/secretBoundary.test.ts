@@ -36,7 +36,7 @@ const code = (p: string) => strip(readFileSync(p, "utf8"));
 const clientSources = () => walk("client/src");
 const serverSources = () => walk("server");
 /** Routers are the only server modules a browser can reach, so they get their own rules. */
-const routerSources = () => serverSources().filter(p => /Router\.ts$/.test(p));
+const routerSources = () => serverSources().filter(p => p.endsWith("Router.ts"));
 /** Everything a build can ship or a query can touch. `drizzle/schema.ts` is the column inventory. */
 const productionSources = () => [...serverSources(), ...clientSources(), "drizzle/schema.ts"];
 

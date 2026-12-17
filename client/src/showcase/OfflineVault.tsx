@@ -7,7 +7,6 @@ import { trpc } from "@/lib/trpc";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
-  Archive,
   ArrowRight,
   Check,
   CloudOff,
@@ -21,7 +20,6 @@ import {
   Send,
   ShieldAlert,
   Smartphone,
-  Truck,
   WifiOff,
 } from "lucide-react";
 
@@ -48,8 +46,6 @@ const reportRows = [
 export default function OfflineVault() {
   const { data: artifacts } =
     trpc.fieldRoute.complianceEngine.artifacts.list.useQuery();
-  const { data: transfers } =
-    trpc.fieldRoute.complianceEngine.transfers.list.useQuery();
   const [regionReady, setRegionReady] = useState(false);
   const [syncState, setSyncState] = useState("Offline queue · 3 events");
   const [search, setSearch] = useState("");

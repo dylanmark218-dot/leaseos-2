@@ -102,7 +102,7 @@
       }
       if (typeof arg === "object") return sanitizeValue(arg);
       return String(arg);
-    } catch (e) {
+    } catch (_e) {
       return "[Unserializable]";
     }
   }
@@ -121,7 +121,7 @@
     if (typeof str !== "string") return str;
     try {
       return JSON.parse(str);
-    } catch (e) {
+    } catch (_e) {
       return str;
     }
   }
@@ -134,7 +134,7 @@
     try {
       if (!target || !(target instanceof Element)) return false;
       return !!target.closest(".manus-no-record");
-    } catch (e) {
+    } catch (_e) {
       return false;
     }
   }
@@ -144,7 +144,7 @@
       var t = (s || "").trim().replace(/\s+/g, " ");
       if (!t) return "";
       return t.length > maxLen ? t.slice(0, maxLen) + "…" : t;
-    } catch (e) {
+    } catch (_e) {
       return "";
     }
   }
@@ -153,7 +153,7 @@
     try {
       var t = el.innerText || el.textContent || "";
       return compactText(t, CONFIG.uiTextMaxLen);
-    } catch (e) {
+    } catch (_e) {
       return "";
     }
   }
@@ -227,7 +227,7 @@
     var v = "";
     try {
       v = el.value != null ? String(el.value) : "";
-    } catch (e) {
+    } catch (_e) {
       v = "";
     }
 
@@ -472,7 +472,7 @@
       if (init.headers) {
         requestHeaders = Object.fromEntries(new Headers(init.headers).entries());
       }
-    } catch (e) {
+    } catch (_e) {
       requestHeaders = { _parseError: true };
     }
 

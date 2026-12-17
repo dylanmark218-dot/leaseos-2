@@ -146,7 +146,7 @@ export function isSeasonalCrossing(tags: Readonly<Record<string, string>>): bool
 export function surfaceFor(tags: Readonly<Record<string, string>>): SurfaceKind {
   if (tags.ford && tags.ford !== "no") return "ford";
   if (tags.highway === "ferry" || tags.route === "ferry") return "ferry";
-  if (/_link$/.test(tags.highway ?? "")) return "ramp";
+    if ((tags.highway ?? "").endsWith("_link")) return "ramp";
   if (tags.highway === "driveway" || tags.service === "driveway") return "driveway";
   if (isSeasonalCrossing(tags)) return "winter";
 

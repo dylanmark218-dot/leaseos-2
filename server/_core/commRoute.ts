@@ -500,7 +500,7 @@ export function evaluateCondition(
       : { condition, result: "unknown", reason: `${province} is among the permitted provinces (${condition.provinces.join(", ")}), but it was asserted by the caller rather than established from the road — a device reporting its own province is evidence, not proof` };
   }
   if (!position) return { condition, result: "unknown", reason: "A geographic condition applies and no position was supplied to check it against" };
-  const [lng, lat] = position;
+  const [, lat] = position;
 
   if (condition.kind === "excluded_south_of_latitude") {
     const deltaKm = Math.round(Math.abs(lat - condition.latitude) * 111);

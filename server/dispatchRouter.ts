@@ -26,7 +26,6 @@ import { assertGovernedTarget, platformOrOrganizationProcedure, roleProcedure, r
 import { commercialScope, jobSnapshotCaptureIfReady } from "./customerCommercialService";
 import { financeScopeFor } from "./_core/entityScope";
 import { getDb, jobInScope, listActiveUserRoleNames, operatorForUserInScope } from "./db";
-import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { assertEntityInScope } from "./_core/entityScope";
 import { dispatchEligibilityChecks, dispatchEnforcementSettings, dispatchOverrides, dispatchPostings } from "../drizzle/schema";
 import { assertReadinessSubjectInScope, checkInScope, dispatchScopeFor, loadEnforcementMode, loadGrantedOverrides } from "./dispatchEnforcementService";

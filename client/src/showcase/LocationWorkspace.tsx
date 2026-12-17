@@ -8,9 +8,6 @@ import { useState } from "react";
 import { toast } from "sonner";
 import {
   ArrowRight,
-  CheckCircle2,
-  ChevronRight,
-  FileText,
   Fingerprint,
   History,
   Layers3,
@@ -18,9 +15,7 @@ import {
   Nfc,
   PackageCheck,
   QrCode,
-  Route,
   ScanLine,
-  ShieldCheck,
   Truck,
   Waves,
 } from "lucide-react";

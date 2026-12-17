@@ -14,11 +14,9 @@ await grantUserRole({ userId, role: "controller", scopeType: "global", grantedBy
 const caller = appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 
 const sections = Array.from({ length: 36 }, (_, i) => i + 1);
-let parcels = 0;
 for (let i = 0; i < sections.length; i += 6) {
   const batch = sections.slice(i, i + 6);
   const run = await caller.geo.atsImportTownship({ meridian, rangeNumber, township, sections: batch });
-  parcels += run.rowsWritten;
   console.log(`ATS sections ${batch[0]}-${batch.at(-1)}: fetched ${run.featuresFetched}, wrote ${run.rowsWritten}${run.truncated ? " (TRUNCATED)" : ""}`);
 }
 const coverage = await caller.geo.coverage();

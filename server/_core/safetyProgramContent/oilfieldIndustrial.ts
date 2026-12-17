@@ -17,8 +17,6 @@ const UNITS = "Every hydrovac, vacuum-truck and combination unit of {{company.na
 const REFS = "Alberta Occupational Health and Safety Act, Regulation and Code; the client's site rules and permits as recorded in the client overlay; recognized industry practice where the client adopts it — as cited by the reference keys linked to this document in LeaseOS.";
 const H2S_FACTS = "Hydrogen sulphide (H2S) is a colourless, toxic, flammable gas, heavier than air, that collects in low areas, tanks, pits and excavations. It smells of rotten eggs at low concentrations, but at around 100 ppm it deadens the sense of smell, so smell is never a warning. At high concentrations it causes immediate collapse and death. It is found in sour gas, sour crude, produced water, sewage, tank bottoms and sludge.";
 const DETECTOR = "a personal gas monitor bump-tested before each day's use and calibrated on the manufacturer's schedule, with alarm set points configured by {{company.safetyManager}} at or below the occupational exposure limits";
-const EMERGENCY = "Stop work, make the area safe if it can be done without risk, raise the alarm, muster upwind or crosswind, account for every person, and follow the site and company emergency response plans. Nobody attempts a rescue they are not trained and equipped for.";
-
 export const OILFIELD_INDUSTRIAL: readonly ContentTemplate[] = [
   procedure("oilfield_industrial.general_oilfield_orientation", "What every worker learns before their first oilfield site.", {
     purpose: "To give every worker of {{company.name}} the oilfield-specific knowledge they need before working on a lease or facility.",

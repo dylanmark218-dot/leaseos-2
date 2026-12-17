@@ -4,7 +4,7 @@
  * its scale hash. The identity's kind decides which; the shell asks the
  * server who it is.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { portalClient, setPortalToken } from "./portalClient";
 
 export function VendorFacilityPortal() {

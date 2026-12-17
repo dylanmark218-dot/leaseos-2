@@ -103,7 +103,6 @@ export function toProposal(args: {
   const {
     form,
     targetRef,
-    transcript,
     envelope,
     validation,
     run,

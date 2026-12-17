@@ -177,7 +177,6 @@ const mentions = (detail: string, code: string) => detail.toLowerCase().includes
 
 export function presentOpenWork(post: PostForCard, me: PreviewForCard | null, offer: OfferForCard): OpenWorkCard {
   const reasons = me?.reasons ?? [];
-  const has = (code: string) => reasons.some(r => r.code === code);
   // Whether the person may take it is the one rule's answer; `verdict` only says how it was reached.
   const eligible = !!me && (me.eligible ?? me.verdict === "eligible");
 

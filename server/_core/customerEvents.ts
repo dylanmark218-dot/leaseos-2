@@ -56,7 +56,7 @@ export async function enqueueCustomerEvent(tx: Tx, i: CustomerEventInput): Promi
       eventId, eventType: i.eventType, eventVersion: 1, aggregateType: "customerJob", aggregateId: i.subjectRef.slice(0, 64),
       tenantId: i.tenantId, jobId: i.jobId != null ? String(i.jobId) : null,
       actorSource: i.actorUserId != null ? "human" : "system", actorUserId: i.actorUserId != null ? String(i.actorUserId) : null,
-      payloadJson: JSON.stringify({ subjectRef: i.subjectRef, customerAccountId: i.customerAccountId ?? null, ...(i.payload ?? {}) }),
+      payloadJson: JSON.stringify({ subjectRef: i.subjectRef, customerAccountId: i.customerAccountId ?? null, ...i.payload }),
       occurredAt: i.occurredAt ?? new Date(),
     });
     return { eventId, duplicate: false };

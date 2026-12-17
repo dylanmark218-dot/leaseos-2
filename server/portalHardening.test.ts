@@ -3,7 +3,7 @@ import mysql from "mysql2/promise";
 import { credentialCheck, encryptSecret, decryptSecret, failureUpdate, invitationCheck, totpCode, LOCKOUT_AFTER } from "./_core/externalIdentityPolicy";
 import { billedView, decideAdjustment } from "./_core/clientAdjustments";
 import { renderPdf, sha256Hex, ticketLines } from "./_core/ticketPdf";
-import type { SiteSnapshot, PostSiteAuthorization } from "./_core/siteCloseout";
+import type { SiteSnapshot } from "./_core/siteCloseout";
 import { appRouter } from "./routers";
 import { grantUserRole } from "./db";
 import type { DomainRole } from "./_core/recordsAuthorization";
@@ -105,8 +105,6 @@ beforeAll(async () => { if (!URL) return; pool = mysql.createPool({ uri: URL, co
 const callerFor = (userId: number) => appRouter.createCaller({ req: {} as never, res: {} as never, user: { id: userId, role: "user" } as never });
 const portalCaller = (token: string | null, mfa?: string) => appRouter.createCaller({ req: { headers: { ...(token ? { "x-portal-token": token } : {}), ...(mfa ? { "x-portal-mfa": mfa } : {}) } } as never, res: {} as never, user: null as never });
 async function withRole(role: DomainRole) { const id = nextUser(); await grantUserRole({ userId: id, role, scopeType: "global", grantedByUserId: 1, grantedAt: new Date() }); return id; }
-const AUTH: PostSiteAuthorization = { disposalRequired: true, travelToDisposal: true, disposalWait: true, disposalUnload: true, returnTravel: "per_contract", capRule: "none", restockingBillable: false, postTripBillable: false };
-
 d("the customer's identity, from invitation to revocation", () => {
   it("accepts an invitation once, refuses the bearer before acceptance, rotates with a grace window, locks after failures, requires MFA on sensitive writes once confirmed, and is refused after revocation", async () => {
     const controller = await withRole("controller");

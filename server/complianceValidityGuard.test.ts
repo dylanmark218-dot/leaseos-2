@@ -186,7 +186,6 @@ describe("one place decides whether a compliance document is in force", () => {
  */
 const READERS: Record<string, string> = {
   "server/readinessComposer.ts": "dispatch: credentials, medical fitness and insurance proof, each through complianceRequirementValidity / proofFromDocuments",
-  "server/insuranceRouter.ts": "insurance office: the entity's proof through proofFromDocuments",
   "server/complianceRouter.ts": "medicalEligibility through complianceRequirementValidity; the passport's credentials (with id, capture time and owner) for evaluateRequirement → candidateVerdict; writes decide nothing",
   "server/licenceReads.ts": "a person's driver-licence documents and legacy date for driverLicenceVerdict — open shifts and shift readiness read the licence only through it",
   "server/db.ts": "listComplianceDocuments (the documentExpiry tile's source) and writes; decides nothing",
@@ -229,7 +228,7 @@ describe("the complianceDocuments readers are a known list", () => {
     const readers = readdirTs("server").filter(f => !/\.test\.tsx?$/.test(f)).filter(f => {
       let hit = false;
       walk(parse(f), n => {
-        if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && /drizzle\/schema$/.test(n.moduleSpecifier.text)
+        if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && n.moduleSpecifier.text.endsWith("drizzle/schema")
           && n.importClause?.namedBindings && ts.isNamedImports(n.importClause.namedBindings)
           && n.importClause.namedBindings.elements.some(e => (e.propertyName ?? e.name).text === "complianceDocuments")) hit = true;
       });

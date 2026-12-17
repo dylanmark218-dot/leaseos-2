@@ -21,7 +21,7 @@
  * in.
  */
 
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { hosRuleProfiles } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 

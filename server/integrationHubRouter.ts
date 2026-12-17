@@ -24,7 +24,7 @@ import { egressGet } from "./_core/egressHttp";
 import { encryptSecret, mfaKey } from "./_core/externalIdentityPolicy";
 import { randomBytes } from "node:crypto";
 import {
-  actOnDeadLetter, connectorCredentialMetadata, connectorProviderKey, criticalConnectorReadiness, hubEvent, hubHealthLine,
+  actOnDeadLetter, connectorCredentialMetadata, criticalConnectorReadiness, hubEvent, hubHealthLine,
   issueConnectorCredential, ref, refreshConnectorHealth, revokeConnectorCredential, rotateConnectorCredential, scheduleSyncRun, resetSyncCursor,
   type CredentialPurpose, type Db,
 } from "./integrationHubService";
@@ -207,7 +207,7 @@ export const integrationHubRouter = router({
     const caps = JSON.parse(c.capabilitiesJson) as { outbound?: { eventTypes?: string[] } | null };
     const allowed = caps.outbound?.eventTypes ?? [];
     for (const t of input.eventTypes) if (!allowed.some(a => a === "*" || a === t || (a.endsWith(".*") && t.startsWith(a.slice(0, -1))) || (t.endsWith(".*") && a.startsWith(t.slice(0, -1))))) throw new TRPCError({ code: "BAD_REQUEST", message: `${c.connectorKey} does not declare outbound event type ${t}` });
-    if (!/^https:\/\//.test(input.url)) throw new TRPCError({ code: "BAD_REQUEST", message: "Webhooks are delivered over https only" });
+    if (!input.url.startsWith("https://")) throw new TRPCError({ code: "BAD_REQUEST", message: "Webhooks are delivered over https only" });
     const key = mfaKey();
     if (!key) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Webhook secrets need LEASEOS_PORTAL_MFA_KEY on the server; it is not configured" });
     const subscriptionRef = ref("WH");

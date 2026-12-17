@@ -43,7 +43,8 @@ export default function AssistantCalibration() {
 
   const toggle = (ref: string) => {
     const next = new Set(expected);
-    next.has(ref) ? next.delete(ref) : next.add(ref);
+    if (next.has(ref)) next.delete(ref);
+    else next.add(ref);
     setExpected(next);
   };
 

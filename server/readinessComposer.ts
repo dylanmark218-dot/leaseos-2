@@ -28,7 +28,7 @@ import { faultDispatchEffect } from "./_core/telematics";
 import { getDb } from "./db";
 import type { DbOrTx } from "./_core/dbTypes";
 import {
-  complianceDocuments, dispatchPostings, fieldDevices, insuranceCoveredEntities, insurancePolicies, insurancePolicyCoverages,
+  complianceDocuments, fieldDevices, insuranceCoveredEntities, insurancePolicies, insurancePolicyCoverages,
   jobs, maintenanceDefects, measurementDeviceAssignments, measurementDevices, calibrationEvents, operators, roadsideServiceEvents,
   units, workOrderReleases, unitHolds,
   coreRecordOwnership, enforcementEvents, outOfServiceOrders,
@@ -36,8 +36,7 @@ import {
   communicationCoverage, communicationPolicies, companyRadioAuthorizations, radioChannels,
   roadGraphEdges, roadRadioAssignments, routeApprovals, routeEvidenceEntries, unitRadioCapabilities,
   academyQualifications, academyRequirements, academyRequirementBindings, academyDirectSupervisionRecords,
-  driverRequirementBindings, operatorEquipmentAuthorizations,
-  loadProfiles,
+  driverRequirementBindings, loadProfiles,
 } from "../drizzle/schema";
 import { APPROVED_OVERRIDE_POLICIES, CLASSIFICATION_VERSION, classifyBlocker, mergeFindings, type ComplianceFinding } from "./_core/complianceFinding";
 import { canonicalJson, sha256 } from "./_core/auditPackage";

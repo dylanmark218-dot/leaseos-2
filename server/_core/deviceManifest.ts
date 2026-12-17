@@ -24,7 +24,7 @@
  * anything across that gap.
  */
 
-import type { ResolvePlan, ResolveTask } from "./widgetDashboard";
+import type { ResolvePlan } from "./widgetDashboard";
 import type { RoleActor } from "./roleActor";
 
 /**

@@ -138,7 +138,7 @@ async function record(tx: Tx, actor: MarketplaceActor, input: AuditInput, now: D
           awardId: input.awardId ?? null,
           previousState: input.previousState ?? null,
           newState: input.newState ?? null,
-          ...(input.detail ?? {}),
+          ...input.detail,
         },
       },
       now,

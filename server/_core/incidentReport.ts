@@ -115,7 +115,7 @@ export function planEscalation(f: IncidentFacts): EscalationPlan {
 
   return {
     severity,
-    targets: [...Array.from(targets)].sort(),
+    targets: Array.from(targets).sort(),
     holdUnit,
     legalHoldRecommended: severity === "critical" || f.environmentalRelease,
     immediate: severity === "serious" || severity === "critical",

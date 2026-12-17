@@ -54,7 +54,7 @@ export function judgeSkipsFile(file: string): SkipVerdict {
   return judgeSkips(parsed);
 }
 
-if (process.argv[1] && /skipped-db-suites\.ts$/.test(process.argv[1])) {
+if (process.argv[1] && process.argv[1].endsWith("skipped-db-suites.ts")) {
   const file = process.argv[2];
   if (!file) { console.error("usage: skipped-db-suites.ts <vitest-json-report>"); process.exit(2); }
   const v = judgeSkipsFile(file);

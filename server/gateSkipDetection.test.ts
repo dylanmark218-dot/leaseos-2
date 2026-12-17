@@ -75,6 +75,8 @@ describe("a real skipping suite under CI and not", () => {
     // The old check, applied to this same run's text, is the defect made visible: colour is
     // present and the anchored glyph pattern finds nothing.
     const oldGrep = text.split("\n").filter(l => /^ *↓ .*\.db\.test\.ts/.test(l)).length;
+    // The control character is the ANSI colour this assertion exists to see.
+    // oxlint-disable-next-line no-control-regex
     const colouredGlyph = /\x1b\[[0-9;]*m↓/.test(text) || /\x1b\[[0-9;]*m[^\n]*↓/.test(text);
     if (colouredGlyph) expect(oldGrep).toBe(0);
   }, 120_000);

@@ -14,11 +14,11 @@
 import { presentTile } from "../../client/src/widgets/tilePresentation";
 import {
   planBoard, runBoard, offerableWidgets,
-  type LayoutItem, type ResolveContext, type ResolveTask, type TileResult,
+  type LayoutItem, type ResolveTask, type TileResult,
 } from "./widgetDashboard";
 import {
   defaultBoardFor, prepareLayoutSave,
-  type DeviceClass, type LayoutSaveRequest, type NamedRejection, type NormalizedItem, type WriteContext,
+  type DeviceClass, type LayoutSaveRequest, type NamedRejection, type NormalizedItem,
 } from "./widgetLayoutWrite";
 import { definitionFor, type WidgetKey } from "./widgetRegistry";
 import { contextFor, type RoleActor } from "./roleActor";

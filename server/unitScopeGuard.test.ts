@@ -50,7 +50,7 @@ function balanced(src: string, open: number): string {
 type Mutation = { file: string; procedure: string; input: string; body: string };
 
 function mutations(): Mutation[] {
-  const files = readdirSync("server").filter(f => (/Router\.ts$/.test(f) || f === "routers.ts") && !f.endsWith(".test.ts")).map(f => `server/${f}`);
+  const files = readdirSync("server").filter(f => (f.endsWith("Router.ts") || f === "routers.ts") && !f.endsWith(".test.ts")).map(f => `server/${f}`);
   const out: Mutation[] = [];
   for (const file of files) {
     const src = readFileSync(file, "utf8");

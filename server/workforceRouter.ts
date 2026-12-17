@@ -372,12 +372,13 @@ export const workforceRouter = router({
     const db = await dbOrThrow();
     const o = (await db.select().from(offboardings).where(eq(offboardings.offboardingRef, input.offboardingRef)).limit(1))[0];
     if (!o) throw new TRPCError({ code: "NOT_FOUND", message: "Offboarding not found" });
+    const offboardingTenantId = (await actingScopeFor(ctx.user.id)).tenantId;
     const [roles, devices, tools] = await Promise.all([
       // B23.1A — this organization's grants only. Offboarding revokes what
       // THIS company issued, so counting a person's other employer's roles
       // here would mean a dual-employed worker's offboarding could never
       // close: it would forever report roles the revoke step cannot touch.
-      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), eq(userRoleAssignments.orgRef, (await actingScopeFor(ctx.user.id)).tenantId), isNull(userRoleAssignments.revokedAt))),
+      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), eq(userRoleAssignments.orgRef, offboardingTenantId), isNull(userRoleAssignments.revokedAt))),
       db.select({ id: fieldDevices.id }).from(fieldDevices).where(and(eq(fieldDevices.userId, o.userId), isNull(fieldDevices.revokedAt))),
       db.select({ id: toolCheckouts.id, toolId: toolCheckouts.toolId }).from(toolCheckouts).where(and(eq(toolCheckouts.workerUserId, o.userId), isNull(toolCheckouts.returnedAt))),
     ]);
@@ -404,12 +405,13 @@ export const workforceRouter = router({
     if (!o) throw new TRPCError({ code: "NOT_FOUND", message: "Offboarding not found" });
     if (o.status === "complete") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Already complete" });
     if (input.finalPayProposed && !o.finalPayProposedAt) await db.update(offboardings).set({ finalPayProposedAt: new Date() }).where(eq(offboardings.id, o.id));
+    const offboardingTenantId = (await actingScopeFor(ctx.user.id)).tenantId;
     const [roles, devices, tools] = await Promise.all([
       // B23.1A — this organization's grants only. Offboarding revokes what
       // THIS company issued, so counting a person's other employer's roles
       // here would mean a dual-employed worker's offboarding could never
       // close: it would forever report roles the revoke step cannot touch.
-      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), eq(userRoleAssignments.orgRef, (await actingScopeFor(ctx.user.id)).tenantId), isNull(userRoleAssignments.revokedAt))),
+      db.select({ id: userRoleAssignments.id }).from(userRoleAssignments).where(and(eq(userRoleAssignments.userId, o.userId), eq(userRoleAssignments.orgRef, offboardingTenantId), isNull(userRoleAssignments.revokedAt))),
       db.select({ id: fieldDevices.id }).from(fieldDevices).where(and(eq(fieldDevices.userId, o.userId), isNull(fieldDevices.revokedAt))),
       db.select({ id: toolCheckouts.id }).from(toolCheckouts).where(and(eq(toolCheckouts.workerUserId, o.userId), isNull(toolCheckouts.returnedAt))),
     ]);

@@ -97,8 +97,6 @@ function provincesAt(p: LngLat, boundaries: readonly BoundaryPolygon[]): string[
   return Array.from(new Set(boundaries.filter(b => pointInPolygon(p, b)).map(b => b.province)));
 }
 
-const midpoint = (a: LngLat, b: LngLat): LngLat => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-
 /** Split a straight [longitude, latitude] segment at every polygon-ring edge. */
 const GEOMETRY_EPSILON = 1e-10;
 const cross = (a: LngLat, b: LngLat): number => a[0] * b[1] - a[1] * b[0];

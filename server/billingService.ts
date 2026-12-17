@@ -21,7 +21,7 @@ import {
 } from "../drizzle/schema";
 import { jobInScope } from "./db";
 import { notFound } from "./_core/entityScope";
-import type { Db, DbOrTx, Tx } from "./_core/dbTypes";
+import type { DbOrTx, Tx } from "./_core/dbTypes";
 import { nextTrackingNumber } from "./_core/trackingNumbers";
 import { priceQuantity, type MeasurementBasis, type Unit } from "./_core/rateResolution";
 import { normaliseUnit } from "./_core/linePricing";

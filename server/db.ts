@@ -22,7 +22,6 @@ import {
   InsertDelivery,
   InsertSignatureAudit,
   InsertComplianceDocument,
-  InsertJobUnit,
   InsertInspection,
   InsertLocationIdentity,
   InsertManifest,
@@ -2165,7 +2164,7 @@ export async function revokeRoleWithAdminGuard(args: {
  * the row adds only a role name and a date, and never suggests that another
  * company exists or might be the grant's origin.
  */
-export async function listUnresolvedLegacyForOrganization(orgRef: string, now: Date) {
+export async function listUnresolvedLegacyForOrganization(orgRef: string, _now: Date) {
   const db = await getDb();
   if (!db) return [];
   const members = await db

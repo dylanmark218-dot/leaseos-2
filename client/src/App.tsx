@@ -48,7 +48,6 @@ import TripOperationsWorkspace from "./showcase/TripOperationsWorkspace";
 import HosLogbookWorkspace from "./showcase/hos/HosLogbookWorkspace";
 import TrainingAcademy from "./pages/TrainingAcademy";
 import WorkCalendar from "./pages/WorkCalendar";
-import DispatchReadiness from "./dispatch/DispatchReadiness";
 import DispatchJobDetail from "./dispatch/DispatchJobDetail";
 import { TrackingPage } from "./tracking/TrackingPage";
 import { ClientPortal } from "./portal/client/ClientPortal";

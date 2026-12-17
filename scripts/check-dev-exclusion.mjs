@@ -39,7 +39,7 @@ export function findDevArtifacts(dist) {
   return problems;
 }
 
-if (process.argv[1] && /check-dev-exclusion\.mjs$/.test(process.argv[1])) {
+if (process.argv[1] && process.argv[1].endsWith("check-dev-exclusion.mjs")) {
   const dist = path.resolve(process.argv[2] ?? "dist");
   const problems = findDevArtifacts(dist);
   if (problems.length) {

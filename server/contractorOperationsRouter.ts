@@ -3,7 +3,6 @@ import { requireCallerUnits } from "./unitScope";
 import { and, eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "./db";
-import type { Tx } from "./_core/dbTypes";
 import { roleProcedure, router } from "./_core/trpc";
 import { resolveActingScope } from "./_core/actingScope";
 import { nextSequence, pad2 } from "./_core/commercialChainNumbers";
