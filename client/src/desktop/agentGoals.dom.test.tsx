@@ -294,4 +294,29 @@ describe("Agent goals screen", () => {
     });
     expect(await screen.findByRole("heading", { name: "On the new hub" })).toBeTruthy();
   });
+
+  it("does not let a pause from the previous hub clear a newer pending action", async () => {
+    let releaseOld: (value: { status: number; text: string }) => void = () => {};
+    const oldPause = new Promise<{ status: number; text: string }>(resolve => { releaseOld = resolve; });
+    const newPause = new Promise<{ status: number; text: string }>(() => {});
+    const transport: HubTransport = async (url, init) => {
+      if (url.endsWith("/api/version")) {
+        return { status: 200, text: JSON.stringify({ api_version: 1, goals: { list: "GET /api/goals" } }) };
+      }
+      if (init.method === "POST" && url.includes(":8787")) return oldPause;
+      if (init.method === "POST" && url.includes(":8790")) return newPause;
+      return { status: 200, text: JSON.stringify({ goals: [goal()] }) };
+    };
+    renderGoals(transport);
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    fireEvent.change(screen.getByLabelText("Hub address"), { target: { value: "http://127.0.0.1:8790" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save hub connection" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    expect((screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      releaseOld({ status: 200, text: JSON.stringify({ ...goal("paused"), summary: "Paused." }) });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect((screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
