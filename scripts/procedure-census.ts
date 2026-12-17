@@ -69,8 +69,8 @@ export const KIND_CLASS = {
   // #61: a domain permission for an own-organization target, platform (or single-owner bootstrap)
   // authority for a global one, and a refusal otherwise — never ungated.
   platformOrOrganizationProcedure: "gated",
-  // A global operation with no organization-scoped alternative. Platform authority is checked
-  // before the handler runs, so a site of this kind is gated and does not need its own pin.
+  // A global operation with no organization-scoped alternative. Platform authority is proved
+  // from the users row, recorded, and refused otherwise — a gate, not a bypass.
   platformAuthorityProcedure: "gated",
   publicProcedure: "ungated", adminProcedure: "ungated",
   // #64 (v23.26): signed in and audited, but no role or permission is checked, so every site is

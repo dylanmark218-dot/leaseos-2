@@ -19,12 +19,13 @@
  * credential — its state stays whatever the canonical rule says.
  */
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
-import { academyRequirements, crewMembers, crews, credentialCompanySettings, externalTrainingHandoffs, scheduledJobRuns, workerQualifications, workflowNotifications } from "../drizzle/schema";
+import { and, eq, inArray, isNull, like, lt, sql } from "drizzle-orm";
+import { academyRequirements, crewMembers, crews, credentialCompanySettings, externalTrainingHandoffs, scheduledJobRuns, workflowNotifications } from "../drizzle/schema";
 import { SINGLE_TENANT_ID } from "./_core/actingScope";
 import { categoryOf, escalationFor, nextEscalation, thresholdsOf, type SweepFailure } from "./_core/complianceOperations";
 import { crossedThreshold, lifecycleFacts, planRenewalReminders, policyFor, type PlannedReminder, type WalletHolding } from "./_core/credentialLifecycle";
 import { TERMINAL } from "./_core/externalTrainingHandoff";
+import { legacyHoldingTenantIds, verifiedLegacyHoldings } from "./qualificationReads";
 import { academyAudit, academyHoldingsFor, asHolding, deliverReminders, settingsFor, syncCredentialPolicies, tenantSettings, tenantsForUsers, UNASSIGNED_TENANT_ID } from "./trainingWalletService";
 import type { getDb } from "./db";
 
@@ -39,12 +40,12 @@ export type SweepFaults = { failTenant?: (tenantId: string) => boolean; failNoti
 
 /** The organizations that have anything a renewal sweep could act on. */
 export async function tenantsToSweep(db: Db): Promise<string[]> {
-  const q = await db.select({ t: workerQualifications.tenantId }).from(workerQualifications).groupBy(workerQualifications.tenantId);
+  const q = await legacyHoldingTenantIds(db);
   const h = await db.select({ t: externalTrainingHandoffs.tenantId }).from(externalTrainingHandoffs).groupBy(externalTrainingHandoffs.tenantId);
   const c = await db.select({ t: credentialCompanySettings.tenantId }).from(credentialCompanySettings);
   const academy = await academyHoldingsFor(db);
   const at = await tenantsForUsers(db, academy.map(a => a.userId!));
-  const all = new Set<string>([...q.map(r => r.t ?? SINGLE_TENANT_ID), ...h.map(r => r.t), ...c.map(r => r.t), ...Array.from(at.values()).filter(t => t !== "ambiguous" && t !== UNASSIGNED_TENANT_ID)]);
+  const all = new Set<string>([...q.map(t => t ?? SINGLE_TENANT_ID), ...h.map(r => r.t), ...c.map(r => r.t), ...Array.from(at.values()).filter(t => t !== "ambiguous" && t !== UNASSIGNED_TENANT_ID)]);
   return Array.from(all).sort();
 }
 
@@ -72,8 +73,7 @@ export async function runRenewalSweepForTenant(db: Db, tenantId: string, now: Da
   const settings = await tenantSettings(db, tenantId);
   for (const m of settings.malformed) out.failures.push({ kind: "POLICY_MALFORMED", tenantId, subjectRef: m, detail: `Company credential setting ${m} could not be read; LeaseOS defaults were used for it` });
 
-  const tenantWhere = tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, SINGLE_TENANT_ID)) : eq(workerQualifications.tenantId, tenantId);
-  const rows = await db.select().from(workerQualifications).where(and(tenantWhere, eq(workerQualifications.verificationState, "verified"))).limit(5000);
+  const rows = await verifiedLegacyHoldings(db, tenantId);
   const byUser = new Map<number, WalletHolding[]>();
   for (const r of rows) byUser.set(r.userId, [...(byUser.get(r.userId) ?? []), asHolding(r)]);
   const academy = await academyHoldingsFor(db);
@@ -262,8 +262,7 @@ export type RenewalQueueRow = {
  */
 export async function renewalQueueFor(db: Db, tenantId: string, now: Date): Promise<RenewalQueueRow[]> {
   const settings = await tenantSettings(db, tenantId);
-  const tenantWhere = tenantId === SINGLE_TENANT_ID ? or(isNull(workerQualifications.tenantId), eq(workerQualifications.tenantId, SINGLE_TENANT_ID)) : eq(workerQualifications.tenantId, tenantId);
-  const rows = await db.select().from(workerQualifications).where(and(tenantWhere, eq(workerQualifications.verificationState, "verified"))).limit(5000);
+  const rows = await verifiedLegacyHoldings(db, tenantId);
   const byUser = new Map<number, WalletHolding[]>();
   for (const r of rows) byUser.set(r.userId, [...(byUser.get(r.userId) ?? []), asHolding(r)]);
   const academy = await academyHoldingsFor(db);

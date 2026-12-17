@@ -298,10 +298,14 @@ d("the calendar, and what a scheduler is shown", () => {
     await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, verifiedByUserId, verifiedAt, expiresAt, recordedByUserId, recordedAt) VALUES (?,?,?,?,?,?,?,?,?,?)", [holdingRef, "default", driver, "H2S", "verified", 1, T0, local(2027, 5, 1, 0), 1, T0]);
     const first = await caller(driver).work.calendar({ from: local(2027, 4, 1, 0), days: 60, now: T0 });
     expect(first.entries.find(e => e.source.sourceRef === holdingRef)!.at.toISOString()).toBe(local(2027, 5, 1, 0).toISOString());
-    // The portfolio moves the expiry. The calendar holds no copy, so it simply reads the new one.
-    await pool.execute("UPDATE workerQualifications SET expiresAt = ? WHERE holdingRef = ?", [local(2027, 5, 20, 0), holdingRef]);
+    // A verified holding's expiry cannot be rewritten (0173). The portfolio records a renewal that
+    // supersedes it. The calendar holds no copy, so it reads the governing holding.
+    const renewalRef = `WQ-${rnd()}`;
+    await pool.execute("INSERT INTO workerQualifications (holdingRef, tenantId, userId, code, verificationState, verifiedByUserId, verifiedAt, expiresAt, recordedByUserId, recordedAt, supersedesHoldingRef) VALUES (?,?,?,?,?,?,?,?,?,?,?)", [renewalRef, "default", driver, "H2S", "verified", 1, minutes(1), local(2027, 5, 20, 0), 1, minutes(1), holdingRef]);
+    await pool.execute("UPDATE workerQualifications SET verificationState = 'superseded', supersededByHoldingRef = ? WHERE holdingRef = ?", [renewalRef, holdingRef]);
     const second = await caller(driver).work.calendar({ from: local(2027, 4, 1, 0), days: 60, now: T0 });
-    expect(second.entries.find(e => e.source.sourceRef === holdingRef)!.at.toISOString()).toBe(local(2027, 5, 20, 0).toISOString());
+    expect(second.entries.find(e => e.source.sourceRef === renewalRef)!.at.toISOString()).toBe(local(2027, 5, 20, 0).toISOString());
+    expect(second.entries.some(e => e.source.sourceRef === holdingRef)).toBe(false);
     // A stored event that LINKS to the record still shows, and moving it here is refused: the record owns the date.
     const linked = await caller(safety).work.companyEventCreate({ title: "H2S renewal course", category: "training", startsAt: local(2027, 5, 10, 8), endsAt: local(2027, 5, 10, 16), timezone: TZ, participants: [driver], sourceType: "workerQualification", sourceRef: holdingRef, at: T0 });
     const third = await caller(driver).work.calendar({ from: local(2027, 5, 1, 0), days: 30, now: T0 });
