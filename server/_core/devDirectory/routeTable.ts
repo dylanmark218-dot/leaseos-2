@@ -9,7 +9,7 @@
  * build bundles (`scripts/check-dev-exclusion.mjs` proves it on the built output).
  */
 import { existsSync } from "node:fs";
-import path from "node:path";
+import path from "node:path/posix";
 import ts from "typescript";
 
 export type RouteKind = "page" | "redirect" | "not_found";

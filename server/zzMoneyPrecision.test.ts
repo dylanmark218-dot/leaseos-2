@@ -11,6 +11,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { fromCents, reconcile, toCents, toMillis } from "./_core/money";
+import { tableColumnKey } from "./testSupport/tableNames";
 
 /** The columns that still hold money as double. v22.3: forty. v22.5: vendor bills and their lines retired theirs — thirty-five. v22.6: fuel retired its five — thirty. Shrink this list; never grow it. */
 const GRANDFATHERED_DOUBLE_MONEY = [
@@ -69,8 +70,10 @@ d("double money is grandfathered, never new", () => {
   it("matches exactly the grandfathered list across every column in the schema", async () => {
     const [rows] = await pool.execute<mysql.RowDataPacket[]>("SELECT CONCAT(table_name, '.', column_name) AS col FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('double', 'float', 'decimal')");
     const live = rows.map(r => String(r.col)).filter(c => MONEY_NAME.test(c.split(".")[1]!) && !NOT_MONEY.test(c.split(".")[1]!)).sort();
-    const added = live.filter(c => !GRANDFATHERED_DOUBLE_MONEY.includes(c));
-    const gone = GRANDFATHERED_DOUBLE_MONEY.filter(c => !live.includes(c));
+    const listed = new Set(GRANDFATHERED_DOUBLE_MONEY.map(tableColumnKey));
+    const present = new Set(live.map(tableColumnKey));
+    const added = live.filter(c => !listed.has(tableColumnKey(c)));
+    const gone = GRANDFATHERED_DOUBLE_MONEY.filter(c => !present.has(tableColumnKey(c)));
     expect(added, "A new money column is a double. Store money as integer minor units (…Cents); the grandfathered list only shrinks.").toEqual([]);
     expect(gone, "A grandfathered double money column is gone. If it was migrated to cents on purpose, remove it from the list here.").toEqual([]);
   });
@@ -78,7 +81,7 @@ d("double money is grandfathered, never new", () => {
     const [dbl] = await pool.execute<mysql.RowDataPacket[]>("SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name IN ('vendorBills', 'vendorBillLines', 'fuelTransactions') AND data_type IN ('double', 'float', 'decimal')");
     expect(dbl.map(r => String(r.column_name)).filter(c => MONEY_NAME.test(c) && !NOT_MONEY.test(c))).toEqual([]);   // quantity is a quantity
     const [nn] = await pool.execute<mysql.RowDataPacket[]>("SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND ((table_name = 'vendorBills' AND column_name = 'totalCents') OR (table_name = 'vendorBillLines' AND column_name = 'amountCents') OR (table_name = 'fuelTransactions' AND column_name = 'totalCents'))");
-    expect(nn.map(r => `${r.table_name}.${r.column_name}:${r.is_nullable}`).sort()).toEqual(["fuelTransactions.totalCents:NO", "vendorBillLines.amountCents:NO", "vendorBills.totalCents:NO"]);
+    expect(nn.map(r => tableColumnKey(`${r.table_name}.${r.column_name}:${r.is_nullable}`)).sort()).toEqual(["fuelTransactions.totalCents:NO", "vendorBillLines.amountCents:NO", "vendorBills.totalCents:NO"].map(tableColumnKey).sort());
     const [trg] = await pool.execute<mysql.RowDataPacket[]>("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND event_object_table IN ('vendorBills', 'vendorBillLines', 'fuelTransactions')");
     expect(trg).toEqual([]);                                                                   // nothing left that references the doubles
   });

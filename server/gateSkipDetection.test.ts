@@ -57,7 +57,7 @@ describe("a real skipping suite under CI and not", () => {
     const env: Record<string, string | undefined> = { ...process.env, ...extraEnv, DATABASE_URL: undefined, WIDGET_DB_URL: undefined };
     let text = "";
     try {
-      text = execFileSync("npx", ["vitest", "run", SUITE, "--reporter=default", "--reporter=json", `--outputFile.json=${out}`], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      text = execFileSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", SUITE, "--reporter=default", "--reporter=json", `--outputFile.json=${out}`], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) { text = String((e as { stdout?: string }).stdout ?? ""); }
     const verdict = judgeSkipsFile(out);
     rmSync(dir, { recursive: true, force: true });

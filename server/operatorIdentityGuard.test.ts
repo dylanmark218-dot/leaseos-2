@@ -10,7 +10,7 @@
  * record and is not restricted here.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 
 const ROOT = "server";

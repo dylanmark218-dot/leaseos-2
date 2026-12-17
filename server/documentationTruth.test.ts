@@ -201,7 +201,8 @@ describe("bash never interprets the prose", () => {
 
   it("generates to a named path, exits clean and says nothing", () => {
     const { spawnSync } = require("child_process") as typeof import("child_process");
-    const out = `/tmp/current-state-probe-${process.pid}.md`;
+    const { tmpdir } = require("node:os") as typeof import("node:os");
+    const out = `${tmpdir().replaceAll("\\", "/")}/current-state-probe-${process.pid}.md`;
     const run = spawnSync("bash", ["scripts/current-state.sh", "v-probe", out], { encoding: "utf8" });
     // Asserted separately: masking the exit code with `|| true` would have
     // proved only that stderr was empty, not that generation succeeded.

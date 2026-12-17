@@ -20,7 +20,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import path from "node:path";
+import path from "node:path/posix";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = process.cwd();
@@ -37,7 +37,8 @@ let plusOneListFile: string;
 const EXTRA_CASES = 3;
 
 beforeAll(() => {
-  dir = mkdtempSync(path.join(tmpdir(), "cs-metrics-"));
+  // Forward slashes: the script hands these names to `xargs`, which reads a backslash as an escape.
+  dir = mkdtempSync(path.join(tmpdir(), "cs-metrics-")).replaceAll("\\", "/");
   // The runner's real list, asked once.
   baseList = sh(["scripts/current-state.sh", "--list-tests"]).split("\n").map(s => s.trim()).filter(Boolean);
   baseListFile = path.join(dir, "list-base.txt");
@@ -111,8 +112,8 @@ describe("C — a stale architecture count still fails the truth gate", () => {
     mkdirSync(path.join(tree, "drizzle"));
     copyFileSync("scripts/current-state.sh", path.join(tree, "scripts/current-state.sh"));
     copyFileSync("LEASEOS_RELEASE", path.join(tree, "LEASEOS_RELEASE"));
-    for (const d of ["server", "client", "node_modules"]) symlinkSync(path.join(ROOT, d), path.join(tree, d));
-    for (const f of readdirSync("drizzle")) if (f.endsWith(".sql")) symlinkSync(path.join(ROOT, "drizzle", f), path.join(tree, "drizzle", f));
+    for (const d of ["server", "client", "node_modules"]) symlinkSync(path.join(ROOT, d), path.join(tree, d), "junction"); // the kind of link Windows allows without special rights
+    for (const f of readdirSync("drizzle")) if (f.endsWith(".sql")) copyFileSync(path.join(ROOT, "drizzle", f), path.join(tree, "drizzle", f));
     writeFileSync(path.join(tree, "drizzle/schema.ts"), readFileSync("drizzle/schema.ts", "utf8") + '\nexport const ciStateProbe = mysqlTable("ciStateProbe", {});\n');
 
     const out = path.join(dir, "c.md");

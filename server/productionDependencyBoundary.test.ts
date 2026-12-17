@@ -62,13 +62,13 @@ function runtimeSpecifiers(rel: string): string[] {
 /** Resolve a relative or aliased specifier to a repository file, or null for a bare package. */
 function resolveLocal(fromRel: string, spec: string): string | null {
   let base: string;
-  if (spec.startsWith("@shared/")) base = path.join("shared", spec.slice("@shared/".length));
-  else if (spec.startsWith(".")) base = path.join(path.dirname(fromRel), spec);
+  if (spec.startsWith("@shared/")) base = path.posix.join("shared", spec.slice("@shared/".length));
+  else if (spec.startsWith(".")) base = path.posix.join(path.posix.dirname(fromRel), spec);
   else return null;
-  for (const cand of [base, `${base}.ts`, `${base}.tsx`, `${base}.json`, path.join(base, "index.ts")]) {
+  for (const cand of [base, `${base}.ts`, `${base}.tsx`, `${base}.json`, path.posix.join(base, "index.ts")]) {
     if (existsSync(path.join(root, cand)) && !cand.endsWith("/")) {
       const abs = path.join(root, cand);
-      if (readFileSyncIsFile(abs)) return path.normalize(cand);
+      if (readFileSyncIsFile(abs)) return path.posix.normalize(cand);
     }
   }
   throw new Error(`${fromRel}: cannot resolve ${spec}`);

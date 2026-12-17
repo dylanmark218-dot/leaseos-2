@@ -11,8 +11,8 @@
  * that HAD landed (0134-0137, commercialOffice.*) still read as undone, so the register was
  * understating the branch. A row is wrong in both directions and both are worth failing on.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 const REGISTER = "docs/REMAINING_BUILD_REGISTER.md";
@@ -87,7 +87,7 @@ describe("every DONE claim in the register points at something that exists", () 
       for (const t of tokens(row)) {
         if (!/^0\d{3}$/.test(t)) continue;
         if (!existsSync(`drizzle`) ) continue;
-        const found = execSync(`ls drizzle/${t}_*.sql 2>/dev/null || true`, { encoding: "utf8" }).trim();
+        const found = readdirSync("drizzle").some(f => f.startsWith(`${t}_`) && f.endsWith(".sql"));
         if (!found) missing.push(`${rowId(row)} → migration ${t}`);
       }
     }
@@ -112,7 +112,7 @@ describe("every DONE claim in the register points at something that exists", () 
       for (const t of tokens(row)) {
         if (!/^[0-9a-f]{7,40}$/.test(t)) continue;
         if (PRE_IMPORT_COMMITS.has(t)) continue;
-        try { execSync(`git cat-file -e ${t}^{commit}`, { stdio: "ignore" }); }
+        try { execFileSync("git", ["cat-file", "-e", `${t}^{commit}`], { stdio: "ignore" }); }
         catch { missing.push(`${rowId(row)} → commit ${t}`); }
       }
     }
@@ -150,7 +150,7 @@ describe("every DONE claim in the register points at something that exists", () 
     for (const t of tokens(fabricated)) {
       if (!/^[0-9a-f]{7,40}$/.test(t)) continue;
       if (PRE_IMPORT_COMMITS.has(t)) continue;
-      try { execSync(`git cat-file -e ${t}^{commit}`, { stdio: "ignore" }); }
+      try { execFileSync("git", ["cat-file", "-e", `${t}^{commit}`], { stdio: "ignore" }); }
       catch { unresolved.push(t); }
     }
     expect(unresolved, "an unresolvable hash in a claiming row must be caught").toEqual(["deadbee"]);

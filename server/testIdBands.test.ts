@@ -56,7 +56,7 @@
  * and a band anywhere else under the roots fails here rather than going unread.
  */
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 
 /** `let <name> = 20_000_000 + Math.floor(Math.random() * 60_000)` → variable, base and width. */

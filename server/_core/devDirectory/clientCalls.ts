@@ -15,7 +15,7 @@
  * DEVELOPMENT ONLY — see `./routeTable.ts`.
  */
 import { readFileSync } from "node:fs";
-import path from "node:path";
+import path from "node:path/posix";
 import ts from "typescript";
 import { resolveClientImport } from "./routeTable";
 

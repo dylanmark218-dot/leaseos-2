@@ -72,7 +72,7 @@ const productionFiles = (() => {
   walk(path.resolve(__dirname, "../client/src"));
   return out;
 })();
-const rel = (f: string) => path.relative(path.resolve(__dirname, ".."), f);
+const rel = (f: string) => path.relative(path.resolve(__dirname, ".."), f).split(path.sep).join("/");
 
 describe("census", () => {
   it("the four qualification readers no longer read workerQualifications; only the adapter does", () => {

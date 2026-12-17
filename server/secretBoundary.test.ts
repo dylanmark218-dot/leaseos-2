@@ -17,7 +17,7 @@
  * and the entry has to be justified before the list grows.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 import { SECRET_PURPOSES } from "./_core/secretCrypto";
 
