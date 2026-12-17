@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   recovery:
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
