@@ -163,7 +163,8 @@ export function AgentGoalsPage(props: {
     pollAbort.current?.abort();
     setPendingId(goal.id);
     void controlHubGoal({ baseUrl: address.url, token, id: goal.id, action, transport }).then(result => {
-      setPendingId(current => (current === goal.id ? null : current));
+      // A control sent to the previous hub must not clear a newer one on the same goal id.
+      setPendingId(current => (connectionRef.current === startedFor && current === goal.id ? null : current));
       if (connectionRef.current !== startedFor) return;
       if (!result.ok) {
         if (result.snapshot.state === "aborted") return;
