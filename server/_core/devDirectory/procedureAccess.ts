@@ -30,7 +30,7 @@ import ts from "typescript";
  */
 export const KIND_CLASS: Record<string, "gated" | "ungated" | "forbidden" | "helper"> = {
   roleProcedure: "gated", externalProcedure: "gated", integrationProcedure: "gated", trackingProcedure: "gated",
-  platformOrOrganizationProcedure: "gated",
+  platformOrOrganizationProcedure: "gated", platformAuthorityProcedure: "gated",
   publicProcedure: "ungated", adminProcedure: "ungated", sessionProcedure: "ungated",
   protectedProcedure: "forbidden",
   permissionForProcedure: "helper", externalPermissionForProcedure: "helper", integrationPermissionForProcedure: "helper", trackingPermissionForProcedure: "helper",
