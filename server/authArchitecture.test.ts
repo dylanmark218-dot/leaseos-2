@@ -75,12 +75,28 @@ describe("one authentication boundary", () => {
     // this to the application is the difference between a guard that is exact
     // and one somebody switches off the first time it cries wolf.
     const GALLERY = /^client\/src\/(showcase\/|pages\/ComponentShowcase\.tsx$)/;
-    const credential =
-      /type=["']password["']|bcrypt|argon2|scrypt|passwordHash|password_hash/i;
-    const offenders = [...clientSources(), ...serverSources()]
-      .filter(p => !GALLERY.test(p))
-      .filter(p => credential.test(code(p)));
-    expect(offenders).toEqual([]);
+    // Not a LeaseOS login. The desktop Agents Hub screen masks its session
+    // token so the value is not readable while it is typed. The field is
+    // named agents-hub-session-token, it is sent only to the loopback hub,
+    // and the saved token is never written back into the field. Hashing and
+    // a credential table stay forbidden in this file too.
+    const PASSWORD_FIELD_ALLOWLIST = new Set(["client/src/desktop/AgentGoalsPage.tsx"]);
+    const passwordField = /type=["']password["']/;
+    const credentialStore = /bcrypt|argon2|scrypt|passwordHash|password_hash/i;
+    const files = [...clientSources(), ...serverSources()].filter(p => !GALLERY.test(p));
+    const hashOffenders = files.filter(p => credentialStore.test(code(p)));
+    const passwordOffenders = files
+      .filter(p => !PASSWORD_FIELD_ALLOWLIST.has(p))
+      .filter(p => passwordField.test(code(p)));
+    expect(hashOffenders).toEqual([]);
+    expect(passwordOffenders).toEqual([]);
+    for (const allowed of PASSWORD_FIELD_ALLOWLIST) {
+      const body = code(allowed);
+      expect(body.match(/type=["']password["']/g)).toEqual(['type="password"']);
+      expect(body).toContain('name="agents-hub-session-token"');
+      expect(body).toContain('autoComplete="off"');
+      expect(credentialStore.test(body)).toBe(false);
+    }
   });
 
   it("has no password column in the schema", () => {

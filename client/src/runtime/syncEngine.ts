@@ -20,7 +20,7 @@
  * mark them too.
  */
 
-import { classifySendFailure, queueDisposition, retryDelayMs, scopeTransition, type QueueDisposition, type ScopeTransition, type SessionObservation, type SessionScope } from "@shared/clientContract";
+import { classifySendFailure, queueDisposition, retryDelayMs, scopeTransition, type EnrolmentPlatform, type QueueDisposition, type ScopeTransition, type SessionObservation, type SessionScope } from "@shared/clientContract";
 import { isDirectCapture, type CaptureKind, type Clock, type Connectivity, type FileVault, type Keystore, type LocalCapture, type LocalStore, type Transport } from "./contracts";
 import { canonicalJson, sha256Hex, sha256HexOfString, toBase64 } from "./crypto";
 import { Outbox } from "./outbox";
@@ -108,7 +108,7 @@ export type SyncOutcome = {
 
 export class SyncEngine {
   private outbox: Outbox;
-  constructor(private deps: { store: LocalStore; vault: FileVault; keystore: Keystore; transport: Transport; connectivity: Connectivity; clock: Clock; platform: "android" | "ios" | "web"; jitter?: () => number;
+  constructor(private deps: { store: LocalStore; vault: FileVault; keystore: Keystore; transport: Transport; connectivity: Connectivity; clock: Clock; platform: EnrolmentPlatform; jitter?: () => number;
     /**
      * Asks the server who this session is and which company it acts for —
      * `observeSession` over `session.context`. When given, nothing is sent

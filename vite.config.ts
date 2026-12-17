@@ -152,6 +152,12 @@ function vitePluginManusDebugCollector(): Plugin {
 
 const plugins = [react(), tailwindcss(), jsxLocPlugin(), vitePluginManusRuntime(), vitePluginManusDebugCollector()];
 
+// The Tauri shell (`pnpm desktop:dev`) loads this dev server and proxies /api to
+// LeaseOS so the webview stays same-origin with the existing OAuth callback.
+// The website's `pnpm dev` does not set the variable and is unchanged.
+const desktopShell = process.env.VITE_LEASEOS_SHELL === "tauri";
+const desktopApi = process.env.LEASEOS_DEV_API || "http://127.0.0.1:3000";
+
 export default defineConfig({
   plugins,
   resolve: {
@@ -169,7 +175,14 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
-    host: true,
+    host: desktopShell ? "127.0.0.1" : true,
+    port: desktopShell ? 1420 : undefined,
+    strictPort: desktopShell,
+    // Keep the browser's Host (127.0.0.1:1420). changeOrigin would make Express
+    // see port 3000, and the credential origin check compares Origin to Host.
+    proxy: desktopShell
+      ? { "/api": { target: desktopApi, changeOrigin: false } }
+      : undefined,
     allowedHosts: [
       ".manuspre.computer",
       ".manus.computer",

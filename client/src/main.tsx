@@ -1,5 +1,14 @@
 import { trpc } from "@/lib/trpc";
+import { observeSession } from "@shared/clientContract";
 import { COOKIE_NAME, TRPC_MOUNT_PATH, UNAUTHED_ERR_MSG } from "@shared/const";
+import {
+  DESKTOP_APP_VERSION,
+  desktopApiOrigin,
+  desktopEnrolmentPlatform,
+  desktopShellHeaders,
+  resolveDesktopPlatform,
+  sessionObservationFromError,
+} from "./desktop/shell";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import { showcaseGuardLink } from "./lib/showcaseGuard";
@@ -50,7 +59,14 @@ queryClient.getMutationCache().subscribe(event => {
  * Built once at module scope, not per request: the single-flight guarantee only holds if every
  * expired request consults the same gate.
  */
-const refreshGate = createRefreshGate(() => refreshViaHttp());
+const desktopHeaders = desktopShellHeaders({
+  shell: import.meta.env.VITE_LEASEOS_SHELL,
+  configuredPlatform: import.meta.env.VITE_LEASEOS_PLATFORM,
+  userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
+});
+const apiOrigin = desktopApiOrigin(import.meta.env.VITE_LEASEOS_SHELL, import.meta.env.VITE_LEASEOS_API_ORIGIN);
+
+const refreshGate = createRefreshGate(() => refreshViaHttp(globalThis.fetch, apiOrigin, desktopHeaders));
 
 /**
  * What a refresh failure clears, and what it deliberately leaves alone.
@@ -82,13 +98,14 @@ const trpcClient = trpc.createClient({
       onSignedOut: clearStaleBrowserAuth,
     }),
     httpBatchLink({
-      url: TRPC_MOUNT_PATH,
+      url: apiOrigin ? `${apiOrigin}${TRPC_MOUNT_PATH}` : TRPC_MOUNT_PATH,
       transformer: superjson,
       headers() {
         // Preview auto-login fallback: when the browser blocks iframe cookies
         // (Safari ITP / private browsing / WebView), the runtime mirrors the
         // session into sessionStorage so we can forward it as a Bearer token.
         // The regular OAuth cookie flow keeps working and takes priority server-side.
+        // `desktopHeaders` is empty unless this bundle is the Tauri shell.
         try {
           const raw = sessionStorage.getItem("manus-cookie");
           if (raw) {
@@ -96,13 +113,13 @@ const trpcClient = trpc.createClient({
             const pair = raw.split(";").find(s => s.trim().startsWith(prefix));
             const token = pair?.trim().slice(prefix.length);
             if (token) {
-              return { Authorization: `Bearer ${token}` };
+              return { Authorization: `Bearer ${token}`, ...desktopHeaders };
             }
           }
         } catch {
           // sessionStorage unavailable
         }
-        return {};
+        return desktopHeaders;
       },
       fetch(input, init) {
         return globalThis.fetch(input, {
@@ -113,6 +130,27 @@ const trpcClient = trpc.createClient({
     }),
   ],
 });
+
+if (import.meta.env.VITE_LEASEOS_SHELL === "tauri") {
+  const platform = resolveDesktopPlatform({
+    configured: import.meta.env.VITE_LEASEOS_PLATFORM,
+    userAgent: navigator.userAgent,
+  });
+  void import("./desktop/mountShell").then(({ mountDesktopShell }) => {
+    mountDesktopShell({
+      observe: async () => {
+        try {
+          return observeSession(await trpcClient.session.context.query());
+        } catch (error) {
+          // session.context refuses an anonymous caller. That is sign-in, not a lost connection.
+          return sessionObservationFromError(error);
+        }
+      },
+      platform: platform ? desktopEnrolmentPlatform(platform).platform : "other",
+      appVersion: DESKTOP_APP_VERSION,
+    });
+  });
+}
 
 createRoot(document.getElementById("root")!).render(
   <trpc.Provider client={trpcClient} queryClient={queryClient}>

@@ -45,6 +45,7 @@ import { Building2,
   Store,
   Cylinder,
   Wallet,
+  Target,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -76,6 +77,10 @@ const menuItems = [
   { icon: Store, label: "Marketplace", path: "/marketplace" },
 ];
 
+if (import.meta.env.VITE_LEASEOS_SHELL === "tauri") {
+  menuItems.push({ icon: Target, label: "Agent goals", path: "/agent-goals" });
+}
+
 const SIDEBAR_WIDTH_KEY = "sidebar-width";
 const DEFAULT_WIDTH = 254;
 const MIN_WIDTH = 220;
@@ -91,6 +96,7 @@ export default function DashboardLayout({
     return saved ? parseInt(saved, 10) : DEFAULT_WIDTH;
   });
   const { loading, user } = useAuth();
+  const [, navigate] = useLocation();
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, sidebarWidth.toString());
@@ -121,6 +127,11 @@ export default function DashboardLayout({
           >
             Sign in
           </Button>
+          {import.meta.env.VITE_LEASEOS_SHELL === "tauri" && (
+            <button type="button" onClick={() => navigate("/agent-goals")} className="mt-4 text-sm font-medium text-[#132a4a] underline">
+              Agent goals
+            </button>
+          )}
         </div>
       </div>
     );

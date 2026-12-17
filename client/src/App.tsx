@@ -56,6 +56,8 @@ import FileManager from "./records/FileManager";
 // The Developer Directory (`/dev`). Behind import.meta.env.DEV twice — here and at the route — so a
 // production build has neither the route nor the chunk; scripts/check-dev-exclusion.mjs checks the output.
 const DevDirectory = import.meta.env.DEV ? lazy(() => import("./devtools/DevDirectory")) : null;
+// The website build does not set this, so the import — and the Agent goals screen — is left out of it.
+const DesktopGoals = import.meta.env.VITE_LEASEOS_SHELL === "tauri" ? lazy(() => import("./desktop/AgentGoalsPage")) : null;
 
 function DashboardRoute({ children }: { children: ReactNode }) {
   return <DashboardLayout>{children}</DashboardLayout>;
@@ -174,6 +176,9 @@ function Router() {
       <Route path="/credentials/operators/:operatorId">{(p: { operatorId: string }) => <DashboardRoute><EmployeePortfolio operatorId={Number(p.operatorId)} /></DashboardRoute>}</Route>
       {import.meta.env.DEV && DevDirectory && (
         <Route path="/dev" component={() => <Suspense fallback={null}><DevDirectory /></Suspense>} />
+      )}
+      {import.meta.env.VITE_LEASEOS_SHELL === "tauri" && DesktopGoals && (
+        <Route path="/agent-goals" component={() => <Suspense fallback={null}><DesktopGoals /></Suspense>} />
       )}
       <Route path="/work/:rest*" component={() => <DashboardRoute><WorkCalendar /></DashboardRoute>} />
       <Route path="/work" component={() => <DashboardRoute><WorkCalendar /></DashboardRoute>} />

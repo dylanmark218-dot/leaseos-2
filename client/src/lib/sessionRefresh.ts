@@ -134,13 +134,22 @@ export function createRefreshGate(runRefresh: () => Promise<boolean>): RefreshGa
  * disagree when both come from one place.
  */
 export async function refreshViaHttp(
-  fetchImpl: typeof globalThis.fetch = globalThis.fetch
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+  apiOrigin = "",
+  extraHeaders: Record<string, string> = {},
 ): Promise<boolean> {
   try {
-    const response = await fetchImpl(`${TRPC_MOUNT_PATH}/auth.refresh`, {
+    // The website passes no origin and no extra headers, so this stays a same-origin
+    // path under TRPC_MOUNT_PATH. An installed shell may prefix its API origin and
+    // attach the HS5 contract headers; both default to the website's request.
+    // The path stays this one template. The cookie Path is derived from TRPC_MOUNT_PATH, so a
+    // handwritten "/api/trpc" here would be a second source. An installed shell may prefix its
+    // API origin; the website passes "" and the request stays same-origin.
+    const refreshPath = `${TRPC_MOUNT_PATH}/auth.refresh`;
+    const response = await fetchImpl(`${apiOrigin}${refreshPath}`, {
       method: "POST",
       credentials: "include",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...extraHeaders },
       body: JSON.stringify({}),
     });
     return response.ok;
