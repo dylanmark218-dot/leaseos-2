@@ -104,6 +104,8 @@ export const DIRECT_READ_ENV_VARS = {
   WORKFLOW_POLL_MS: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "1000 ms between idle polls." },
   WORKFLOW_WORKER_DISABLED: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "The worker runs. `true` keeps the server from embedding one, and makes `pnpm worker` refuse to start." },
   WORKFLOW_WORKER_ID: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "`leaseos-<pid>`, unique per process but not stable across restarts." },
+  RENEWAL_SWEEP_DISABLED: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "The scheduled credential renewal sweep runs on the worker heartbeat. Only the exact string `true` turns that sweep off." },
+  RENEWAL_SWEEP_SLOT_MINUTES: { requirement: "optional", readBy: "server/_core/productionWorker.ts", whenUnset: "60. The sweep's slot length in minutes; one owner wins each slot, so two workers do not sweep the same hour twice." },
   VITEST: { requirement: "dev-only", readBy: "server/_core/knowledge/sourceGate.ts", whenUnset: "Set by the test runner; never set it in a deployment." },
 } as const satisfies Record<string, { requirement: EnvRequirement; readBy: string; whenUnset: string }>;
 

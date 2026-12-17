@@ -11,7 +11,8 @@
 #
 # WHAT IT DOES. Builds nothing: the gate has just built. It creates a runtime directory OUTSIDE
 # the repository — so Node cannot walk up into the development node_modules — holding only what a
-# deployment ships (dist/, package.json, pnpm-lock.yaml and the pnpm patches the lockfile names),
+# deployment ships (dist/, package.json, pnpm-lock.yaml, pnpm-workspace.yaml when the lockfile's
+# overrides and patches are declared there, and the pnpm patches the lockfile names),
 # installs production dependencies there from the local store (offline: a missing package is a
 # failure, not a download), proves the development tools are unresolvable from it, classifies
 # every external import of both bundles against package.json, starts the server with the
@@ -60,6 +61,10 @@ done
 note "runtime directory $RT (outside $ROOT, no ancestor node_modules)"
 
 cp package.json pnpm-lock.yaml "$RT/"
+# The lockfile records overrides and patchedDependencies from pnpm-workspace.yaml. A frozen
+# install without that file rejects the lockfile (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH) before
+# the artifact ever boots.
+[ -f pnpm-workspace.yaml ] && cp pnpm-workspace.yaml "$RT/"
 [ -d patches ] && cp -r patches "$RT/patches"
 cp -r dist "$RT/dist"
 for f in vite.config.ts tsconfig.json client server shared drizzle .git; do
