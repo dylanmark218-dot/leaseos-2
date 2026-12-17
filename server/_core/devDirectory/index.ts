@@ -14,7 +14,7 @@
  * `scripts/check-dev-exclusion.mjs` greps the built output for the endpoint paths after `pnpm build`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import path from "node:path/posix";
 import type { Express } from "express";
 import { annotationFor, NOT_IMPLEMENTED, MODULES, UNANNOTATED, type Module } from "./annotations";
 import { collectCalls, type ClientCall } from "./clientCalls";

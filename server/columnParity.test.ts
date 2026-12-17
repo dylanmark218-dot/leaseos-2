@@ -3,6 +3,8 @@ import mysql from "mysql2/promise";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { MySqlTable } from "drizzle-orm/mysql-core";
 import * as schema from "../drizzle/schema";
+import { LEDGER_TABLE } from "./_core/migrationLedger";
+import { tableColumnKey } from "./testSupport/tableNames";
 
 /**
  * Column-level parity.
@@ -19,6 +21,9 @@ import * as schema from "../drizzle/schema";
  *
  * For every table drizzle knows about, every column's nullability must match
  * what the live database — the migrations, applied — actually enforces.
+ *
+ * The migration ledger is left out: `scripts/migrate.ts` creates it, no migration does, so whether it
+ * is there depends on which tool filled the database.
  */
 
 const URL = process.env.DATABASE_URL;
@@ -36,11 +41,12 @@ async function liveColumns(): Promise<Map<string, LiveColumn>> {
   const [rows] = await pool.execute<mysql.RowDataPacket[]>(
     `SELECT table_name AS t, column_name AS c, is_nullable AS n, column_default AS dflt, extra
      FROM information_schema.columns
-     WHERE table_schema = DATABASE()`
+     WHERE table_schema = DATABASE() AND table_name <> ?`,
+    [LEDGER_TABLE]
   );
   const out = new Map<string, LiveColumn>();
   for (const r of rows) {
-    out.set(`${r.t}.${r.c}`, {
+    out.set(tableColumnKey(`${r.t}.${r.c}`), {
       table: String(r.t),
       column: String(r.c),
       nullable: String(r.n) === "YES",
@@ -67,7 +73,7 @@ d("column-level parity between schema.ts and the applied migrations", () => {
       const name = getTableName(table);
       for (const [, col] of Object.entries(getTableColumns(table))) {
         const key = `${name}.${col.name}`;
-        const actual = live.get(key);
+        const actual = live.get(tableColumnKey(key));
         if (!actual) {
           mismatches.push(`${key}: in schema.ts, not in database`);
           continue;
@@ -94,7 +100,7 @@ d("column-level parity between schema.ts and the applied migrations", () => {
     const known = new Set<string>();
     for (const table of drizzleTables()) {
       const name = getTableName(table);
-      for (const col of Object.values(getTableColumns(table))) known.add(`${name}.${col.name}`);
+      for (const col of Object.values(getTableColumns(table))) known.add(tableColumnKey(`${name}.${col.name}`));
     }
     const orphans = Array.from(live.keys()).filter(k => !known.has(k));
     expect(
@@ -105,7 +111,8 @@ d("column-level parity between schema.ts and the applied migrations", () => {
 
   it("covers every table the table-count check covers", async () => {
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE()`
+      `SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> ?`,
+      [LEDGER_TABLE]
     );
     expect(drizzleTables().length).toBe(Number(rows[0].n));
   });

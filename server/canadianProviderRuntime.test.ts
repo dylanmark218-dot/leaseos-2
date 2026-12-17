@@ -6,7 +6,7 @@
  * No real key appears in either file; the fake ones below exist to prove they never come back out.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 import { advisoriesOnRoute, DEFAULT_ADVISORY_RADIUS_METRES, type RoadAdvisory, type RouteLeg } from "./_core/advisoryImpact";
 import { polylineRangeMetres } from "./_core/commRoute";

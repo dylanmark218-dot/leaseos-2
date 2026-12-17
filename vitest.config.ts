@@ -17,6 +17,8 @@ export default defineConfig({
   test: {
     environment: "node",
     setupFiles: ["client/src/test/setup.ts"],
+    // Suites that read the whole source tree need more than the default 5 seconds on Windows.
+    ...(process.platform === "win32" && { testTimeout: 20_000 }),
     // B28 client suites render under jsdom; every server suite stays on node. Two projects, because
     // vitest 4 removed `environmentMatchGlobs` (an unknown key is ignored, so the client suites would
     // silently run under node). Each project inherits everything else here, fileParallelism included.

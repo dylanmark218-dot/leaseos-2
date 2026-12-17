@@ -23,7 +23,7 @@
  * are asserted through the real routers in `organizationScopedRoles.db.test.ts`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 import {
   authorize,

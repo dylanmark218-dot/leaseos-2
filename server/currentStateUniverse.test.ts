@@ -18,7 +18,7 @@ const sh = (cmd: string, args: string[], env: Record<string, string> = {}) =>
 
 describe("current-state's test universe", () => {
   // With test.projects the runner prefixes each file with its project ("[client] client/…"); the path is the file.
-  const runnerFiles = sh("npx", ["vitest", "list", "--filesOnly"]).split("\n").map(s => s.trim().replace(/^\[[^\]]+\] /, "")).filter(Boolean).sort();
+  const runnerFiles = sh(process.execPath, ["node_modules/vitest/vitest.mjs", "list", "--filesOnly"]).split("\n").map(s => s.trim().replace(/^\[[^\]]+\] /, "")).filter(Boolean).sort();
 
   it("the runner lists a jsdom suite under client/src, which the old generator never counted", () => {
     expect(runnerFiles.some(f => /^client\/src\/.*\.dom\.test\.tsx$/.test(f))).toBe(true);

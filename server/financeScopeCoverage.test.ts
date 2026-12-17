@@ -26,7 +26,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { appRouter } from "./routers";
 
 type ZodLike = { shape?: Record<string, unknown>; _def?: { innerType?: ZodLike; schema?: ZodLike }; unwrap?: () => ZodLike };

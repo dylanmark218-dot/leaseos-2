@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { readFileSync } from "node:fs";
+import { LEDGER_TABLE } from "./_core/migrationLedger";
 
 /**
  * Award concurrency, against a real database.
@@ -215,7 +216,8 @@ d("migration integrity", () => {
       readFileSync("drizzle/schema.ts", "utf8").match(/mysqlTable\(/g) ?? []
     ).length;
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE()"
+      "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> ?",
+      [LEDGER_TABLE] // `scripts/migrate.ts` creates it; no migration and no schema entry does
     );
     expect(rows[0].n).toBe(declared);
   });

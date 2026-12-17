@@ -16,7 +16,7 @@
  * DEVELOPMENT ONLY — see `./routeTable.ts`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import path from "node:path/posix";
 import { scanFile } from "./clientCalls";
 import { ROUTER_DECISIONS, type RouterDecision } from "./routerDecisions";
 

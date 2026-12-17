@@ -150,7 +150,8 @@ const believedBefore0189 = (rows: { recordedAt: Date; status: string; value: num
 
 d("0189 on a database that already holds HOS history", () => {
   let scratch: mysql.Connection;
-  const scratchDb = `c1b_equiv_${Math.random().toString(36).slice(2, 8)}`;
+  // Named after the test database, so an account limited to `<test database>*` may create it.
+  const scratchDb = `${DB_URL ? new URL(DB_URL).pathname.slice(1) : "leaseos"}_c1b_equiv_${Math.random().toString(36).slice(2, 8)}`;
 
   beforeAll(async () => {
     const admin = await mysql.createConnection({ uri: DB_URL! });

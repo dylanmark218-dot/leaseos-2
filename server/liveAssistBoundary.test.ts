@@ -10,7 +10,7 @@
  * model call beyond the one it pins; this file is the Live Assist-specific half.
  */
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 import { appRouter } from "./routers";
 import {

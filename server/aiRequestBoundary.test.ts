@@ -31,7 +31,7 @@
  * guard, that is the guard working and the PR updates it knowingly.
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { dirname, join, normalize, relative } from "node:path";
+import { dirname, join, normalize, relative } from "node:path/posix";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 

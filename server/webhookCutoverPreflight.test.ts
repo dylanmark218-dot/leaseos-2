@@ -132,7 +132,7 @@ describe("S2E2-T17 and the key-material boundary — structural", () => {
     expect(core).toMatch(/kind: "environment",/);
     expect(core).not.toMatch(/options\.kind|kind\?: "environment" \| "managed"/);
     const { readdirSync, statSync } = require("node:fs") as typeof import("node:fs");
-    const { join } = require("node:path") as typeof import("node:path");
+    const { join } = require("node:path/posix") as typeof import("node:path/posix");
     const walk = (dir: string): string[] =>
       readdirSync(dir).flatMap(entry => {
         const p = join(dir, entry);

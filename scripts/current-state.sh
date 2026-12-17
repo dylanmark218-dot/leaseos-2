@@ -1278,16 +1278,16 @@ MD
 # Only the named placeholders may change the document. Anything else that
 # looks like one is a mistake, and this refuses rather than shipping a page
 # with @@SOMETHING@@ printed in the middle of it.
-ALLOWED="BARE EXT_PROCS INB_PROCS TRK_PROCS MIGRATIONS NATIVE PERM_COUNT PROCS RELEASE SENS_COUNT TABLES UNI_COUNT" python3 - "$TEMPLATE" "$OUT" <<'PY'
-import os, re, sys
-template, out = sys.argv[1], sys.argv[2]
-text = open(template).read()
-for name in os.environ["ALLOWED"].split():
-    text = text.replace("@@" + name + "@@", os.environ.get(name, ""))
-left = sorted(set(re.findall(r"@@([A-Z0-9_]+)@@", text)))
-if left:
-    sys.stderr.write("unresolved placeholders: " + ", ".join(left) + "\n")
-    sys.exit(1)
-open(out, "w").write(text)
-PY
+ALLOWED="BARE EXT_PROCS INB_PROCS TRK_PROCS MIGRATIONS NATIVE PERM_COUNT PROCS RELEASE SENS_COUNT TABLES UNI_COUNT" node - "$TEMPLATE" "$OUT" <<'JS'
+const fs = require("fs");
+const [template, out] = process.argv.slice(2);
+let text = fs.readFileSync(template, "utf8");
+for (const name of process.env.ALLOWED.split(" ")) text = text.split("@@" + name + "@@").join(process.env[name] ?? "");
+const left = [...new Set(Array.from(text.matchAll(/@@([A-Z0-9_]+)@@/g), m => m[1]))].sort();
+if (left.length) {
+  process.stderr.write("unresolved placeholders: " + left.join(", ") + "\n");
+  process.exit(1);
+}
+fs.writeFileSync(out, text);
+JS
 echo "generated $OUT for $RELEASE"

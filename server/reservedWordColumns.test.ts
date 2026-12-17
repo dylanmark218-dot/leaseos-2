@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 
 /**
  * Reserved-word columns.
@@ -203,7 +203,8 @@ d("the reserved set is derived from the server, not from memory", () => {
         "against that table has to remember the backticks forever."
     ).toEqual(Object.keys(GRANDFATHERED_RESERVED_COLUMNS).sort());
     for (const [col, tbl] of Object.entries(GRANDFATHERED_RESERVED_COLUMNS)) {
-      expect(byTable.get(tbl) ?? [], `${tbl} still carries \`${col}\``).toContain(col);
+      // MariaDB on Windows stores table names in lower case.
+      expect(byTable.get(tbl) ?? byTable.get(tbl.toLowerCase()) ?? [], `${tbl} still carries \`${col}\``).toContain(col);
     }
   });
 

@@ -17,7 +17,7 @@
  * whose recorded dates have changed is back to unreviewed.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join } from "node:path/posix";
 import { describe, expect, it } from "vitest";
 
 const WINDOW_DAYS = 60;
