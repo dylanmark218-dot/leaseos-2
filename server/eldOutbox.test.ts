@@ -469,9 +469,9 @@ describe("time on the device", () => {
       const g = (t: string) => Number(p.find(x => x.type === t)!.value);
       return Math.round((Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")) - Math.floor(at.getTime() / 60_000) * 60_000) / 60_000);
     };
-    const d = device({ online: false, clock: new SettableClock(new Date("2026-11-01T06:30:00.000Z")), utcOffsetMinutes: winnipeg });   // 01:30 CDT
+    const d = device({ online: false, clock: new SettableClock(new Date("2025-11-02T06:30:00.000Z")), utcOffsetMinutes: winnipeg });   // 01:30 CDT
     const cdt = await duty(d, "on_duty", "dst-a");
-    d.clock.set(new Date("2026-11-01T07:30:00.000Z"));                                                                                   // 01:30 CST, an hour later
+    d.clock.set(new Date("2025-11-02T07:30:00.000Z"));                                                                                   // 01:30 CST, an hour later
     const cst = await duty(d, "off_duty", "dst-b");
     expect([cdt.event.eventUtcOffsetMinutes, cst.event.eventUtcOffsetMinutes]).toEqual([-300, -360]);
     expect(cst.event.eventAtMs - cdt.event.eventAtMs).toBe(60 * 60_000);

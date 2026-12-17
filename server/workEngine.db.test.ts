@@ -4,7 +4,7 @@
  * Everything here goes through `appRouter.createCaller`, so what is proved is what a client gets:
  * the tenant derived from membership, the permission gate, the redaction, the idempotency. Every
  * instant is explicit — `at` / `now` inputs — so nothing in this file reads the real clock, and
- * the fixture dates (2027) are compared only with each other.
+ * the fixture dates (2027, and one week of March 2026) are compared only with each other.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
@@ -243,18 +243,18 @@ d("the calendar, and what a scheduler is shown", () => {
   it("a recurring company meeting expands into one entry per occurrence, keeping its wall clock across the clock change", async () => {
     const office = await person("office");
     const driver = await person("driver");
-    // Every weekday at 05:30 Winnipeg from Friday 12 March 2027; the clocks change on the 14th. (Under
-    // tzdata 2026c, which the pinned Node carries, Alberta no longer changes its clocks; Manitoba does.)
+    // Every weekday at 05:30 Winnipeg from Friday 6 March 2026; the clocks changed on the 8th. A change that
+    // has already happened, on purpose: Alberta and Manitoba have both ended theirs, and a past one cannot move.
     const DST_TZ = "America/Winnipeg";
     const localDst = (y: number, m: number, day: number, hh: number, mm = 0) => zonedToUtc({ year: y, month: m, day, hour: hh, minute: mm, second: 0 }, DST_TZ);
-    const made = await caller(office).work.companyEventCreate({ title: "Tailgate", category: "safety", startsAt: localDst(2027, 3, 12, 5, 30), endsAt: localDst(2027, 3, 12, 6), timezone: DST_TZ, participants: [driver], recurrence: { frequency: "weekdays", timezone: DST_TZ, anchorAt: localDst(2027, 3, 12, 5, 30) }, at: local(2027, 3, 1, 9) });
+    const made = await caller(office).work.companyEventCreate({ title: "Tailgate", category: "safety", startsAt: localDst(2026, 3, 6, 5, 30), endsAt: localDst(2026, 3, 6, 6), timezone: DST_TZ, participants: [driver], recurrence: { frequency: "weekdays", timezone: DST_TZ, anchorAt: localDst(2026, 3, 6, 5, 30) }, at: local(2026, 3, 1, 9) });
     expect(made.recurrenceRuleRef).toBeTruthy();
-    const week = await caller(driver).work.calendar({ from: local(2027, 3, 12, 0), days: 7, now: local(2027, 3, 12, 0) });
+    const week = await caller(driver).work.calendar({ from: local(2026, 3, 6, 0), days: 7, now: local(2026, 3, 6, 0) });
     const tailgates = week.entries.filter(e => e.source.sourceRef === made.eventRef);
     expect(tailgates.map(e => e.at.toISOString())).toEqual([
-      "2027-03-12T11:30:00.000Z",   // Friday, CST
-      "2027-03-15T10:30:00.000Z",   // Monday, CDT — an hour earlier in UTC, the same 05:30 on the wall
-      "2027-03-16T10:30:00.000Z", "2027-03-17T10:30:00.000Z", "2027-03-18T10:30:00.000Z",
+      "2026-03-06T11:30:00.000Z",   // Friday, CST
+      "2026-03-09T10:30:00.000Z",   // Monday, CDT — an hour earlier in UTC, the same 05:30 on the wall
+      "2026-03-10T10:30:00.000Z", "2026-03-11T10:30:00.000Z", "2026-03-12T10:30:00.000Z",
     ]);
     expect(new Set(tailgates.map(e => e.eventKey)).size).toBe(5);
     // The invitation reached the participant once.

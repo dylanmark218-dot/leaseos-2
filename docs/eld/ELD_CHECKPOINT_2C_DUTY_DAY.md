@@ -64,9 +64,12 @@ sleeper berth over the day **up to the instant asked**, and reports the elapsed 
 record as `unrecordedMinutes` rather than filling them.
 
 Every expected instant in `server/_core/eldDutyDay.test.ts` is worked by hand from the zones' published
-rules. The suite first asserts `process.versions.tz === "2026c"` (the gate's pinned Node 22.23.3): under
-2026c America/Edmonton keeps −06:00 through November 2026, so its 1 November is 24 hours while
-Winnipeg's is 25 — if the database changes, those expectations are re-derived, not edited to pass.
+rules. The clock-change cases use changes that have already happened (Winnipeg, 2 November 2025 and
+8 March 2026), which no later law can move. The suite first refuses a runtime whose `process.versions.tz`
+is older than 2026e; the pinned Node 22.23.5 carries 2026e. Since 2026c America/Edmonton keeps −06:00
+through November 2026, and since 2026e America/Winnipeg keeps −05:00, because Manitoba ended its clock
+changes, so 1 November 2026 is 24 hours in both. If a rule changes again, the expectations are
+re-derived, not edited to pass.
 
 ## The procedures
 
