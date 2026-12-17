@@ -199,3 +199,83 @@ export async function effectiveQualifications(
     return blank(code, `No ${code} on record — unknown is not satisfied`);
   });
 }
+
+/**
+ * Row access for the credential wallet. D-05 keeps every `from(workerQualifications)` in this file:
+ * the verdict above is the only qualification decision, and these loaders only fetch rows. Callers
+ * still decide nothing about whether a holding counts. Null `tenantId` rows are the pre-organization
+ * single-tenant records; they are visible only in that tenant, never shared across organizations.
+ */
+export type LegacyHoldingRow = typeof workerQualifications.$inferSelect;
+
+function legacyTenantScope(tenantId: string) {
+  return tenantId === SINGLE_TENANT_ID
+    ? or(eq(workerQualifications.tenantId, SINGLE_TENANT_ID), isNull(workerQualifications.tenantId))
+    : eq(workerQualifications.tenantId, tenantId);
+}
+
+export async function legacyHoldingsForUsers(d: DbOrTx, tenantId: string, userIds: readonly number[]): Promise<LegacyHoldingRow[]> {
+  if (!userIds.length) return [];
+  return d.select().from(workerQualifications).where(and(
+    legacyTenantScope(tenantId),
+    inArray(workerQualifications.userId, Array.from(new Set(userIds))),
+  )).limit(5000);
+}
+
+/** One holding in an organization, optionally only when it belongs to `userId`. */
+export async function legacyHoldingInTenant(
+  d: DbOrTx, args: { tenantId: string; holdingRef: string; userId?: number },
+): Promise<LegacyHoldingRow | undefined> {
+  return (await d.select().from(workerQualifications).where(and(
+    eq(workerQualifications.holdingRef, args.holdingRef),
+    args.userId != null ? eq(workerQualifications.userId, args.userId) : undefined,
+    legacyTenantScope(args.tenantId),
+  )).limit(1))[0];
+}
+
+/** Uploads a verifier still has to decide, oldest first. */
+export async function legacyHoldingsAwaitingVerification(d: DbOrTx, tenantId: string): Promise<LegacyHoldingRow[]> {
+  return d.select().from(workerQualifications).where(and(
+    legacyTenantScope(tenantId),
+    inArray(workerQualifications.verificationState, ["unverified", "extracted"]),
+  )).orderBy(workerQualifications.recordedAt).limit(300);
+}
+
+/** Verified holdings in one organization, for the renewal sweep and its queue. */
+export async function verifiedLegacyHoldings(d: DbOrTx, tenantId: string): Promise<LegacyHoldingRow[]> {
+  return d.select().from(workerQualifications).where(and(
+    legacyTenantScope(tenantId),
+    eq(workerQualifications.verificationState, "verified"),
+  )).limit(5000);
+}
+
+/** Verified, unverified and extracted holdings — the Exception Centre's wallet slice. */
+export async function openLegacyHoldings(d: DbOrTx, tenantId: string): Promise<LegacyHoldingRow[]> {
+  return d.select().from(workerQualifications).where(and(
+    inArray(workerQualifications.verificationState, ["verified", "unverified", "extracted"]),
+    legacyTenantScope(tenantId),
+  )).limit(5000);
+}
+
+/** Distinct tenant ids present on holdings, including null for the historical single tenant. */
+export async function legacyHoldingTenantIds(d: DbOrTx): Promise<(string | null)[]> {
+  const rows = await d.select({ t: workerQualifications.tenantId }).from(workerQualifications).groupBy(workerQualifications.tenantId);
+  return rows.map((r) => r.t);
+}
+
+/**
+ * User ids on holdings whose `tenantId` equals `tenantId` exactly. Unlike the loaders above, a null
+ * tenant id is not treated as the single tenant: the compliance dashboard already re-checks each
+ * person with `userInScope`.
+ */
+export async function legacyHoldingUserIds(d: DbOrTx, tenantId: string): Promise<number[]> {
+  const rows = await d.select({ u: workerQualifications.userId }).from(workerQualifications)
+    .where(eq(workerQualifications.tenantId, tenantId)).limit(5000);
+  return rows.map((r) => r.u);
+}
+
+/** Who a holding belongs to, with no tenant filter. The caller proves the organization. */
+export async function legacyHoldingIdentity(d: DbOrTx, holdingRef: string): Promise<{ userId: number; tenantId: string | null } | undefined> {
+  return (await d.select({ userId: workerQualifications.userId, tenantId: workerQualifications.tenantId })
+    .from(workerQualifications).where(eq(workerQualifications.holdingRef, holdingRef)).limit(1))[0];
+}

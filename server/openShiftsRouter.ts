@@ -317,7 +317,13 @@ export const openShiftsRouter = router({
       const acting = await resolveActingScope(d, ctx.user.id);
       const userId = input.userId ?? ctx.user.id;
       const post = await postInScope(d, input.postRef, acting);
-      if (userId !== ctx.user.id && !(await userInScope(userId, { tenantId: acting.tenantId }))) throw new TRPCError({ code: "NOT_FOUND", message: `User ${userId} not found` });
+      // A person the caller cannot see is not found — the same answer readiness.forShift and
+      // forTime give, and the one userInScope is specified to give. The eligibility engine still
+      // says not_in_organization when it is actually asked; this procedure does not ask it about
+      // someone outside the acting organization, and it does not read their records.
+      if (userId !== ctx.user.id && !(await userInScope(userId, { tenantId: acting.tenantId }))) {
+        throw new TRPCError({ code: "NOT_FOUND", message: `User ${userId} not found` });
+      }
       // The one rule (SPINE item 2): the person's own records, never anything the caller sent.
       const shape = toShiftPost(post);
       const verdict = shiftEligibility(shape, await personFacts(d, acting.tenantId, shape, userId));

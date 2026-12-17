@@ -240,13 +240,16 @@ const PLATFORM_GOVERNED: Record<string, "global_target"> = {
   "safetyProgram.syncContent": "global_target",
   "safetyProgram.referenceUpsert": "global_target",
   "safetyProgram.referenceVerify": "global_target",
-  // Academy source registry / review queue and training-wallet sweep history: platform authority only.
+  // Academy source registry: one global catalog, no organization-scoped alternative, so
+  // platformAuthorityProcedure (platform authority only, and no zero-organization bootstrap).
+  "academy.sourceAct": "global_target",
+  "academy.sourceConfirmRedistribution": "global_target",
+  "academy.sourceImpact": "global_target",
+  "academy.sourceProposeVersion": "global_target",
   "academy.sourceReview": "global_target",
   "academy.sourceReviewQueue": "global_target",
-  "academy.sourceAct": "global_target",
-  "academy.sourceProposeVersion": "global_target",
-  "academy.sourceImpact": "global_target",
-  "academy.sourceConfirmRedistribution": "global_target",
+  // Scheduled renewal-sweep history spans every organization. Reading it is platform authority;
+  // an organization still runs its own sweep through trainingWallet.sweep.
   "trainingWallet.sweepRuns": "global_target",
 };
 /** BOOTSTRAP: the only exception to platform governance, and what ends it. Nothing else may carry one. */

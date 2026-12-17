@@ -21,11 +21,11 @@ import { z } from "zod";
 import { and, asc, eq, inArray, desc } from "drizzle-orm";
 import { roleProcedure, router } from "./_core/trpc";
 import { evidenceInScope, getDb, jobInScope, operatorForUserInScope, operatorInScope, ownershipScopeWhere, unitInScope } from "./db";
-import { academyQualifications, calendarEventParticipants, calendarEvents, commercialDocuments, crews, crewMembers, evidenceRecords, jobs, organizationMemberships, organizations, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators, workerQualifications } from "../drizzle/schema";
+import { academyQualifications, calendarEventParticipants, calendarEvents, commercialDocuments, crews, crewMembers, evidenceRecords, jobs, organizationMemberships, organizations, reminders, workTaskAttachments, workTaskChecklistItems, workTaskComments, workTaskDependencies, workTasks, resourceBookings, operators } from "../drizzle/schema";
 // One rule for "is this resource booked over this window" (SPINE item 2) and one reader for a
 // person's qualifications (C1b-3): this router asks both and defines neither.
 import { bookingHoldsResource, conflictingBookingsWhere } from "./_core/bookingConflict";
-import { effectiveQualifications } from "./qualificationReads";
+import { effectiveQualifications, legacyHoldingIdentity } from "./qualificationReads";
 import { resolveActingScope, SINGLE_TENANT_ID, type ActingScope } from "./_core/actingScope";
 import type { Db, Tx } from "./_core/dbTypes";
 import { permissionsFor } from "./_core/recordsAuthorization";
@@ -259,8 +259,7 @@ async function assertSourceReferenceInActingScope(d: Db | Tx, c: Caller, kind: "
     }
     if (kind === "company" && event.kind === "personal") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Company work cannot link to a private event" });
   } else if (sourceType === "workerQualification") {
-    const holding = (await d.select({ userId: workerQualifications.userId, tenantId: workerQualifications.tenantId })
-      .from(workerQualifications).where(eq(workerQualifications.holdingRef, sourceRef)).limit(1))[0];
+    const holding = await legacyHoldingIdentity(d, sourceRef);
     const tenantMatches = holding && (c.acting.tenantId === SINGLE_TENANT_ID
       ? holding.tenantId === SINGLE_TENANT_ID || holding.tenantId == null
       : holding.tenantId === c.acting.tenantId);

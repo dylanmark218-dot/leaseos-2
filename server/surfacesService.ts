@@ -21,8 +21,9 @@ import {
 import { calibrationStatus, type CalibrationEvent } from "./_core/requirementEngine";
 import type { ExceptionSources } from "./_core/exceptionCentre";
 import { complianceRequirementValidity } from "./_core/complianceDocumentValidity";
-import { academyRequirements, externalTrainingHandoffs, workerQualifications } from "../drizzle/schema";
+import { academyRequirements, externalTrainingHandoffs } from "../drizzle/schema";
 import { lifecycleFacts, policyFor } from "./_core/credentialLifecycle";
+import { openLegacyHoldings } from "./qualificationReads";
 import { academyHoldingsFor, asHolding, isCurrentVerified, settingsFor, tenantsForUsers, tenantSettings, UNASSIGNED_TENANT_ID, type TenantSettings } from "./trainingWalletService";
 import { recentSweepFailures } from "./renewalOperations";
 import { loadUngatedAssignments } from "./dispatchEnforcementService";
@@ -554,8 +555,7 @@ export async function resolveChainAround(
  */
 async function loadTrainingWalletExceptions(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, now: Date, scope: TenantScope): Promise<Pick<ExceptionSources, "walletRenewals" | "walletUnverified" | "trainingHandoffs" | "trainingSweepFailures">> {
   const soon = new Date(now.getTime() + 30 * DAY);
-  const tenantCol = (col: Parameters<typeof eq>[0]) => scope.tenantId === SINGLE_TENANT_ID ? or(isNull(col), eq(col, SINGLE_TENANT_ID)) : eq(col, scope.tenantId);
-  const rows = await db.select().from(workerQualifications).where(and(inArray(workerQualifications.verificationState, ["verified", "unverified", "extracted"]), tenantCol(workerQualifications.tenantId))).limit(5000);
+  const rows = await openLegacyHoldings(db, scope.tenantId);
   const bound = new Set((await db.select({ code: academyRequirements.qualificationCode }).from(academyRequirements).where(eq(academyRequirements.active, true))).map(r => r.code));
   const renewals: NonNullable<ExceptionSources["walletRenewals"]> = [];
   const settingsCache = new Map<string, TenantSettings>();

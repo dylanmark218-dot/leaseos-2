@@ -49,10 +49,17 @@ describe("DIRECT_READ_ENV_VARS", () => {
     for (const [name] of entries) expect(envSource, name).not.toMatch(new RegExp(`process\\.env\\.${name}\\b`));
   });
 
-  it("records the decisions taken on 2026-10-09: fourteen optional, VITEST dev-only, none required or undecided", () => {
+  it("records the decisions taken on 2026-10-09, plus the renewal sweep settings, with none required or undecided", () => {
     const by = (r: EnvRequirement) => entries.filter(([, e]) => e.requirement === r).map(([n]) => n).sort();
     expect(by("dev-only")).toEqual(["VITEST"]);
-    expect(by("optional")).toHaveLength(14);
+    // The first fourteen were decided on 2026-10-09. The two RENEWAL_SWEEP_* settings were added with
+    // the scheduled credential sweep: both optional, because unset leaves the sweep running at 60 minutes.
+    expect(by("optional")).toEqual([
+      "LEASEOS_ALLOWED_ORIGINS", "LEASEOS_FRAME_ANCESTORS", "LEASEOS_ROUTING_PROVIDER", "LEASEOS_TRUST_PROXY",
+      "LIVE_ASSIST_ENABLED", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "PORT",
+      "RENEWAL_SWEEP_DISABLED", "RENEWAL_SWEEP_SLOT_MINUTES",
+      "WORKFLOW_BATCH_SIZE", "WORKFLOW_DB_POOL_SIZE", "WORKFLOW_POLL_MS", "WORKFLOW_WORKER_DISABLED", "WORKFLOW_WORKER_ID",
+    ]);
     expect(by("required")).toEqual([]);
     expect(by("undecided")).toEqual([]);
   });
