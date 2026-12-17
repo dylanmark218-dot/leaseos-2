@@ -65,19 +65,31 @@ export function AgentGoalsPage(props: {
   const baseUrl = address.ok ? address.url : null;
   const token = normalizeHubToken(storedToken);
   const tokenRejected = Boolean(storedToken?.trim()) && token == null;
-  connectionRef.current = `${baseUrl ?? ""}\n${token ?? ""}`;
+  const connectionKey = `${baseUrl ?? ""}\n${token ?? ""}`;
+  connectionRef.current = connectionKey;
+  // Drop the previous hub's goals before paint, so they cannot be sent to the new address.
+  const [listedFor, setListedFor] = useState(connectionKey);
+  if (listedFor !== connectionKey) {
+    setListedFor(connectionKey);
+    setSnapshot(null);
+    setRowMessage(null);
+    setPendingId(null);
+  }
 
   useEffect(() => {
     if (!visible || baseUrl == null || tokenRejected) return;
     let cancelled = false;
-    let current = new AbortController();
+    let inFlight: AbortController | null = null;
     const run = () => {
-      current.abort();
-      current = new AbortController();
+      // A slow answer is still the current list. Aborting it on every tick would leave the screen checking forever.
+      if (inFlight && !inFlight.signal.aborted) return;
+      const current = new AbortController();
+      inFlight = current;
       pollAbort.current = current;
       const signal = current.signal;
       const epoch = listEpoch.current;
       void loadHubGoals({ baseUrl, token, transport, signal }).then(next => {
+        if (inFlight === current) inFlight = null;
         if (cancelled || signal.aborted || next.state === "aborted" || epoch !== listEpoch.current) return;
         setSnapshot(prev => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       });
@@ -86,7 +98,7 @@ export function AgentGoalsPage(props: {
     const timer = window.setInterval(run, pollMs);
     return () => {
       cancelled = true;
-      current.abort();
+      inFlight?.abort();
       window.clearInterval(timer);
     };
   }, [visible, baseUrl, token, tokenRejected, transport, pollMs, reload]);
@@ -223,13 +235,13 @@ export function AgentGoalsPage(props: {
                   {rowMessage?.id === goal.id && <p className="mt-2 text-sm" role="status">{rowMessage.message}</p>}
                   <div className="mt-3 flex flex-wrap gap-2">
                     {actions.pause && (
-                      <Button type="button" variant="outline" disabled={pendingId === goal.id} onClick={() => onControl(goal, "pause")}>Pause</Button>
+                      <Button type="button" variant="outline" disabled={pendingId != null} onClick={() => onControl(goal, "pause")}>Pause</Button>
                     )}
                     {actions.resume && (
-                      <Button type="button" variant="outline" disabled={pendingId === goal.id} onClick={() => onControl(goal, "resume")}>Resume</Button>
+                      <Button type="button" variant="outline" disabled={pendingId != null} onClick={() => onControl(goal, "resume")}>Resume</Button>
                     )}
                     {actions.cancel && (
-                      <Button type="button" variant="outline" disabled={pendingId === goal.id} onClick={() => onControl(goal, "cancel")}>Cancel</Button>
+                      <Button type="button" variant="outline" disabled={pendingId != null} onClick={() => onControl(goal, "cancel")}>Cancel</Button>
                     )}
                   </div>
                 </li>
