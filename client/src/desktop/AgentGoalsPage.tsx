@@ -49,6 +49,7 @@ export function AgentGoalsPage(props: {
   const [storedToken, setStoredToken] = useState(() => storage.get(HUB_TOKEN_STORAGE_KEY) ?? env.VITE_AGENTS_HUB_TOKEN ?? null);
   const [urlDraft, setUrlDraft] = useState(storedUrl ?? "");
   const [tokenDraft, setTokenDraft] = useState("");
+  const [tokenVisible, setTokenVisible] = useState(false);
   const [formMessage, setFormMessage] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<GoalsSnapshot | null>(null);
   const [rowMessage, setRowMessage] = useState<{ id: string; message: string } | null>(null);
@@ -267,17 +268,39 @@ export function AgentGoalsPage(props: {
                 spellCheck={false}
               />
             </label>
-            <label className="flex flex-col gap-1">
-              Hub session token
-              <input
-                className="rounded-md border bg-background px-3 py-2"
-                autoComplete="off"
-                value={tokenDraft}
-                onChange={event => setTokenDraft(event.target.value)}
-                placeholder="Paste #token=… from the hub launch URL"
-                spellCheck={false}
-              />
-            </label>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="agents-hub-session-token">Agents Hub session token</label>
+              {tokenVisible ? (
+                <input
+                  id="agents-hub-session-token"
+                  name="agents-hub-session-token"
+                  className="rounded-md border bg-background px-3 py-2"
+                  type="text"
+                  autoComplete="off"
+                  value={tokenDraft}
+                  onChange={event => setTokenDraft(event.target.value)}
+                  placeholder="Paste #token=… from the hub launch URL"
+                  spellCheck={false}
+                />
+              ) : (
+                <input
+                  id="agents-hub-session-token"
+                  name="agents-hub-session-token"
+                  className="rounded-md border bg-background px-3 py-2"
+                  type="password"
+                  autoComplete="off"
+                  value={tokenDraft}
+                  onChange={event => setTokenDraft(event.target.value)}
+                  placeholder="Paste #token=… from the hub launch URL"
+                  spellCheck={false}
+                />
+              )}
+              <div>
+                <Button type="button" variant="outline" onClick={() => setTokenVisible(shown => !shown)}>
+                  {tokenVisible ? "Hide token" : "Show token"}
+                </Button>
+              </div>
+            </div>
             {formMessage && <p role="status">{formMessage}</p>}
             <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={onSave}>Save hub connection</Button>
