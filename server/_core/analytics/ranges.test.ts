@@ -34,7 +34,7 @@ describe("calendar ranges in a stated zone", () => {
 
   it("gives a daylight-saving day its real length, from the runtime's zone data rather than a rule written here", () => {
     // 2025, deliberately: a past transition is history and cannot be legislated away. The 2026 autumn
-    // change in Edmonton was — the pinned tz data (2026c) has Alberta staying on daylight time from
+    // change in Edmonton was — tz data since 2026c has Alberta staying on daylight time from
     // November 2026, and this test asserted the old rule until the runtime corrected it.
     const fall = resolveRange({ label: "today", zone: "America/Edmonton" }, new Date("2025-11-02T18:00:00Z"));
     expect([iso(fall.from), iso(fall.to)]).toEqual(["2025-11-02T06:00:00.000Z", "2025-11-03T07:00:00.000Z"]);

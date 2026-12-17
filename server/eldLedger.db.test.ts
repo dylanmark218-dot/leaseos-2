@@ -611,7 +611,7 @@ d("eld.dutyDayDesignate records where a duty day begins, as history that is only
     const s = await driverScenario();
     const safety = await userIn(s.orgRef, "safety");
     const r = await callerFor(safety).eld.dutyDayDesignate({ operatorId: s.operatorId, timezone: "america/regina", dayStartMinutes: 360, reason: "Home terminal: Regina yard" });
-    expect(r).toMatchObject({ orgRef: s.orgRef, operatorId: s.operatorId, timezone: "America/Regina", dayStartMinutes: 360, tzVersion: "2026c", recordedByUserId: safety, reason: "Home terminal: Regina yard" });
+    expect(r).toMatchObject({ orgRef: s.orgRef, operatorId: s.operatorId, timezone: "America/Regina", dayStartMinutes: 360, tzVersion: process.versions.tz, recordedByUserId: safety, reason: "Home terminal: Regina yard" });
     expect(r.designationRef).toMatch(/^ELDDD-/);
     expect(r.effectiveFrom.getTime()).toBe(r.recordedAt.getTime());          // omitted means "from now", by the server's clock
 

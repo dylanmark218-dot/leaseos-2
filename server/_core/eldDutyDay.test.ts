@@ -2,13 +2,16 @@
  * ELD checkpoint 2c — the designated duty day, as arithmetic, and what the engine does with it.
  *
  * Every instant below is worked out by hand from the zone's published rules and written as a
- * literal. The DST cases depend on the IANA database the runtime carries, so the first test pins the
- * version the gate's Node build ships (2026c): a different database could move a transition, and
- * then these expectations must be re-derived rather than "fixed".
+ * literal. The clock-change cases use changes that have already happened: a past transition is
+ * history, and no later law can move it. The two cases that state a 2026 rule need the IANA database
+ * that carries it, so the first test refuses a runtime with an older one. If a rule changes again, the
+ * expectation is re-derived with a citation rather than "fixed".
  *
- *   America/Winnipeg 2026: CST −06:00 until Sun 8 Mar 02:00 → CDT −05:00 until Sun 1 Nov 02:00 → CST.
+ *   America/Winnipeg: CDT −05:00 until Sun 2 Nov 2025 02:00 → CST −06:00 until Sun 8 Mar 2026 02:00 →
+ *     −05:00 for good. Manitoba ended its clock changes in 2026 (https://www.gov.mb.ca/timechange/,
+ *     tzdata 2026e), so 1 November 2026 is an ordinary day there.
  *   America/Regina: CST −06:00 all year.
- *   America/Edmonton, tzdata 2026c: −06:00 from 8 Mar 2026 with no return in November.
+ *   America/Edmonton, tzdata 2026c and later: −06:00 from 8 Mar 2026 with no return in November.
  */
 import { describe, expect, it } from "vitest";
 import { canonicalTimezone, dutyDayClocks, dutyDayWindow, isKnownTimezone, offsetMinutesAt, zonedLocalToInstant, type DutyDayEntry } from "./eld/dutyDay";
@@ -21,8 +24,9 @@ const Z = (iso: string) => new Date(iso);
 const iso = (d: Date) => d.toISOString();
 
 describe("the runtime's timezone database", () => {
-  it("is the version these expectations were derived from", () => {
-    expect(process.versions.tz).toBe("2026c");
+  it("is 2026e or later, the first with Manitoba's year-round time", () => {
+    const tz = process.versions.tz ?? "";
+    expect(tz, `process.versions.tz is ${JSON.stringify(tz)}; use the Node build .nvmrc pins`).toSatisfy((v: string) => /^\d{4}[a-z]+$/.test(v) && v >= "2026e");
   });
 
   it("knows zones by their canonical name or an alias, and refuses what is not a place", () => {
@@ -40,8 +44,8 @@ describe("the runtime's timezone database", () => {
   it("reads the offsets either side of a transition", () => {
     expect(offsetMinutesAt(Z("2026-03-08T07:59:00Z").getTime(), "America/Winnipeg")).toBe(-360);
     expect(offsetMinutesAt(Z("2026-03-08T08:00:00Z").getTime(), "America/Winnipeg")).toBe(-300);
-    expect(offsetMinutesAt(Z("2026-11-01T06:59:00Z").getTime(), "America/Winnipeg")).toBe(-300);
-    expect(offsetMinutesAt(Z("2026-11-01T07:00:00Z").getTime(), "America/Winnipeg")).toBe(-360);
+    expect(offsetMinutesAt(Z("2025-11-02T06:59:00Z").getTime(), "America/Winnipeg")).toBe(-300);
+    expect(offsetMinutesAt(Z("2025-11-02T07:00:00Z").getTime(), "America/Winnipeg")).toBe(-360);
   });
 });
 
@@ -53,7 +57,7 @@ describe("a local wall time becomes one instant", () => {
     expect(iso(new Date(zonedLocalToInstant(2026, 3, 8, 150, "America/Winnipeg")))).toBe("2026-03-08T08:30:00.000Z");
   });
   it("takes the earlier of a repeated time (01:30 on fall-back night is 01:30 CDT)", () => {
-    expect(iso(new Date(zonedLocalToInstant(2026, 11, 1, 90, "America/Winnipeg")))).toBe("2026-11-01T06:30:00.000Z");
+    expect(iso(new Date(zonedLocalToInstant(2025, 11, 2, 90, "America/Winnipeg")))).toBe("2025-11-02T06:30:00.000Z");
   });
 });
 
@@ -61,7 +65,7 @@ describe("the duty day containing an instant", () => {
   it("is 24 hours on an ordinary day, and starts the previous local date when the instant is before the start", () => {
     const w = dutyDayWindow(Z("2026-07-15T03:00:00Z"), { timezone: "America/Regina", dayStartMinutes: 360 });   // 21:00 local on the 14th
     expect([iso(w.from), iso(w.to), w.lengthMinutes, w.localDate]).toEqual(["2026-07-14T12:00:00.000Z", "2026-07-15T12:00:00.000Z", 1440, "2026-07-14"]);
-    expect(w.tzVersion).toBe("2026c");
+    expect(w.tzVersion).toBe(process.versions.tz);
   });
 
   it("is 23 hours on a spring-forward day", () => {
@@ -70,8 +74,8 @@ describe("the duty day containing an instant", () => {
   });
 
   it("is 25 hours on a fall-back day", () => {
-    const w = dutyDayWindow(Z("2026-11-01T12:00:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 0 });
-    expect([iso(w.from), iso(w.to), w.lengthMinutes, w.localDate]).toEqual(["2026-11-01T05:00:00.000Z", "2026-11-02T06:00:00.000Z", 1500, "2026-11-01"]);
+    const w = dutyDayWindow(Z("2025-11-02T12:00:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 0 });
+    expect([iso(w.from), iso(w.to), w.lengthMinutes, w.localDate]).toEqual(["2025-11-02T05:00:00.000Z", "2025-11-03T06:00:00.000Z", 1500, "2025-11-02"]);
   });
 
   it("starts a day whose start time was skipped at the end of the gap, and the day before keeps 24 hours", () => {
@@ -83,11 +87,17 @@ describe("the duty day containing an instant", () => {
 
   it("starts a day whose start time happens twice at the first occurrence, so the local clock can read earlier than the start", () => {
     // 07:00Z is 01:00 CST — the clock reads before 01:30, but 01:30 already happened once, at 06:30Z.
-    const w = dutyDayWindow(Z("2026-11-01T07:00:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 90 });
-    expect([iso(w.from), iso(w.to), w.lengthMinutes, w.localDate]).toEqual(["2026-11-01T06:30:00.000Z", "2026-11-02T07:30:00.000Z", 1500, "2026-11-01"]);
+    const w = dutyDayWindow(Z("2025-11-02T07:00:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 90 });
+    expect([iso(w.from), iso(w.to), w.lengthMinutes, w.localDate]).toEqual(["2025-11-02T06:30:00.000Z", "2025-11-03T07:30:00.000Z", 1500, "2025-11-02"]);
   });
 
-  it("follows the database: Edmonton keeps −06:00 through November 2026 under 2026c, so its 1 November is 24 hours", () => {
+  it("follows the database: Manitoba stopped changing its clocks, so Winnipeg keeps −05:00 and its 1 November 2026 is 24 hours", () => {
+    const w = dutyDayWindow(Z("2026-11-01T12:00:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 0 });
+    expect([iso(w.from), iso(w.to), w.lengthMinutes]).toEqual(["2026-11-01T05:00:00.000Z", "2026-11-02T05:00:00.000Z", 1440]);
+    expect(offsetMinutesAt(Z("2027-01-15T12:00:00Z").getTime(), "America/Winnipeg")).toBe(-300);
+  });
+
+  it("follows the database: Edmonton keeps −06:00 through November 2026 since 2026c, so its 1 November is 24 hours", () => {
     const w = dutyDayWindow(Z("2026-11-01T12:00:00Z"), { timezone: "America/Edmonton", dayStartMinutes: 0 });
     expect([iso(w.from), iso(w.to), w.lengthMinutes]).toEqual(["2026-11-01T06:00:00.000Z", "2026-11-02T06:00:00.000Z", 1440]);
   });
@@ -119,7 +129,7 @@ describe("the four clocks over the designated day", () => {
   });
 
   it("counts more than 24 hours in a 25-hour day", () => {
-    const c = dutyDayClocks([e("off_duty", "2026-10-31T20:00:00Z", null)], Z("2026-11-02T05:30:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 0 });
+    const c = dutyDayClocks([e("off_duty", "2025-11-01T20:00:00Z", null)], Z("2025-11-03T05:30:00Z"), { timezone: "America/Winnipeg", dayStartMinutes: 0 });
     expect(c.window.lengthMinutes).toBe(1500);
     expect(c.offDutyMinutes).toBe(1470);
     expect(c.unrecordedMinutes).toBe(0);
