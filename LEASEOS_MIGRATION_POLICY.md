@@ -69,6 +69,20 @@ pnpm exec vitest run server/migrationSlots.test.ts
 
 ---
 
+## Applying migrations, and why drizzle-kit may not write them
+
+`pnpm db:push` runs `scripts/migrate.ts up`. It builds an empty database from the
+first file, and on a live one applies only the files its ledger has not recorded.
+It refuses a database that has tables but no ledger rows, and says what to do.
+
+It used to run `drizzle-kit generate`, which follows the dead journal above: it
+writes a second `0019` that creates every table added since `0007` over again.
+`drizzle.config.ts` now refuses every drizzle-kit command except `check`, `export`
+and `studio`. `pnpm exec drizzle-kit export` prints the DDL drizzle derives from
+`schema.ts`, which is a fair starting point for the file you write by hand.
+
+---
+
 ## The guard
 
 `server/_core/migrationSlots.ts` — pure, so it is tested against synthetic

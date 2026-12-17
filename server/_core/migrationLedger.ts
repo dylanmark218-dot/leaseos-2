@@ -83,10 +83,22 @@ export async function migrationStatus(conn: mysql.Connection | mysql.Pool, dir: 
 
 export type MigrateResult = { applied: { fileName: string; durationMs: number }[]; stoppedAt: { fileName: string; error: string } | null; refused: string | null };
 
-/** Apply every pending file in order. Refuses to start on drift. Stops at the first failure and says so. */
+/** Tables and views in the database, the ledger's own table aside. */
+async function countOtherTables(conn: mysql.Connection): Promise<number> {
+  const [rows] = await conn.query("SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name <> ?", [LEDGER_TABLE]) as unknown as [{ n: number }[]];
+  return Number(rows[0]!.n);
+}
+
+/**
+ * Apply every pending file in order. Refuses to start on drift, and on a database that has tables but no
+ * ledger row: something other than this runner built it (the CI runner, drizzle-kit, a first file that failed
+ * halfway), so which files it has already run is unknown. Stops at the first failure and says so.
+ */
 export async function migrateUp(conn: mysql.Connection, dir: string, opts: { appliedBy: string; dryRun?: boolean; runner?: string }): Promise<MigrateResult> {
   const status = await migrationStatus(conn, dir);
   if (status.state === "DRIFT") return { applied: [], stoppedAt: null, refused: `DRIFT — refusing to migrate: ${status.drift.map(d => `${d.fileName} was applied with checksum ${d.appliedChecksum.slice(0, 12)} but the file now hashes ${d.fileChecksum.slice(0, 12)}`).concat(status.missingFiles.map(f => `${f} is in the ledger but no longer in the migrations directory`)).join("; ")}` };
+  const unrecorded = status.applied.length === 0 ? await countOtherTables(conn) : 0;
+  if (unrecorded > 0) return { applied: [], stoppedAt: null, refused: `NOT RECORDED — refusing to migrate: this database has ${unrecorded} table(s) but its ledger is empty, so which files it has already run is unknown. If it carries the schema of every file in ${dir}/, record that with \`pnpm tsx scripts/migrate.ts baseline --yes\`. If it is disposable, drop it, create it empty and run this again.` };
   const applied: MigrateResult["applied"] = [];
   for (const f of status.pending) {
     if (opts.dryRun) { applied.push({ fileName: f.fileName, durationMs: 0 }); continue; }
